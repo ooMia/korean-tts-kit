@@ -56,7 +56,7 @@ const ctx = { console };
 vm.createContext(ctx);
 vm.runInContext(
   code +
-    "\n;globalThis.__core = { buildStandardFilename, parsePromptsText, analyzePcmSamples, encodeMono16Wav, buildManifestRow, measureLevel, evaluateRoomCheck };",
+    "\n;globalThis.__core = { buildStandardFilename, nextTakeNumber, parsePromptsText, analyzePcmSamples, encodeMono16Wav, buildManifestRow, measureLevel, evaluateRoomCheck };",
   ctx
 );
 const c = ctx.__core;
@@ -78,6 +78,10 @@ assert(threw, 'take 0 must throw');
 threw = false;
 try { c.buildStandardFilename('other', 'p0001', 1); } catch (e) { threw = true; }
 assert(threw, 'invalid purpose must throw');
+// '가1'과 '나1'은 둘 다 read_1_takeNN.wav 가 된다. 번호가 겹치면 뒤에 녹음한 것이 저장되지 않는다.
+const taken = [{ purpose: 'read', prompt_id: '가1', take: 1 }, { purpose: 'shadow', prompt_id: '나1', take: 4 }];
+assert(c.nextTakeNumber(taken, 'read', '나1') === 2, 'next take must not reuse a file name');
+assert(c.nextTakeNumber(taken, 'read', '가2') === 1, 'other file name starts at take01');
 
 // 2) parsePromptsText — JSONL (pipeline prompts.jsonl 형식) / TSV (헤더 있음·없음)
 const jsonl = [
@@ -179,6 +183,9 @@ const row = c.buildManifestRow({
 });
 assert(row.audio === 'read_p0001_take01.wav' && row.status === 'accepted' && row.accepted === true, 'manifest row fields');
 assert(row.quality_gate.status === 'pass' && typeof row.duration_sec === 'number', 'manifest row quality_gate');
+// 대본에 적힌 라이선스가 선택 상자의 값보다 먼저다.
+assert(c.buildManifestRow({ promptLicense: 'CC0-1.0', license: 'CC-BY-4.0' }).license === 'CC0-1.0', 'prompt license wins');
+assert(c.buildManifestRow({ promptLicense: '', license: 'MIT' }).license === 'MIT', 'chosen license fills the blank');
 
 // 6) encodeMono16Wav — Python 에서 wave 모듈로도 열어 검증할 파일을 쓴다.
 const wav = c.encodeMono16Wav(Float32Array.from([0, 0.5, -0.5, 1, -1]), 48000);
@@ -265,6 +272,20 @@ class QualityGatePythonTests(unittest.TestCase):
         self.assertGreater(rep["clipping"]["count"], 0)
         self.assertGreater(rep["clipping"]["ratio"], 0.0)
         self.assertIn("클리핑", [r["label"] for r in rep["reasons"]])
+
+    def test_clipping_in_one_stereo_channel_detected(self):
+        # 왼쪽은 클리핑됐고 오른쪽은 무음이다. 두 채널을 평균하면 최댓값이 절반이 되어 가려진다.
+        with wave.open(str(self.out / "bad_clipping.wav"), "rb") as mono:
+            rate, left = mono.getframerate(), mono.readframes(mono.getnframes())
+        path = self.tmp / "bad_stereo.wav"
+        with wave.open(str(path), "wb") as stereo:
+            stereo.setnchannels(2)
+            stereo.setsampwidth(2)
+            stereo.setframerate(rate)
+            stereo.writeframes(b"".join(left[i : i + 2] + b"\x00\x00" for i in range(0, len(left), 2)))
+        rep = qg.analyze_wav(path)
+        self.assertEqual(rep["clipping"]["status"], "fail")
+        self.assertEqual(rep["clipping"]["count"], self.analyze("bad_clipping.wav")["clipping"]["count"])
 
     def test_bad_too_quiet_detected(self):
         rep = self.analyze("bad_too_quiet.wav")
@@ -391,6 +412,7 @@ class RecorderHtmlStaticTests(unittest.TestCase):
         core = extract_core(self.html)
         for fn in (
             "function buildStandardFilename(",
+            "function nextTakeNumber(",
             "function parsePromptsText(",
             "function analyzePcmSamples(",
             "function encodeMono16Wav(",

@@ -239,6 +239,34 @@ class PreparePromptsTests(unittest.TestCase):
         rows = read_jsonl(self.out / "prompts.jsonl")
         self.assertEqual([(r["license"], r["source"]) for r in rows], [("", "")])
 
+    def test_license_and_source_columns_of_own_tsv_are_kept(self) -> None:
+        # given: 직접 쓴 대본에 라이선스와 출처를 적었다.
+        tsv = self.root / "own.tsv"
+        tsv.write_text(
+            "prompt_id\ttext\tlicense\tsource\nq01\t내일은 비가 온다고 하니 우산을 챙길까요\tCC0-1.0\town\n", encoding="utf-8"
+        )
+        # when
+        res = run_script(PREPARE, "--input", tsv, "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([(r["license"], r["source"]) for r in read_jsonl(self.out / "prompts.jsonl")], [("CC0-1.0", "own")])
+
+    def test_license_option_does_not_relabel_zeroth_sentences(self) -> None:
+        # given: 출처를 이미 아는 Zeroth 전사문과 출처가 적혀 있지 않은 Common Voice
+        zeroth = self.root / "105_003.trans.txt"
+        zeroth.write_text("105_003_0001 그는 새로운 곳에서 다시 일을 시작했다\n", encoding="utf-8")
+        # when: Common Voice 의 라이선스와 출처를 주고 한 번에 넣는다.
+        res = run_script(
+            PREPARE, "--input", zeroth, "--input", self._write_common_voice_tsv(),
+            "--license", "CC0-1.0", "--source", "common-voice-ko", "--out-dir", self.out, cwd=self.root,
+        )
+        # then: Zeroth 문장의 CC BY 고지 근거가 남는다.
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            {r["prompt_id"]: (r["license"], r["source"]) for r in read_jsonl(self.out / "prompts.jsonl")},
+            {"105_003_0001": ("CC-BY-4.0", "zeroth-korean"), "s1": ("CC0-1.0", "common-voice-ko")},
+        )
+
     def test_text_without_hangul_is_skipped(self) -> None:
         # given: 열이 밀려 문장 자리에 파일 이름이 들어온 입력
         jsonl = self.root / "shifted.jsonl"

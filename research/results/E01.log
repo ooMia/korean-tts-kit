@@ -1,5 +1,5 @@
 ## 원본에 들어 있던 테스트
-원본 Ran 21 tests in 2.000s OK
+원본 Ran 21 tests in 2.109s OK
 ## bash 가 와일드카드를 파일 두 개로 펼쳤을 때
 원본 exit=2 | prepare_prompts.py: error: unrecognized arguments: zeroth/003/105/105_003.trans.txt
 현재 exit=2 | prepare_prompts.py: error: unrecognized arguments: zeroth/003/105/105_003.trans.txt

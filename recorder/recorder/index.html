@@ -254,7 +254,7 @@
         <label class="field">화자 표기 (speaker)
           <input id="speakerInput" type="text" value="speaker1" maxlength="40">
         </label>
-        <label class="field">녹음 라이선스
+        <label class="field">라이선스 (대본에 없을 때)
           <select id="licenseSelect">
             <option value="CC-BY-4.0" selected>CC-BY-4.0</option>
             <option value="CC0-1.0">CC0-1.0</option>
@@ -412,6 +412,18 @@ function buildStandardFilename(purpose, promptId, take, ext) {
     .replace(/^[_.-]+|[_.-]+$/g, '') || 'prompt';
   const e = (String(ext == null ? 'wav' : ext).replace(/^\.+/, '').toLowerCase()) || 'wav';
   return p + '_' + safeId + '_take' + String(t).padStart(2, '0') + '.' + e;
+}
+
+/** 다음 take 번호. 서로 다른 prompt_id 도 같은 파일명이 될 수 있어('가1'·'나1' → '1') 파일명으로 센다. */
+function nextTakeNumber(rows, purpose, promptId) {
+  const firstName = buildStandardFilename(purpose, promptId, 1);
+  let maxTake = 0;
+  rows.forEach(function (row) {
+    if (buildStandardFilename(row.purpose, row.prompt_id, 1) === firstName) {
+      maxTake = Math.max(maxTake, row.take);
+    }
+  });
+  return maxTake + 1;
 }
 
 /**
@@ -867,7 +879,7 @@ function buildManifestRow(input) {
     duration_sec: Number(i.durationSec),
     sample_rate: Number(i.sampleRate),
     channels: Number(i.channels || 1),
-    license: String(i.license || ''),
+    license: String(i.promptLicense || i.license || ''),
     status: i.accepted ? 'accepted' : 'rejected',
     accepted: !!i.accepted,
     quality_gate: i.qualityGate || null
@@ -982,14 +994,7 @@ function buildManifestRow(input) {
   }
 
   function getNextTake(purpose, promptId) {
-    let maxTake = 0;
-    state.takes.forEach(function (t) {
-      const row = t.manifestRow;
-      if (row.purpose === purpose && row.prompt_id === promptId) {
-        maxTake = Math.max(maxTake, row.take);
-      }
-    });
-    return maxTake + 1;
+    return nextTakeNumber(state.takes.map(function (t) { return t.manifestRow; }), purpose, promptId);
   }
 
   function updateNoiseFloorNote() {
@@ -1598,6 +1603,7 @@ function buildManifestRow(input) {
       text: prompt.text,
       speaker: speaker,
       language: 'ko',
+      promptLicense: prompt.license,
       license: license,
       durationSec: report.duration_sec,
       sampleRate: report.sample_rate,

@@ -308,6 +308,29 @@ class TranscribeTests(TempDirTest):
             ],
         )
 
+    def test_recording_belongs_to_the_longest_matching_id(self) -> None:
+        # given: prepare_prompts.py 는 번호가 겹치면 _2 를 붙이므로 한 번호가 다른 번호를 품을 수 있다.
+        sentences = self.write_sentences(("q01", "의문", "좋아요?", ""), ("q01_2", "의문", "싫어요?", ""))
+        for name in ("q01", "q01_2"):
+            write_wav(self.root / "me" / f"{name}.wav", 0.1)
+        # when
+        res = self.transcribe(self.root / "me", sentences)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        heard = {r["prompt_id"]: r["asr_text"] for r in read_jsonl(self.root / "me" / "asr.jsonl")}
+        self.assertEqual(heard, {"q01": "q01.wav", "q01_2": "q01_2.wav"})
+
+    def test_recordings_left_out_are_named(self) -> None:
+        # given: 한 문장을 그냥 읽은 녹음과 따라 읽은 녹음이 함께 있다.
+        sentences = self.write_sentences(("s1", "평서", "좋아요.", ""))
+        for name in ("read_s1_take01", "shadow_s1_take01"):
+            write_wav(self.root / "me" / f"{name}.wav", 0.1)
+        # when
+        res = self.transcribe(self.root / "me", sentences)
+        # then: 받아 적지 않은 녹음이 확인된 것처럼 지나가지 않는다.
+        self.assertIn("read_s1_take01.wav", res.stderr)
+        self.assertNotIn("shadow_s1_take01.wav", res.stderr)
+
     def test_folder_without_matching_wav_exits_2(self) -> None:
         sentences = self.write_sentences(("s1", "평서", "좋아요.", ""))
         write_wav(self.root / "me" / "unrelated.wav", 0.1)

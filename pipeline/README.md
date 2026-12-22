@@ -171,6 +171,8 @@ python pipeline/scripts/eval_tts.py transcribe --wav-dir data/recordings --sente
 python pipeline/scripts/eval_tts.py report --system rec=data/recordings --sentences data/prompts/prompts.tsv --worst 10
 ```
 
+한 문장을 여러 번 읽었으면 이름순으로 마지막 녹음만 받아 적고, 빠진 파일 이름을 끝에 알려 준다. 그 파일도 학습에 쓰려면 직접 들어 확인한다.
+
 ### 6.5 학습 매니페스트 빌드(라이선스 게이트·누수 검증)
 
 ```powershell

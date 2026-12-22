@@ -74,7 +74,8 @@ def dbfs(value: float) -> float:
 def read_wav(path: Path) -> tuple[list[float], int, int]:
     """16-bit PCM WAV 를 읽어 ([-1,1] float 샘플 목록, sample_rate, channels) 를 돌려준다.
 
-    채널이 2개 이상이면 모노로 평균 다운믹스한다. 16-bit PCM 이 아니면 ValueError.
+    채널이 2개 이상이면 모노로 평균 다운믹스한다. 단, 한 채널이라도 클리핑된 순간은 그 값을 남긴다.
+    16-bit PCM 이 아니면 ValueError.
     """
     try:
         with wave.open(str(path), "rb") as wav:
@@ -102,8 +103,9 @@ def read_wav(path: Path) -> tuple[list[float], int, int]:
         frames = total // channels
         mono = []
         for f in range(frames):
-            base = f * channels
-            mono.append(sum(values[base : base + channels]) / channels)
+            frame = values[f * channels : (f + 1) * channels]
+            loudest = max(frame, key=abs)
+            mono.append(loudest if abs(loudest) >= CLIP_ABS else sum(frame) / channels)
         return mono, rate, channels
     return values, rate, channels
 

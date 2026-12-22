@@ -60,6 +60,13 @@ python research/replay.py all
 | [PR 69](https://github.com/oomia-dev/TIL/pull/69#discussion_r5013510746) | 다시 나눈 뒤 남은 이전 음성이 새 전사문과 짝지어져 통과 | `test_leftover_audio_after_overwrite_is_not_passed` |
 | [PR 77](https://github.com/oomia-dev/TIL/pull/77#discussion_r5014753939) | 20문장 중 18개가 검증 세트로 감 | `test_split_does_not_give_most_rows_to_validation` |
 | [PR 78](https://github.com/oomia-dev/TIL/pull/78#discussion_r5014798193) | 학습 목록의 경로를 리포 루트에서 열 수 없음 | `test_gpt_sovits_list_points_to_real_files_from_any_folder` |
+| [PR 77](https://github.com/oomia-dev/TIL/pull/77#discussion_r5016320556) | 직접 쓴 TSV의 `license`·`source` 열을 버리고 `CC-BY-4.0` 으로 기록 | `test_license_and_source_columns_of_own_tsv_are_kept` |
+| [PR 77](https://github.com/oomia-dev/TIL/pull/77#discussion_r5016320596) | `--license`·`--source` 가 Zeroth 문장의 출처를 덮어씀 | `test_license_option_does_not_relabel_zeroth_sentences` |
+| [PR 77](https://github.com/oomia-dev/TIL/pull/77#discussion_r5016320627) | 번호가 겹치는 녹음을 다른 문장과 짝짓고, 받아 적지 않은 녹음을 알리지 않음 | `test_recording_belongs_to_the_longest_matching_id`, `test_recordings_left_out_are_named` |
+| [PR 78](https://github.com/oomia-dev/TIL/pull/78#discussion_r5016386918) | 파일 이름이 같아지는 두 문장 중 뒤에 녹음한 것이 저장되지 않음 | `test_core_unit_functions_and_wav_interop` |
+| [PR 78](https://github.com/oomia-dev/TIL/pull/78#discussion_r5016386970) | 한 채널만 클리핑된 스테레오가 통과 | `test_clipping_in_one_stereo_channel_detected` |
+
+PR 78의 두 결함을 고치다가 같은 저장 코드에서 하나를 더 찾았다. 녹음기가 대본의 라이선스 대신 화면의 기본값 `CC-BY-4.0` 을 적었다. `test_core_unit_functions_and_wav_interop` 이 함께 확인한다.
 
 ## TIL에 반영한 것
 
@@ -67,8 +74,8 @@ python research/replay.py all
 
 | PR | 반영한 커밋 | TIL에 있는 것 | 이 리포에만 있는 것 |
 | --- | --- | --- | --- |
-| [PR 77](https://github.com/oomia-dev/TIL/pull/77) | [`11f0cc9`](https://github.com/oomia-dev/TIL/commit/11f0cc997826af3aca8b1b2cd9b8aa67a5b7b7fe33938408ace9811feadd0a92) | 대본 고르기, 녹음 검사, 학습 목록, 평가표 | PC 사양과 VRAM, 3분리 구조, 엔진별 학습 설정, Colab·GCP 절차, `eval_tts.py synth` |
-| [PR 78](https://github.com/oomia-dev/TIL/pull/78) | [`a465032`](https://github.com/oomia-dev/TIL/commit/a465032bac4da7c7b18209f573d370332fcbdbcc048bc87e61ab0ac09cfc2b9e) | 녹음기와 불량 녹음 검사 | 없음. 경로와 이름 표기만 다르다 |
+| [PR 77](https://github.com/oomia-dev/TIL/pull/77) | [`9e4e43e`](https://github.com/oomia-dev/TIL/commit/9e4e43ebcad03892a6431858be98b19681eeb8ab7257462a18350d23a5d4fa5a) | 대본 고르기, 녹음 검사, 학습 목록, 평가표 | PC 사양과 VRAM, 3분리 구조, 엔진별 학습 설정, Colab·GCP 절차, `eval_tts.py synth` |
+| [PR 78](https://github.com/oomia-dev/TIL/pull/78) | [`80ce15d`](https://github.com/oomia-dev/TIL/commit/80ce15dc82e9b88a8ef1a54fb1b03734116a1aec5ad7acfd813fc32fc35a97e7) | 녹음기와 불량 녹음 검사 | 없음. 경로와 이름 표기만 다르다 |
 | [PR 69](https://github.com/oomia-dev/TIL/pull/69) | [`071c8ad`](https://github.com/oomia-dev/TIL/commit/071c8adbd0b9d5d45c933d26a239d645b6b92a8c00fa457fa6afd954aae43993) | 음성 규격, 분할, 검사, 보관 안내 | 없음. 경로와 이름 표기만 다르다 |
 
 ## 들어 있는 자료

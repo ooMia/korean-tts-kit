@@ -14,8 +14,8 @@
 
 - 평가 문장은 기본으로 옆의 eval_sentences_ko.tsv 를 쓴다. prompts.tsv 를 --sentences 로 주면
   학습용 녹음을 대본대로 읽었는지도 같은 방법으로 볼 수 있다.
-- WAV 파일 이름에 문장 번호가 들어 있으면 된다(s01.wav, read_s01_take02.wav). 여러 개면 이름순으로
-  마지막 것을 쓴다.
+- WAV 파일 이름에 문장 번호가 들어 있으면 된다(s01.wav, read_s01_take02.wav). 한 문장에 여러 개면
+  이름순으로 마지막 것만 받아 적고 나머지 파일 이름을 끝에 알려 준다.
 - transcribe 만 faster-whisper 가 필요하고 나머지는 표준 라이브러리로 동작한다.
 
 종료 코드: 0 정상, 1 합성 서버가 거절했거나 꺼져 있음, 2 입력 문제
@@ -126,20 +126,20 @@ def cmd_synth(args: argparse.Namespace) -> None:
 # --- transcribe ----------------------------------------------------------------------------
 
 
-def match_wavs(folder: Path, ids: list[str]) -> dict[str, Path]:
-    """문장 번호가 파일 이름에 '_' 로 구분된 토막으로 들어 있는 WAV 를 찾는다."""
-    wavs = sorted(folder.glob("*.wav"))
-    found = {}
-    for pid in ids:
-        for wav in wavs:
-            if f"_{pid}_" in f"_{wav.stem}_":
-                found[pid] = wav
+def match_wavs(folder: Path, ids: list[str]) -> dict[str, list[Path]]:
+    """문장 번호가 파일 이름에 '_' 로 구분된 토막으로 들어 있는 WAV 를 문장별로 이름순으로 모은다."""
+    found: dict[str, list[Path]] = {}
+    for wav in sorted(folder.glob("*.wav")):
+        hits = [pid for pid in ids if f"_{pid}_" in f"_{wav.stem}_"]
+        if hits:
+            # q01 과 q01_2 가 함께 있으면 q01_2.wav 는 둘 다에 걸린다. 긴 번호가 맞다.
+            found.setdefault(max(hits, key=len), []).append(wav)
     return found
 
 
 def cmd_transcribe(args: argparse.Namespace) -> None:
-    wavs = match_wavs(args.wav_dir, list(load_sentences(args.sentences)))
-    if not wavs:
+    takes = match_wavs(args.wav_dir, list(load_sentences(args.sentences)))
+    if not takes:
         raise InputError(f"파일 이름에 문장 번호가 든 WAV 가 없다: {args.wav_dir}")
     try:
         from faster_whisper import WhisperModel
@@ -148,12 +148,16 @@ def cmd_transcribe(args: argparse.Namespace) -> None:
 
     model = WhisperModel(args.model, device=args.device, compute_type="int8")
     with (args.wav_dir / ASR_FILE).open("w", encoding="utf-8", newline="\n") as out:
-        for i, (pid, wav) in enumerate(wavs.items(), 1):
+        for i, (pid, wavs) in enumerate(takes.items(), 1):
+            wav = wavs[-1]
             # beam_size=1 은 멀쩡한 사람 음성도 빈칸으로 돌려주는 일이 있었다.
             segments, _info = model.transcribe(str(wav), language="ko", beam_size=5, condition_on_previous_text=False)
             heard = "".join(segment.text for segment in segments).strip()
             out.write(json.dumps({"prompt_id": pid, "asr_text": heard}, ensure_ascii=False) + "\n")
-            print(f"[{i}/{len(wavs)}] {wav.name}: {heard}", flush=True)
+            print(f"[{i}/{len(takes)}] {wav.name}: {heard}", flush=True)
+    unused = [wav.name for wavs in takes.values() for wav in wavs[:-1]]
+    if unused:
+        print(f"주의: 같은 문장의 녹음이 여럿이라 받아 적지 않은 파일 {len(unused)}개: {', '.join(unused)}", file=sys.stderr)
 
 
 # --- report --------------------------------------------------------------------------------

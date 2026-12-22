@@ -60,8 +60,8 @@ take 기록과 매니페스트는 **페이지 메모리에만** 있다. 새로�
 - **대본 불러오기**: `prompts.jsonl`(각 줄 `{"prompt_id"|"id"|"utt_id", "text"|"transcript", "license"}`)과 `prompts.tsv`(헤더 있음/없음 모두)를 읽는다. `pipeline/` 의 `prompt_id  char_len  stratum  text` 헤더도 그대로 읽고, 바로 시험할 수 있는 **내장 샘플 대본 5문장**도 있다.
 - **목적 선택**: `read`(낭독) 또는 `shadow`(섀도잉).
 - **파일명 자동 생성**: `{purpose}_{prompt_id}_take{NN}.wav` (예: `read_p0001_take01.wav`). 사용자가 파일명을 직접 입력하지 않는다. `prompt_id`는 파일명에 안전한 문자만 남기고(한글·공백·특수문자는 `_`로 치환, 비면 `prompt`) 정규화한다.
-- **take 자동 증가·덮어쓰기 방지**: `purpose + prompt_id` 조합마다 기존 최대 take + 1이 다음 take가 된다. 재녹음 버튼을 누르면 `takeNN`이 자동 증가하고, 기존 take는 `accepted`(게이트 통과·경고) 또는 `rejected`(게이트 불량) 상태로 목록에 남는다. 같은 이름이 이미 있으면 저장을 중단하는 충돌 검사도 있다.
-- **`recordings.jsonl` 다운로드**: 4번 카드 버튼으로 모든 take의 매니페스트를 한 번에 받는다. 행에는 UTC ISO 타임스탬프와 아래 필드가 들어가며, 라이선스 선택지는 `pipeline/` 허용 목록(`CC-BY-4.0`, `CC0-1.0`, `MIT`, `Apache-2.0`)이다.
+- **take 자동 증가·덮어쓰기 방지**: 파일명이 같아지는 녹음끼리 세어 기존 최대 take + 1이 다음 take가 된다(`가1`과 `나1`은 둘 다 `read_1_take01.wav` 가 되므로 번호를 이어서 쓴다). 재녹음 버튼을 누르면 `takeNN`이 자동 증가하고, 기존 take는 `accepted`(게이트 통과·경고) 또는 `rejected`(게이트 불량) 상태로 목록에 남는다. 같은 이름이 이미 있으면 저장을 중단하는 충돌 검사도 있다.
+- **`recordings.jsonl` 다운로드**: 4번 카드 버튼으로 모든 take의 매니페스트를 한 번에 받는다. 행에는 UTC ISO 타임스탬프와 아래 필드가 들어가며, 대본에 라이선스가 없을 때 고르는 선택지는 `pipeline/` 허용 목록(`CC-BY-4.0`, `CC0-1.0`, `MIT`, `Apache-2.0`)이다.
 
 | 필드 | 설명 |
 | --- | --- |
@@ -70,7 +70,7 @@ take 기록과 매니페스트는 **페이지 메모리에만** 있다. 새로�
 | `filename`, `audio` | 표준 파일명. `audio`는 `pipeline/` 의 `audio` 필드와 맞춘 같은 값 |
 | `text`, `speaker`, `language` | 대본 원문, 화자 표기(기본 `speaker1`), `ko` |
 | `duration_sec`, `sample_rate`, `channels` | 실제 녹음 길이(초), 샘플레이트(보통 48000), 1(모노) |
-| `license` | 녹음 라이선스(선택값) |
+| `license` | 대본에 적힌 라이선스. 대본에 없으면 화면에서 고른 값 |
 | `status`, `accepted` | `accepted`/`rejected`와 불리언 |
 | `quality_gate` | 게이트 5항목 결과 전체(판정·수치·사유·임계값 JSON) |
 
@@ -111,7 +111,7 @@ python3 recorder/scripts/quality_gate_cli.py data/recordings \
 
 - 옵션: `--noise-floor-dbfs`(없으면 파일별 추정), `--min-sec`/`--max-sec`(기본 3.0/10.0), `--format md|json`, `--json-out`, `--md-out`.
 - 5항목과 임계값은 `recorder/index.html`의 CORE와 같다. **단일 HTML 요구사항 때문에 공유 모듈로 묶지 않았으므로, 한쪽 임계값을 바꾸면 다른 쪽도 함께 바꿔야 한다.**
-- 16-bit PCM WAV를 읽는다. 채널이 2개 이상이면 모노로 평균 다운믹스한다. 16-bit가 아니거나 헤더가 깨진 파일은 사용법·입출력 오류(종료 코드 2)다.
+- 16-bit PCM WAV를 읽는다. 채널이 2개 이상이면 모노로 평균 다운믹스하되, 한 채널만 클리핑돼도 불량으로 잡는다. 16-bit가 아니거나 헤더가 깨진 파일은 사용법·입출력 오류(종료 코드 2)다.
 - 종료 코드: `0` 모두 통과/경고, `1` 불량 1개 이상, `2` 사용법·입출력 오류.
 
 ### 3.2 `generate_bad_examples.py` — 합성 비교 샘플 4종 생성
@@ -132,11 +132,11 @@ python3 -m py_compile recorder/scripts/*.py
 
 - 합성 WAV 4종 생성 → `ok_reference` 정상 통과, `bad_clipping` 클리핑 검출, `bad_too_quiet` 저볼륨 검출, `bad_noisy` SNR 부족 검출, 1.5초/11초 길이 이탈 검출, 2초 앞 침묵 검출, `--noise-floor-dbfs` 반영, CLI JSON/마크다운/종료 코드 검증.
 - `recorder/index.html` 정적 검사: `CORE_START`/`CORE_END` 구획, 필수 함수 선언, CORE의 DOM 비의존, 외부 `http(s)` 자산·`<script src>`·`new MediaRecorder` 없음, 4개 기능 섹션 존재.
-- **Node.js가 있으면** `CORE` 구획을 꺼내 `node --check`로 구문을 검사하고, `buildStandardFilename`·`parsePromptsText`·`analyzePcmSamples`·`encodeMono16Wav`·`buildManifestRow`·`measureLevel`·`evaluateRoomCheck` 단위 검증을 한다. Node가 없으면 이 두 검사만 건너뛰고 나머지는 그대로 통과한다. JS가 인코딩한 WAV를 Python `wave` 모듈로 다시 열어 헤더·샘플 값까지 확인한다.
+- **Node.js가 있으면** `CORE` 구획을 꺼내 `node --check`로 구문을 검사하고, `buildStandardFilename`·`nextTakeNumber`·`parsePromptsText`·`analyzePcmSamples`·`encodeMono16Wav`·`buildManifestRow`·`measureLevel`·`evaluateRoomCheck` 단위 검증을 한다. Node가 없으면 이 두 검사만 건너뛰고 나머지는 그대로 통과한다. JS가 인코딩한 WAV를 Python `wave` 모듈로 다시 열어 헤더·샘플 값까지 확인한다.
 
 ## 4. `pipeline/` 과 이어 쓰기
 
-1. `pipeline/scripts/prepare_prompts.py` 로 만든 `prompts.jsonl` 또는 `prompts.tsv`, 평가 문장 `pipeline/scripts/eval_sentences_ko.tsv` 를 이 녹음기의 **대본 파일 불러오기**로 읽는다.
+1. `pipeline/scripts/prepare_prompts.py` 로 만든 `prompts.jsonl` 또는 `prompts.tsv`, 평가 문장 `pipeline/scripts/eval_sentences_ko.tsv` 를 이 녹음기의 **대본 파일 불러오기**로 읽는다. 문장마다 라이선스가 다르면 `prompts.jsonl` 을 쓴다. 나머지 둘에는 라이선스 열이 없다.
 2. 녹음한 WAV와 `recordings.jsonl` 을 리포 루트의 `data/recordings/` 에 함께 저장한다.
 3. 모든 take 가 담긴 `recordings.jsonl` 을 그대로 넘긴다. `rejected` take 는 검증과 빌드가 스스로 뺀다. 게이트는 통과했지만 잘못 읽은 take 는 `recordings.jsonl` 에서 그 줄의 `accepted` 를 `false` 로 바꾸면 빠진다. 남은 take 는 모두 학습 목록에 들어가고, 한 문장의 낭독(`read`)과 섀도잉(`shadow`)은 파일 이름으로 구분한다.
 
@@ -169,6 +169,6 @@ python3 pipeline/scripts/build_dataset_manifest.py --input data/recordings/recor
 - 실제 브라우저 UI 스모크는 이 작업 환경의 **headless Chromium에서 가짜 마이크 장치(fake media stream)**로만 실행했다(데스크톱 1360px·모바일 390px 렌더, 콘솔·페이지 오류 0건, 방 체크·녹음·게이트·WAV/매니페스트 다운로드·합성 패널 확인). 이때 가짜 장치 입력이 클리핑되어 `rejected` 경로는 실제로 확인했고, `accepted` 저장 경로는 CORE 단위 테스트와 Python 합성 샘플 테스트로만 확인했다.
 - `AudioWorklet` 우선 경로(HTTP는 Blob URL 1회, `file://`는 Blob 실패 후 data URL 재시도)와 `ScriptProcessorNode` 대체 경로 모두 headless Chromium에서 동작을 확인했지만, 다른 브라우저·실제 오디오 하드웨어의 동작·지연은 측정하지 않았다. 이 환경의 `file://` headless Chromium은 Blob URL `addModule`이 `AbortError`로 실패해 data URL 재시도를 거쳤다.
 - 합성 비교 샘플 4종을 **사람 귀로 청취 평가**하지 않았다. 합성 신호이므로 음질 비교의 기준으로만 쓰고, 실제 사람 목소리의 좋고 나쁨을 대표하지 않는다.
-- `quality_gate_cli.py`는 합성한 48kHz·Mono·16-bit WAV로만 테스트했다. 8/24/32-bit WAV, 스테레오 다운믹스, 손상된 WAV, 스테레오 실제 파일은 테스트하지 않았다.
+- `quality_gate_cli.py`는 합성한 48kHz·16-bit WAV(모노, 한 채널만 클리핑된 스테레오)로만 테스트했다. 8/24/32-bit WAV, 손상된 WAV, 실제 스테레오 녹음은 테스트하지 않았다.
 - JS CORE와 Python CLI의 임계값은 같은 값을 손으로 맞춰 두었다. 자동 테스트가 양쪽의 시나리오 판정을 각각 검증하지만, 한쪽 임계값만 바꾸면 어긋날 수 있다.
 - `pipeline/` 과의 연결은 합성 WAV로만 확인했다. 실제 녹음과 Windows 경로에서는 확인하지 않았다.

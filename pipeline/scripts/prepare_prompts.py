@@ -227,7 +227,16 @@ def _read_text_rows(path: Path) -> tuple[list[dict], list[dict]]:
             if not text.strip():
                 errors.append({"file": str(path), "line": lineno, "reason": "text 누락"})
                 continue
-            rows.append({"source_id": rid, "text": text, "license": "", "source": "", "source_line": lineno})
+            named = dict(zip(header or [], cols))
+            rows.append(
+                {
+                    "source_id": rid,
+                    "text": text,
+                    "license": named.get("license", "").strip(),
+                    "source": named.get("source", "").strip(),
+                    "source_line": lineno,
+                }
+            )
         return rows, errors
 
     if suffix == ".txt":
@@ -284,13 +293,14 @@ def load_candidates(inputs: list[Path], default_license: str, default_source: st
                 duplicate_count += 1
                 continue
             seen_text.add(text)
-            raw_license = str(row["license"] or default_license or origin["license"])
+            # 파일 형식으로 아는 출처가 먼저다. --license 가 앞서면 함께 넣은 Zeroth 문장의 고지 근거가 사라진다.
+            raw_license = str(row["license"] or origin["license"] or default_license)
             deduped.append(
                 {
                     "source_id": str(row["source_id"] or "").strip(),
                     "text": text,
                     "license": normalize_license(raw_license) or raw_license,
-                    "source": str(row["source"] or default_source or origin["source"]).strip(),
+                    "source": str(row["source"] or origin["source"] or default_source).strip(),
                     "char_len": char_length(text),
                 }
             )
@@ -758,8 +768,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-chars", type=int, default=12, help="최소 글자 수(공백 제외, 기본 12)")
     p.add_argument("--max-chars", type=int, default=45, help="최대 글자 수(공백 제외, 기본 45)")
     p.add_argument("--seed", type=int, default=42, help="샘플링 시드(기본 42)")
-    p.add_argument("--license", default="", help="입력 행에 라이선스가 없을 때 쓸 값(*.trans.txt 는 기본 CC-BY-4.0, 나머지는 빈칸)")
-    p.add_argument("--source", default="", help="입력 행에 출처가 없을 때 쓸 값(*.trans.txt 는 기본 zeroth-korean, 나머지는 빈칸)")
+    p.add_argument("--license", default="", help="라이선스가 적혀 있지 않은 문장에 쓸 값(기본 빈칸). *.trans.txt 는 Zeroth-Korean 으로 보고 언제나 CC-BY-4.0 으로 적는다")
+    p.add_argument("--source", default="", help="출처가 적혀 있지 않은 문장에 쓸 값(기본 빈칸). *.trans.txt 는 언제나 zeroth-korean 으로 적는다")
     p.add_argument("--overwrite", action="store_true", help="기존 prompts.jsonl/prompts.tsv 덮어쓰기")
 
     p.add_argument("--verify-manifest", metavar="PATH", help="녹음 매핑 매니페스트를 검사")
