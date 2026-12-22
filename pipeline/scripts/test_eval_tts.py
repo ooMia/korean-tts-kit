@@ -140,6 +140,20 @@ class ReportTests(TempDirTest):
         self.assertIn("| 전체 | 1 | 0.0% | 0.0% |", res.stdout)
         self.assertIn("s2", res.stderr)
 
+    def test_audio_changed_after_transcription_is_reported(self) -> None:
+        # given: old 는 받아 적은 뒤에 음성을 다시 만들었고, new 는 음성을 만든 뒤에 받아 적었다.
+        sentences = self.write_sentences(("s1", "평서", "좋아요.", ""))
+        old, new = self.write_asr("old", {"s1": "좋아요"}), self.write_asr("new", {"s1": "좋아요"})
+        for folder in (old, new):
+            write_wav(folder / "s1.wav", 0.1)
+        os.utime(old / "asr.jsonl", (0, 0))
+        os.utime(new / "s1.wav", (0, 0))
+        # when
+        res = self.report(sentences, old, new)
+        # then
+        self.assertIn(f"transcribe 를 다시 실행한다: {old}", res.stderr)
+        self.assertNotIn(str(new), res.stderr)
+
     def test_no_result_file_exits_2(self) -> None:
         sentences = self.write_sentences(("s1", "평서", "좋아요.", ""))
         res = self.report(sentences, self.root / "nothing")

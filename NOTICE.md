@@ -12,4 +12,5 @@
 | GPT-SoVITS 커뮤니티 사본 | `gptsovits-mirror` | 사본에는 표기 없음(원본 프로젝트는 MIT) |
 | CosyVoice 공식 Space | `cosyvoice-space` | Apache-2.0(공식 모델 카드 기준) |
 | CosyVoice 커뮤니티 사본 | `cosyvoice-mirror` | 사본의 카드는 MIT, 원본 프로젝트는 Apache-2.0 |
+| 가중치 모델 카드 5개 | `licenses` | 카드마다 다르다. 라이선스 표기를 읽는 데만 쓴다 |
 | WeText 영어 규칙 | `wetext-en` | Apache-2.0(패키지 표기. 규칙 파일의 별도 표기는 확인하지 않음) |

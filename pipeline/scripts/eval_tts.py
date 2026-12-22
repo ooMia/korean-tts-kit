@@ -198,6 +198,8 @@ def load_heard(folder: Path) -> dict[str, str]:
     path = folder / ASR_FILE
     if not path.is_file():
         raise InputError(f"{path} 가 없다. transcribe 를 먼저 실행한다.")
+    if any(wav.stat().st_mtime > path.stat().st_mtime for wav in folder.glob("*.wav")):
+        print(f"주의: 받아 적은 뒤에 바뀐 음성이 있다. transcribe 를 다시 실행한다: {folder}", file=sys.stderr)
     rows = map(json.loads, path.read_text(encoding="utf-8").splitlines())
     return {row["prompt_id"]: row["asr_text"] for row in rows}
 

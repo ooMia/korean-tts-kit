@@ -4,8 +4,8 @@
 사용법 (리포 루트에서):
   python research/replay.py --list            실험 목록
   python research/replay.py                   인터넷 없이 되는 실험만(약 30초)
-  python research/replay.py online            자료를 받아야 하는 실험까지(약 1분 30초)
-  python research/replay.py all               받아쓰기 모델을 돌리는 느린 실험까지(4코어 CPU 에서 약 10분)
+  python research/replay.py online            자료를 받아야 하는 실험까지(처음에는 약 2분 30초)
+  python research/replay.py all               받아쓰기 모델을 돌리는 느린 실험까지(4코어 CPU 에서 약 8분)
   python research/replay.py E01 E07           골라서 실행
   --save                                      통과한 출력을 research/results/ 에 기록
 
@@ -35,6 +35,7 @@ EXPERIMENTS = [
     ("E13P", "offline", "README 명령을 PowerShell 에서 순서대로 실행", None, [], [PY, X / "e13_readme_replay.py", "pwsh"], ["명령 14개, 실패 0개", "data 파일: 0"]),
     ("E16", "offline", "원본 README 첫 명령을 PowerShell 에서 실행", None, [], [PY, X / "e16_original_first_command.py", "pwsh"], ["PowerShell exit 1", "Missing expression after unary operator '--'"]),
     ("E14", "offline", "녹음기가 평가 문장을 읽는지", None, [], ["node", X / "e14_recorder_reads_eval.js"], [r"문장 30 오류 0 read_s01_take01\.wav"]),
+    ("E17", "offline", "녹음기의 take 를 학습 목록까지 넘기기", None, [], [PY, X / "e17_recorder_to_list.py", "node"], ["take 13개, 녹음기가 불합격 1개, 사람이 뺀 것 1개, 섀도잉 1개", "VERIFY: PASS prompts=10 mapped=10 issues=0", "BUILD: OK samples=11 .*skipped_takes=2", "경로 11개, 다른 폴더에서도 열리는 것 11개"]),
     ("E03N", "online", "읽는 속도를 처음부터 다시 측정", None, [], [PY, X / "e03_zeroth_speed.py", "collect", HERE / "out/zeroth_clip_seconds.json"], ["길이가 같은 녹음 1000 / 1000", "중앙값=5.03"]),
     ("E05N", "online", "화자 수와 문장당 낭독자 수", "duck", [], [PY, X / "e05_zeroth_text.py", "readers"], [r"\(22263, 105, 3003\)", r"\(1, 7\.0, 7\.41, 19\)"]),
     ("E07", "online", "GPT-SoVITS 가 숫자·영어를 바꾸는 방식", "reading", ["gsv-space"], [PY, X / "e07_gsv_reading.py", C / "gsv-space", SENTENCES], ["이리만 팔천", "사[.]오도", "피와이티에이치오에느로", r"'숫자': \[5, 2, 2, 0\]", r"'평서': \[5, 0, 0, 0\]"]),
@@ -44,6 +45,7 @@ EXPERIMENTS = [
     ("E11", "online", "Colab 셀 6·7·9·10 을 가짜 모델로 실행", None, ["cosyvoice-space"], [PY, X / "e11_colab_stub_run.py", C / "cosyvoice-space"], ["셀 7: 30 파일", "셀 6 exit 0", r"가중치 파일이 없을 때: exit 1 \| 학습을 불렀는가 False", r"있을 때: exit 0 \| 학습 호출 2 회", "뺀 인자 None -> 거부", "뺀 인자 --onnx_path -> 받아들임", "셀 10 원본: 복사 exit 1, 옮겨진 체크포인트 0개", "셀 10 현재: 복사 exit 0, 옮겨진 체크포인트 1개"]),
     ("E12", "online", "문서가 근거로 삼은 외부 코드 줄", None, ["gsv-space", "gptsovits-mirror", "cosyvoice-space", "cosyvoice-mirror"], [PY, X / "e12_source_facts.py", C], [r"(확인 \|[^\n]*\n){19}", r"읽는 곳: \[\]", "apache-2.0 .*hift.pt=있음 hifigan.pt=없음"]),
     ("E15", "online", "Zeroth 공식 압축 파일의 폴더 구조", None, ["zeroth-part"], [PY, X / "e15_zeroth_archive.py", C / "zeroth-part/part.tgz"], ["[.]flac 파일 [0-9]+개, 폴더 깊이 3", "전사문 7 개", "찾을 수 있는 전사문: 0"]),
+    ("E18", "online", "모델 카드에 적힌 가중치 라이선스", None, ["licenses"], [PY, X / "e18_weight_licenses.py", C / "licenses"], [r"GPT-SoVITS \| mit", r"Qwen3-TTS-0\.6B-Base \| apache-2\.0", r"Fun-CosyVoice3-0\.5B \| apache-2\.0 \| 235번째 줄에 academic purposes only", r"F5-TTS \| cc-by-nc-4\.0", r"fish-speech-1\.5 \| cc-by-nc-sa-4\.0"]),
     ("E06R", "slow", "사람 녹음 45개를 처음부터 다시 받아쓰기", "asr", ["zeroth-part"], [PY, X / "e06_asr.py", "run", C], [r"전체 \| 45 \| [67]\.\d%", "녹음 45 빈 결과 0"]),
     ("E06P", "slow", "beam_size 와 빈 결과", "asr", ["zeroth-part"], [PY, X / "e06_asr.py", "params", C], ["118_003_0066 beam 1: ''", "118_003_0066 beam 5: '검찰은"]),
 ]
@@ -82,7 +84,7 @@ def venv_python(name: str | None) -> str:
 
 
 def need_tool(cmd: list) -> None:
-    tool = "node" if cmd[0] == "node" else {"bash": "bash", "pwsh": os.environ.get("PWSH", "pwsh")}.get(str(cmd[-1]))
+    tool = "node" if cmd[0] == "node" else {"bash": "bash", "node": "node", "pwsh": os.environ.get("PWSH", "pwsh")}.get(str(cmd[-1]))
     if tool and not shutil.which(tool):
         raise NoTool(tool)
 

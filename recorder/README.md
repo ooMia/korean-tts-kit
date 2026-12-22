@@ -138,14 +138,14 @@ python3 -m py_compile recorder/scripts/*.py
 
 1. `pipeline/scripts/prepare_prompts.py` 로 만든 `prompts.jsonl` 또는 `prompts.tsv`, 평가 문장 `pipeline/scripts/eval_sentences_ko.tsv` 를 이 녹음기의 **대본 파일 불러오기**로 읽는다.
 2. 녹음한 WAV와 `recordings.jsonl` 을 리포 루트의 `data/recordings/` 에 함께 저장한다.
-3. 모든 take 가 담긴 `recordings.jsonl` 을 그대로 넘긴다. `rejected` take 는 검증과 빌드가 스스로 빼고, 한 문장의 낭독(`read`)과 섀도잉(`shadow`)은 파일 이름으로 구분한다.
+3. 모든 take 가 담긴 `recordings.jsonl` 을 그대로 넘긴다. `rejected` take 는 검증과 빌드가 스스로 뺀다. 게이트는 통과했지만 잘못 읽은 take 는 `recordings.jsonl` 에서 그 줄의 `accepted` 를 `false` 로 바꾸면 빠진다. 남은 take 는 모두 학습 목록에 들어가고, 한 문장의 낭독(`read`)과 섀도잉(`shadow`)은 파일 이름으로 구분한다.
 
 ```bash
 python3 pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files
 python3 pipeline/scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list data/manifests/gpt_sovits.list --cosyvoice-jsonl data/manifests/cosyvoice.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42
 ```
 
-이 형식(여러 take, `rejected`, 낭독과 섀도잉)을 끝까지 넣어 본 실험은 [연구 기록 E01](../research/README.md)에 있다.
+이 형식(여러 take, `rejected`, 낭독과 섀도잉)을 끝까지 넣어 본 실험은 [연구 기록 E17](../research/README.md)에 있다.
 
 ## 5. 한계: 측정 가능한 최악 불량 vs 사람이 들어야 하는 주관적 음질
 

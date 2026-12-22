@@ -109,3 +109,8 @@ weights	v2Pro/s2Gv2ProPlus.pth	200125741	d42a22bbbf65fb2bbdd45ad6a66841156977db4
 wetext-en	tagger.fst	5600314	ee9353d503e20d6dd89508588ad2e261c837046ca38fac878faeb1e433abcb08	https://www.modelscope.cn/api/v1/models/pengzhendong/wetext/repo?Revision=master&FilePath=en/tn/tagger.fst
 wetext-en	verbalizer.fst	6283074	787142a2085a8eda20cfea2cd6295441347aadd6ed13de3a9905f2bd8b64ac8c	https://www.modelscope.cn/api/v1/models/pengzhendong/wetext/repo?Revision=master&FilePath=en/tn/verbalizer.fst
 zeroth-part	part.tgz	41943040	6c28a684510c38fe6bad0cb606269685dcf5d4fe996e1c3b0e96e6a955e1946d	https://openslr.trmal.net/resources/40/zeroth_korean.tar.gz
+licenses	GPT-SoVITS.md	114	343d9f4c4a52dcbb3f47b16ec9086bca7d18c2281480eeccfc1285061663482d	https://huggingface.co/lj1995/GPT-SoVITS/resolve/8f8857563c040d542de108a2c18b0425abd6c9c5/README.md
+licenses	Qwen3-TTS-0.6B-Base.md	3640	181187b6057906bd960bc7f938d0b7a16652509776a0d52c4885b4ae5ccda0ea	https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/5d83992436eae1d760afd27aff78a71d676296fc/README.md
+licenses	Fun-CosyVoice3-0.5B.md	11982	d4ec0fe1342b60a424ce1cd8971c670d26be38068a96148bcb6a1b8a334c3088	https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/resolve/29e01c4e8d000f4bcd70751be16fa94bf3d85a18/README.md
+licenses	F5-TTS.md	630	cf3354feaf4020527b3642b12a5a382de13d0af6bc99e8d37bee84425c1ca224	https://huggingface.co/SWivid/F5-TTS/resolve/84e5a410d9cead4de2f847e7c9369a6440bdfaca/README.md
+licenses	fish-speech-1.5.md	1678	35016099c065ee1e9206e843ae5b1376f90563a4e94d848dfaae5a1772ac574e	https://huggingface.co/fishaudio/fish-speech-1.5/resolve/275a984d33c33659e39eed41ff5bcd6e67517f4c/README.md

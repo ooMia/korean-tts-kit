@@ -11,12 +11,12 @@ python research/replay.py online
 python research/replay.py all
 ```
 
-차례대로 목록, 인터넷 없이 되는 실험(약 30초), 자료를 받는 실험까지(약 1분 30초), 받아쓰기 모델을 돌리는 느린 실험까지(약 10분)다. 핵심 값이 기록과 다르면 `FAIL` 과 달라진 값을 보여 준다.
+차례대로 목록, 인터넷 없이 되는 실험(약 30초), 자료를 받는 실험까지(처음에는 내려받기를 포함해 약 2분 30초), 받아쓰기 모델을 돌리는 느린 실험까지(약 8분)다. 핵심 값이 기록과 다르면 `FAIL` 과 달라진 값을 보여 준다.
 
 - **고정한 것:** 외부 코드와 자료는 커밋이 고정된 주소에서 받아 [`sources.lock.tsv`](sources.lock.tsv)의 체크섬과 맞춰 본다. 파이썬 패키지는 하위 패키지까지 [`requirements/`](requirements/)에 버전을 적었다. `faster-whisper` 만 고정했을 때 하위 패키지 `av` 가 19.1로 올라가 받아쓰기가 멈춘 적이 있다.
-- **필요한 것:** Python 3.11 이상. 목록 파일 첫 줄에 적힌 버전의 Python(E07은 3.11, 나머지는 3.13), E13P·E16은 PowerShell, E14는 Node.js가 있어야 하며 없으면 그 실험만 건너뛴다. PowerShell이 다른 이름이면 환경변수 `PWSH` 로 알려 준다.
+- **필요한 것:** Python 3.11 이상. 목록 파일 첫 줄에 적힌 버전의 Python(E07은 3.11, 나머지는 3.13), E13P·E16은 PowerShell, E14·E17은 Node.js가 있어야 하며 없으면 그 실험만 건너뛴다. PowerShell이 다른 이름이면 환경변수 `PWSH` 로 알려 준다.
 - **확인한 환경:** Linux(4코어 CPU, GPU 없음), Python 3.13.18, ffmpeg 6.1.1, PowerShell 7.4. Windows에서는 돌려 보지 않았다. E11과 E13은 bash를 쓰므로 WSL2가 필요하다.
-- 마지막으로 통과한 출력은 [`results/`](results/)에 있다. `--save` 를 붙이면 새 출력으로 바꾼다.
+- 통과한 출력은 [`results/`](results/)에 있다. 이 리포를 새로 복제한 폴더에서 캐시 없이 처음부터 돌려 저장한 것이다. `--save` 를 붙이면 새 출력으로 바꾼다.
 
 ## 알아낸 것
 
@@ -43,6 +43,8 @@ python research/replay.py all
 | E14 | 녹음기의 파서가 평가 문장 30개를 오류 없이 읽는다 | 같은 파일로 평가용 녹음도 한다 |
 | E15 | Zeroth 공식 압축 파일은 `test_data_01/003/<화자>/` 아래에 전사문이 있다. `폴더/*.trans.txt` 로는 하나도 찾지 못한다 | 폴더를 넘기면 하위 폴더까지 읽는다 |
 | E16 | 원본 README의 첫 명령은 PowerShell에서 문법 오류(`Missing expression after unary operator '--'`)로 멈춘다 | 줄 잇기(`\`)와 와일드카드를 쓰지 않는다 |
+| E17 | 녹음기의 실제 함수로 만든 take 13개를 고르지 않고 넘겨도, 불합격 1개와 사람이 뺀 1개만 빠진다. 나머지 11개는 학습 목록에 들어가고 어느 폴더에서나 열린다 | 합격 take만 고르는 중간 스크립트를 두지 않는다 |
+| E18 | 모델 카드의 가중치 라이선스는 GPT-SoVITS가 MIT, Qwen3-TTS와 Fun-CosyVoice3가 Apache-2.0, F5-TTS가 CC-BY-NC-4.0, Fish Speech 1.5가 CC-BY-NC-SA-4.0이다. Fun-CosyVoice3 카드에는 "academic purposes only" 문구도 있다 | 비상업 가중치는 쓰지 않는다. CosyVoice3는 배포하기 전에 다시 확인한다 |
 
 숫자 5문장 중 GPT-SoVITS는 2개, CosyVoice는 5개를 틀리게 바꿨다. 이것은 **글자 변환만** 돌린 결과이고 음성을 들은 결과가 아니다.
 
@@ -75,6 +77,7 @@ python research/replay.py all
 
 - **음성 합성.** GPT-SoVITS도 CosyVoice도 음성을 만들어 보지 않았다. 음질, 음색, 실제 서버 연결은 모른다. GPT-SoVITS 가중치의 주소와 체크섬은 `sources.lock.tsv` 의 `weights` 묶음에 있다.
 - CPU에서 합성을 시험하려던 스크립트 초안은 한 번도 실행하지 않아 넣지 않았다. 합성은 `eval_tts.py synth` 로 한다.
+- 각 엔진 코드의 라이선스와, 함께 내려받는 부품의 라이선스. E18은 가중치 모델 카드만 본다.
 - 8GB VRAM에서의 학습, Colab GPU, 실제 Windows PC에서의 실행.
 - CosyVoice3의 공식 학습 예제 원문. 접근할 수 있는 사본은 v1 예제뿐이라 [Colab 런북](../pipeline/notebooks/colab_t4_quickstart.md)의 학습 셀은 v1과 공식 Space 코드로 맞춘 것이다.
 - GitHub의 최신 `train.py` 가 `--onnx_path` 를 받는지. E11은 공식 Space의 고정된 버전만 본다.

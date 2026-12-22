@@ -41,4 +41,4 @@ python research/replay.py
 
 ## 출처
 
-`pipeline/`, `recorder/`, `voice-spec/` 은 공개 리포 [oomia-dev/TIL](https://github.com/oomia-dev/TIL) 의 PR [77](https://github.com/oomia-dev/TIL/pull/77), [78](https://github.com/oomia-dev/TIL/pull/78), [69](https://github.com/oomia-dev/TIL/pull/69) 에서 커밋 이력과 함께 옮겼다. 외부 자료의 라이선스는 [NOTICE.md](NOTICE.md)에 있다.
+`pipeline/`, `recorder/`, `voice-spec/` 은 공개 리포 [oomia-dev/TIL](https://github.com/oomia-dev/TIL) 의 PR [77](https://github.com/oomia-dev/TIL/pull/77), [78](https://github.com/oomia-dev/TIL/pull/78), [69](https://github.com/oomia-dev/TIL/pull/69) 에서 커밋 이력과 함께 옮겼다. TIL에는 어느 프로젝트에서나 다시 쓸 수 있는 부분만 두고, 이 PC의 사양과 VRAM, 엔진별 학습 설정, Colab·GCP 절차, 합성(`synth`), 실험 기록은 이 리포에만 둔다. 외부 자료의 라이선스는 [NOTICE.md](NOTICE.md)에 있다.

@@ -68,13 +68,15 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 
 ### 4.2 모델·도구 (코드 라이선스와 가중치 라이선스를 분리해 확인)
 
+링크가 달린 가중치 라이선스는 2026-12-22에 그 버전의 모델 카드에서 확인했다([E18](../research/README.md)).
+
 | 모델/도구 | 코드 라이선스 | 가중치 라이선스 | 판정·주의 |
 | --- | --- | --- | --- |
-| **Fun-CosyVoice3-0.5B** (FunAudioLLM/CosyVoice) | **Apache-2.0** | **Apache-2.0** (HF 카드 메타데이터) | ✅ 주력. 단 모델 카드의 "academic purposes only" 면책 문구 해석이 공개 이슈(`QwenAudio/CosyVoice` #1973)로 확인 중 → 상업 배포 전 확인 항목 |
-| **GPT-SoVITS** (bilibili/GPT-SoVITS, 구 RVC-Boss 주소) | **MIT** | **MIT** (`lj1995/GPT-SoVITS`, HF) | ✅ 로컬 8GB 주력. UVR5·Damo ASR·Faster Whisper·G2PW·BigVGAN 등 선택 다운로드 구성요소는 각자 라이선스 확인 |
-| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | **Apache-2.0** | ✅ 선택적 비교군 |
-| F5-TTS | MIT | **CC-BY-NC-4.0** (Emilia 학습 때문) | ❌ 가중치 제외(비상업) |
-| Fish Speech / OpenAudio | 별도 커뮤니티 라이선스 | Research / CC BY-NC-SA | ❌ 제외 |
+| **Fun-CosyVoice3-0.5B** (FunAudioLLM/CosyVoice) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/blob/29e01c4e8d000f4bcd70751be16fa94bf3d85a18/README.md) | ✅ 주력. 단 모델 카드의 "academic purposes only" 면책 문구 해석이 공개 이슈(`QwenAudio/CosyVoice` #1973)로 확인 중 → 상업 배포 전 확인 항목 |
+| **GPT-SoVITS** (bilibili/GPT-SoVITS, 구 RVC-Boss 주소) | **MIT** | [**MIT**](https://huggingface.co/lj1995/GPT-SoVITS/blob/8f8857563c040d542de108a2c18b0425abd6c9c5/README.md) | ✅ 로컬 8GB 주력. UVR5·Damo ASR·Faster Whisper·G2PW·BigVGAN 등 선택 다운로드 구성요소는 각자 라이선스 확인 |
+| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md) | ✅ 선택적 비교군 |
+| F5-TTS | MIT | [**CC-BY-NC-4.0**](https://huggingface.co/SWivid/F5-TTS/blob/84e5a410d9cead4de2f847e7c9369a6440bdfaca/README.md) (Emilia 학습 때문) | ❌ 가중치 제외(비상업) |
+| Fish Speech / OpenAudio | 별도 커뮤니티 라이선스 | [CC-BY-NC-SA-4.0](https://huggingface.co/fishaudio/fish-speech-1.5/blob/275a984d33c33659e39eed41ff5bcd6e67517f4c/README.md)(1.5 기준) | ❌ 제외 |
 | HuBERT (fairseq) | MIT | fairseq README는 사전학습 모델에도 MIT 적용 명시(일부 HF 카드는 Apache-2.0) | ⚠️ 모델별 표기 확인 |
 | ContentVec | MIT | 원 배포 저장소의 가중치 별도 표기 확인 필요 | ⚠️ 확인 필요 |
 | SpeechBrain ECAPA-TDNN (`spkrec-ecapa-voxceleb`) | Apache-2.0 | 카드 Apache-2.0, 학습 데이터 VoxCeleb(CC BY 4.0, 원본 영상 저작권 유지; 출처 간 상업 문구 엇갈림) | ⚠️ 배포 전 데이터 계보 확인. 평가·특징 추출 용도로 먼저 사용 |
