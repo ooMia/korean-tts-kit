@@ -16,9 +16,11 @@
 | 2차 오프로드(fallback) | Colab T4 15GB(무료/저비용 단발 실험) · GCP Compute Engine GPU(T4 16GB / L4 24GB Spot VM, 짧게 생성 → 회수 → 즉시 종료/삭제). 시간당 단가·리전 GPU 쿼터는 콘솔 미실측 → **확인 필요** |
 | 보조 | macOS Pro(Apple Silicon/MPS)는 녹음·추론 보조만. CUDA 전용 패키지 제약으로 학습 메인은 비권장 |
 
-8GB VRAM 운영 원칙은 세 가지다. ① **학습 전에 특징을 오프라인으로 뽑아 캐시**해 인코더를 VRAM에서 내린다. ② **한 번에 하나의 모델만** 올리고(예: CosyVoice의 llm/flow/hifigan을 따로 학습), ③ **풀 파인튜닝보다 LoRA/소규모 미세조정**을 먼저 시도한다.
+8GB VRAM 운영 원칙은 세 가지다. ① **학습 전에 특징을 뽑아 두고**(학습기의 전처리 단계가 한다, 1.4절) 본 학습 때 인코더를 VRAM에서 내린다. ② **한 번에 하나의 모델만** 올리고(예: CosyVoice의 llm/flow/hifigan을 따로 학습), ③ **풀 파인튜닝보다 LoRA/소규모 미세조정**을 먼저 시도한다.
 
 ## 1. 3분리(disentanglement) 구조
+
+이 절은 모델이 안에서 하는 일을 설명한다. **직접 만들 것은 없다.** GPT-SoVITS와 CosyVoice는 사전학습된 인코더로 내용과 음색을 이미 나눠 쓰며, 우리가 주는 입력은 녹음 WAV와 대본뿐이다.
 
 ```text
 같은 대본/음소 내용을 공유하는 구조
@@ -34,7 +36,7 @@
 
 - **음소열**: 완성형 한글은 초성 19·중성 21·종성 28로 분해된다. 규칙 기반 자모 분해 + 발음사전(Zeroth-Korean에 포함된 lexicon, CC BY 4.0)으로 받침·연음·경음화 같은 발음형을 만든다. 숫자·영문·고유명사는 별도 발음 변환 규칙이 필요하다.
 - **연속 표현**: HuBERT(fairseq, MIT) 또는 ContentVec(MIT)의 중간층 특징은 화자 정보를 어느 정도 제거한 내용 표현이다. 같은 문장을 여러 화자가 읽은 쌍에서 내용 표현이 화자 간에 흔들리지 않게 하는 것이 핵심이다.
-- **데이터 레버리지**: Zeroth-Korean은 같은 3,000문장을 105명 화자가 읽은 구조다. 대본을 그대로 사용자 낭독 프롬프트로 쓰면 "같은 문장·다른 화자" 쌍이 자연스럽게 생겨 **발음·내용 쪽은 오픈 데이터셋이 이미 학습한 힘을 빌리고**, 사용자 음성은 음색 쪽에 집중시킬 수 있다.
+- **발음은 사전학습 모델에서 온다**: 이 파이프라인은 Zeroth-Korean의 전사문만 대본으로 쓰고 음성은 학습에 넣지 않는다. Zeroth-Korean 학습 분할은 3,003개 문장을 105명이 나눠 읽은 구조이며(문장 하나를 읽은 화자는 가운데값 7명) 모든 화자가 같은 문장을 읽지 않았다.
 
 ### 1.2 Speaker — 화자 음색
 
@@ -45,17 +47,17 @@
 ### 1.3 Prosody — 운율
 
 - **특징**: 로그 F0(피치 윤곽), 에너지(RMS), 발화 길이·음소 지속시간(duration). 프레임 단위 F0는 유성음 구간에서만 뽑고 무성음 구간은 보간·마스킹한다.
-- **선택**: 섀도잉 원문 화자의 억양을 빌릴지(`reference prosody`), 본인 억양을 유지할지(`self prosody`)를 실험 변수로 둔다. 발음 정확도는 오픈 데이터셋·G2P가, 억양·리듬은 사용자 녹음이 담당하는 식으로 나눠 볼 수 있다.
+- **선택**: 섀도잉 원문 화자의 억양을 빌릴지(`reference prosody`), 본인 억양을 유지할지(`self prosody`)를 실험 변수로 둔다. 발음 정확도는 사전학습 모델·G2P가, 억양·리듬은 사용자 녹음이 담당하는 식으로 나눠 볼 수 있다.
 
-### 1.4 오프라인 특징 추출과 캐시 (8GB 절감의 핵심)
+### 1.4 특징 추출은 학습기의 전처리 단계가 한다
 
-| 단계 | 도구 | 실행 위치 | 캐시 |
-| --- | --- | --- | --- |
-| 발음/내용 특징 | HuBERT·ContentVec(PyTorch) | GPU 또는 CPU 배치 | `data/features/content/*.npy` |
-| 화자 임베딩 | ECAPA-TDNN(SpeechBrain) | GPU 또는 CPU 배치 | `data/features/speaker/*.npy` |
-| F0·에너지·duration | `pyworld`/`librosa`/`parselmouth` | CPU 배치 | `data/features/prosody/*.npy` |
-| CosyVoice 학습용 임베딩·토큰 | `tools/extract_embedding.py`(`campplus.onnx`), `tools/extract_speech_token.py`(`speech_tokenizer_v3.onnx`) | ONNX(CPU) 배치 | `utt2embedding.pt`, `utt2speech_token.pt` |
+| 학습기 | 특징을 뽑는 단계 | 학습할 때 읽는 결과 |
+| --- | --- | --- |
+| GPT-SoVITS | WebUI 1A 데이터 포맷팅 | 실험 폴더의 `2-name2text.txt`(음소열), `4-cnhubert`(내용), `5-wav32k`(음성) 등 |
+| CosyVoice | `tools/extract_embedding.py`(`campplus.onnx`), `tools/extract_speech_token.py`(`speech_tokenizer_v3.onnx`) | `utt2embedding.pt`, `utt2speech_token.pt` 를 묶은 parquet |
 
+- **ContentVec·ECAPA-TDNN·F0를 따로 뽑아 `.npy` 로 저장해도 두 학습기는 읽지 않는다.** ECAPA-TDNN과 F0는 5절의 평가에만 쓴다.
+- GPT-SoVITS는 위 결과가 모두 있는 녹음만 학습에 쓰고, 하나라도 빠진 녹음은 멈추지 않고 건너뛴다. 1A가 끝나면 `5-wav32k` 의 파일 수가 학습 목록의 줄 수와 같은지 확인한다.
 - CosyVoice 공식 예제(`examples/libritts/cosyvoice3/run.sh`)도 stage 1–2에서 campplus 임베딩과 음성 토큰을 미리 추출해 캐시하며, "온라인 추출도 지원하지만 학습 속도에 영향"이라는 주석이 있다. **특징 추출은 배치로 몰아서 하고, 본 학습 때는 인코더를 VRAM에서 내리거나 CPU ONNX 로 돌리는 것**이 피크 VRAM 절감 포인트다.
 - 캐시는 `data/` 아래에 두고 `.gitignore` 로 제외한다. 내장 NVMe(477GB)는 작업 캐시, 외장 HDD(1.86TB)는 마스터 음성·데이터셋 장기 보관에 쓴다(PR #69 스토리지 정책과 같은 구성).
 
@@ -65,7 +67,7 @@
 | --- | --- | --- |
 | **GPT-SoVITS** 코드·가중치 (MIT / MIT) | **로컬 8GB 주력 — 추론·소규모 미세조정/LoRA 가능** | 공식 Changelog: v3 풀 파인튜닝 14GB, gradient checkpointing 12GB, **v3 LoRA 8GB**("8G GPU memory is enough", 2025-02-23 커밋 `56509a1`). 2026-04-18 PR #2767이 Windows 단일 GPU v3 LoRA 흐름 개선. 공식 README: 5초 음성으로 제로샷, **1분 데이터로 파인튜닝** 가능, 추론 RTF 0.028(4060 Ti)·0.014(4090) |
 | **Fun-CosyVoice3-0.5B** 코드·가중치 (Apache-2.0 / Apache-2.0) | **추론·양자화(FP16/INT8)·LoRA 는 8GB 대상, 풀 파인튜닝은 오프로드** | 공식 저장소·모델 카드는 Apache-2.0, 한국어 포함 9개 언어, 0.5B 파라미터. 공개된 최저 VRAM 수치는 확인되지 않음. 0.5B 가중치만 FP16으로 약 1GB(0.5×10⁹×2바이트, 추정)이고 토크나이저·보코더·활성값이 추가되나, 8GB 추론은 가능할 것으로 추정(미실측). 풀 파인튜닝은 외부 보고에서도 24GB 카드에서 피크 13.08GB → 8GB는 OOM 위험 큼 |
-| **전처리·특징 추출** (HuBERT/ContentVec·ECAPA-TDNN) | **오프라인 배치 추출·캐시 후 학습 시 언로드** | 위 1.4. CosyVoice ONNX 추출 도구는 공식 예제에 포함 |
+| **전처리·특징 추출** | **학습기의 전처리 단계로 먼저 끝내고 학습 시 인코더 언로드** | 위 1.4 |
 | **Qwen3-TTS (0.6B Base 등)** 코드·가중치 Apache-2.0 | 선택적 비교군(추가 공부용) | 공식 저장소·모델 카드 Apache-2.0. 주력 경로는 GPT-SoVITS와 Fun-CosyVoice3 |
 
 ### 2.1 GPT-SoVITS — Windows 로컬 8GB 주력 경로
@@ -139,7 +141,27 @@
 
 ## 5. 객관적 평가 지표
 
-`build_dataset_manifest.py` 의 train/val 분할은 **같은 문장·같은 prompt_id 가 train/val 에 동시에 가지 않도록** 묶어서 나누므로, val 점수는 외운 문장 암기가 아니라 일반화를 본다.
+### 5.1 고정 문장으로 비교하기 (`eval_tts.py`)
+
+학습하기 전 모델(`base`), 학습한 모델(`tuned`), 내가 직접 읽은 녹음(`me`)을 **같은 30문장**으로 비교한다. 실행 방법은 [README 6.2절](README.md#62-기준선--학습하기-전에-먼저-들어-본다)에 있다. 표를 읽을 때 네 가지를 주의한다.
+
+- **사람 녹음도 0%가 아니다.** Zeroth-Korean 시험 분할에서 사람이 읽은 45개를 기본 설정(`large-v3-turbo`)으로 받아 적으니 CER이 6.9%였다. ASR이 틀리기도 하고 녹음 자체에 잡담이 섞인 것도 있었다. 그래서 모델은 0%가 아니라 `me` 와 비교한다.
+- **숫자는 귀로 확인한다.** ASR은 "십 사 일"이라고 읽은 것을 "14일"로 바꿔 적는다(위 45개 중 10개). "3시"를 "삼 시"로 잘못 읽어도 "3시"로 적힐 수 있어 CER이 0%여도 안심할 수 없다. `report` 가 그런 문장 번호를 알려 준다.
+- **구간이 0을 포함하면 차이를 구분하지 못한 것이다.** 문장을 늘리거나 차이가 없다고 본다.
+- **CER은 음색과 억양을 재지 못한다.** `base` 의 30문장을 들으며 내 목소리로 들리는 문장을 센다. `eval_sentences_ko.tsv` 의 `check` 열에 문장마다 들을 점을 적어 두었다.
+
+| 표와 귀로 확인한 것 | 다음 행동 |
+| --- | --- |
+| 숫자·영어만 `me` 보다 나쁘다 | 녹음을 늘리지 않는다. 합성하기 전에 "3시"를 "세 시"로 바꾸는 전처리를 만든다 |
+| 평서·발음도 `me` 보다 나쁘다 | 참조 음성을 조용한 곳에서 다시 녹음해 한 번 더 잰다. 그래도 나쁘면 미세조정한다 |
+| 발음은 `me` 와 비슷한데 내 목소리 같지 않다 | 50문장(약 5분)을 녹음해 미세조정한다 |
+| 발음도 음색도 충분하다 | 학습하지 않고 이 상태로 쓴다 |
+
+이 표는 음성 합성에서 흔히 쓰는 진단 순서이며 이 PC에서 확인한 규칙은 아니다. 기준선을 재 보고 맞지 않으면 고친다.
+
+### 5.2 그 밖의 지표
+
+`build_dataset_manifest.py` 의 train/val 분할은 **같은 문장·같은 prompt_id 가 train/val 에 동시에 가지 않도록** 묶어서 나누므로, val 점수는 외운 문장 암기가 아니라 일반화를 본다. 아래 지표는 5.1의 비교로 결론이 나지 않을 때 더한다.
 
 | 지표 | 방법 | 해석 |
 | --- | --- | --- |
