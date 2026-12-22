@@ -8,7 +8,7 @@ TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 �
 
 - 유료 API, 상용 클라우드 스토리지, 유료 오디오 편집·전사 소프트웨어를 쓰지 않는다.
 - 변환·분할·검증·전사는 모두 로컬에서 실행 가능한 무료 오픈 소스 도구(`ffmpeg`, `ffprobe`, Python 3 표준 라이브러리 등) 기준으로만 구성한다. 이 플레이북의 스크립트는 추가 pip 의존성이 0개다.
-- 외부 서비스가 꼭 필요할 때만 무료 티어·준무료 한도 안의 대안을 쓰고, 예상 과금 요소를 먼저 확인한다. [01 모듈의 외부 무료 티어 표](01-audio-spec-and-criteria.md#외부-무료-티어와-과금-요소)에 과금 요소를 정리했다.
+- 외부 서비스가 꼭 필요할 때만 무료 티어·준무료 한도 안의 대안을 쓰고, 예상 과금 요소를 먼저 확인한다. [01 모듈의 외부 무료 티어 표](01-audio-spec-and-criteria.md#외부-무료-티어와-과금-요소)와 [02 모듈의 벤더별 무료 한도·위험 비교](02-storage-and-infra-limits.md#2-벤더별-공식-정책한도위험-비교)에 정리했다.
 
 ## TTS·보이스 클로닝과 STT 준비의 겸용 관계
 
@@ -48,6 +48,7 @@ TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 �
 | --- | --- |
 | [`README.md`](README.md) | 진입점(이 문서): 무료·저비용 원칙, TTS/STT 겸용 관계, 모듈 링크, 전체 실행 순서 |
 | [`01-audio-spec-and-criteria.md`](01-audio-spec-and-criteria.md) | 확정 스펙 표(마스터 vs 학습용), 무료 오픈 소스 도구 스택과 외부 무료 티어 과금 요소, 7개 항목 PASS/REWORK 판정 기준, FLAC 장기 보관 옵션 |
+| [`02-storage-and-infra-limits.md`](02-storage-and-infra-limits.md) | 무손실 음성 용량 기준(Mono 1채널), 벤더별 공식 무료 한도·위험 비교표(로컬·R2·GCP·Drive·OneDrive·GitHub LFS·YouTube), 과금 0원 하이브리드 운영 절차, SHA-256·FLAC·rclone 점검 명령 |
 | [`scripts/prepare_and_split.py`](scripts/prepare_and_split.py) | 원본에서 `master/`·`train/`·`review/`·`metadata.csv` 를 만든다. `--input`, `--speaker`, `--target-sr`, `--out-dir` |
 | [`scripts/validate_dataset.py`](scripts/validate_dataset.py) | `train/*.wav` + `metadata.csv` 전수 검사(`ffprobe` JSON 기반), PASS/REWORK 판정, `--strict` 종료 코드 |
 | [`scripts/test_tts_voice_spec.py`](scripts/test_tts_voice_spec.py) | `ffmpeg` 합성 오디오(44.1kHz/48kHz)로 `prepare_and_split.py` → `validate_dataset.py` 전체 흐름을 `/tmp` 에서 재현하는 단위 테스트 |
@@ -130,8 +131,18 @@ python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
 
 합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정.
 
+### 6. 마스터 보관과 오프사이트 백업
+
+[02 모듈](02-storage-and-infra-limits.md)의 절차로 1차 마스터를 로컬 1TB 외장하드에 무손실 FLAC으로 두고, 선별 FLAC·`metadata.csv`·SHA-256 매니페스트만 Cloudflare R2 무료 10GB 또는 Google Drive 여유분에 증분 백업한다. GitHub에는 오디오 바이너리와 실제 전사문을 넣지 않는다.
+
+```bash
+# 예: 마스터 무결성 검사와 git 제외 확인
+cd master/ && sha256sum -c ../master.sha256
+cd .. && git ls-files | grep -E '\.(wav|flac)$' || echo "오디오 바이너리 0건"
+```
+
 ## 주의
 
 - 검증 대상은 `train/*.wav` 와 `metadata.csv` 다. `review/` 는 사람이 재분할·폐기할 격리 구간이라 판정하지 않는다.
 - 파일명 규칙은 확장자를 뺀 이름이 `^[a-zA-Z0-9_-]+_[0-9]{4}$` 이어야 한다. 화자 ID 에 한글·공백을 쓰지 않는다.
-- 이 원칙과 스펙은 2026-12-22 에 정리한 무료·저비용 기준 TTS 음성 스펙에서 출발했다. 자세한 항목별 근거는 [01 모듈](01-audio-spec-and-criteria.md)에 있다.
+- 이 원칙과 스펙은 2026-12-22 에 정리한 무료·저비용 기준 TTS 음성 스펙에서 출발했다. 자세한 항목별 근거는 [01 모듈](01-audio-spec-and-criteria.md)과 [02 모듈](02-storage-and-infra-limits.md)에 있다.
