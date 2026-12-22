@@ -11,7 +11,7 @@
 | [`recorder/index.html`](recorder/index.html) | 단일 HTML/CSS/Vanilla JS 녹음 UI. 방 체크·대본/자동 파일명·녹음/게이트·합성 비교 청취·take 기록/매니페스트. 순수 함수는 `/* CORE_START */` … `/* CORE_END */` 구획에 있다. |
 | [`scripts/quality_gate_cli.py`](scripts/quality_gate_cli.py) | 녹음 `.wav` 파일/폴더를 브라우저와 **같은 5항목 최악 불량 게이트**로 일괄 재검증하고 JSON/마크다운 리포트를 출력한다. |
 | [`scripts/generate_bad_examples.py`](scripts/generate_bad_examples.py) | 합성 비교 샘플 WAV 4종(`ok_reference.wav`, `bad_clipping.wav`, `bad_too_quiet.wav`, `bad_noisy.wav`)과 합성 메타 JSON을 생성한다. |
-| [`scripts/test_recorder.py`](scripts/test_recorder.py) | `unittest` 17건. 합성 WAV 생성·게이트 판정·CLI 리포트/종료 코드·HTML 정적 검사·Node.js(있으면) CORE 단위 검증. |
+| [`scripts/test_recorder.py`](scripts/test_recorder.py) | `unittest` 테스트. 합성 WAV 생성·게이트 판정·CLI 리포트/종료 코드·HTML 정적 검사·Node.js(있으면) CORE 단위 검증. |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `*.wav`, `data/` |
 
 ## 1. 실행 방법

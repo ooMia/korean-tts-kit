@@ -75,7 +75,7 @@ PR 78의 두 결함을 고치다가 같은 저장 코드에서 하나를 더 찾
 | PR | 반영한 커밋 | TIL에 있는 것 | 이 리포에만 있는 것 |
 | --- | --- | --- | --- |
 | [PR 77](https://github.com/oomia-dev/TIL/pull/77) | [`9e4e43e`](https://github.com/oomia-dev/TIL/commit/9e4e43ebcad03892a6431858be98b19681eeb8ab7257462a18350d23a5d4fa5a) | 대본 고르기, 녹음 검사, 학습 목록, 평가표 | PC 사양과 VRAM, 3분리 구조, 엔진별 학습 설정, Colab·GCP 절차, `eval_tts.py synth` |
-| [PR 78](https://github.com/oomia-dev/TIL/pull/78) | [`80ce15d`](https://github.com/oomia-dev/TIL/commit/80ce15dc82e9b88a8ef1a54fb1b03734116a1aec5ad7acfd813fc32fc35a97e7) | 녹음기와 불량 녹음 검사 | 없음. 경로와 이름 표기만 다르다 |
+| [PR 78](https://github.com/oomia-dev/TIL/pull/78) | [`072f287`](https://github.com/oomia-dev/TIL/commit/072f287a81719fcdd591760408b9fe9524a3c14c3fd88bc11bc41000d691d3e2) | 녹음기와 불량 녹음 검사 | 없음. 경로와 이름 표기만 다르다 |
 | [PR 69](https://github.com/oomia-dev/TIL/pull/69) | [`071c8ad`](https://github.com/oomia-dev/TIL/commit/071c8adbd0b9d5d45c933d26a239d645b6b92a8c00fa457fa6afd954aae43993) | 음성 규격, 분할, 검사, 보관 안내 | 없음. 경로와 이름 표기만 다르다 |
 
 ## 들어 있는 자료
