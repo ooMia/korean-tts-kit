@@ -1,3 +1,23 @@
+# python 3.13
+# 직접 쓰는 것: wetext inflect regex. 나머지는 함께 설치된 하위 패키지이며 실험이 통과한 버전으로 고정했다.
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==51.0.1
+filelock==4.7.0
+idna==3.22
 inflect==7.3.1
-wetext==0.0.4
+kaldifst==1.9.2
+modelscope==1.40.3
+modelscope-hub==0.7.3
+more-itertools==11.2.1
+packaging==26.4
+pycparser==3.12
 regex==2026.12.19
+requests==2.34.2
+setuptools==84.2.1
+tqdm==4.70.2
+typeguard==4.7.0
+typing_extensions==4.16.0
+urllib3==2.8.1
+wetext==0.0.4
