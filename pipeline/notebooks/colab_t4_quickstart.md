@@ -145,11 +145,11 @@ for row in rows:
 print(len(rows), "문장을 저장했다:", out)
 ```
 
-`/content/data/cosy` 를 로컬의 `data/eval/cosy` 로 내려받아 플레이북 폴더에서 비교한다. 표를 읽는 법은 [02 모듈 5.1절](../02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)에 있다.
+`/content/data/cosy` 를 로컬의 `data/eval/cosy` 로 내려받아 리포 루트에서 비교한다. 표를 읽는 법은 [02 모듈 5.1절](../02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)에 있다.
 
 ```powershell
-python scripts/eval_tts.py transcribe --wav-dir data/eval/cosy
-python scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system cosy=data/eval/cosy
+python pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/cosy
+python pipeline/scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system cosy=data/eval/cosy
 ```
 
 - T4 15GB에서 FP16 추론 피크는 대략 2–4GB로 추정한다(미실측). OOM 이 나면 배치·최대 토큰 길이를 줄인다.

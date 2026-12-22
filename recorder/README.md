@@ -26,15 +26,14 @@
 
 ### 1.2 로컬 HTTP 서버 (마이크 권한이 막히면)
 
-이 폴더에서 정적 서버를 띄우고 `http://localhost`(보안 컨텍스트)로 접속한다. Python만 있으면 된다.
+리포 루트에서 정적 서버를 띄우고 `http://localhost`(보안 컨텍스트)로 접속한다. Python만 있으면 된다.
 
 ```bash
-cd ai/playbooks/tts-vc-recorder
 python3 -m http.server 8000
 # Windows PowerShell: py -m http.server 8000   (또는 python -m http.server 8000)
 ```
 
-브라우저에서 <http://localhost:8000/recorder/> 를 연다. 마이크를 다 쓴 뒤 서버는 `Ctrl+C`로 끈다.
+브라우저에서 <http://localhost:8000/recorder/recorder/> 를 연다. 마이크를 다 쓴 뒤 서버는 `Ctrl+C`로 끈다.
 
 ### 1.3 저장에 관한 주의
 
@@ -58,17 +57,17 @@ take 기록과 매니페스트는 **페이지 메모리에만** 있다. 새로�
 
 ### 2.2 대본 관리 & 자동 파일명 표준화 (Human Error 0건)
 
-- **대본 불러오기**: `prompts.jsonl`(각 줄 `{"prompt_id"|"id"|"utt_id", "text"|"transcript", "license"}`)과 `prompts.tsv`(헤더 있음/없음 모두)를 읽는다. PR #77의 `prompt_id  char_len  stratum  text` 헤더도 그대로 읽고, 바로 시험할 수 있는 **내장 샘플 대본 5문장**도 있다.
+- **대본 불러오기**: `prompts.jsonl`(각 줄 `{"prompt_id"|"id"|"utt_id", "text"|"transcript", "license"}`)과 `prompts.tsv`(헤더 있음/없음 모두)를 읽는다. `pipeline/` 의 `prompt_id  char_len  stratum  text` 헤더도 그대로 읽고, 바로 시험할 수 있는 **내장 샘플 대본 5문장**도 있다.
 - **목적 선택**: `read`(낭독) 또는 `shadow`(섀도잉).
 - **파일명 자동 생성**: `{purpose}_{prompt_id}_take{NN}.wav` (예: `read_p0001_take01.wav`). 사용자가 파일명을 직접 입력하지 않는다. `prompt_id`는 파일명에 안전한 문자만 남기고(한글·공백·특수문자는 `_`로 치환, 비면 `prompt`) 정규화한다.
 - **take 자동 증가·덮어쓰기 방지**: `purpose + prompt_id` 조합마다 기존 최대 take + 1이 다음 take가 된다. 재녹음 버튼을 누르면 `takeNN`이 자동 증가하고, 기존 take는 `accepted`(게이트 통과·경고) 또는 `rejected`(게이트 불량) 상태로 목록에 남는다. 같은 이름이 이미 있으면 저장을 중단하는 충돌 검사도 있다.
-- **`recordings.jsonl` 다운로드**: 4번 카드 버튼으로 모든 take의 매니페스트를 한 번에 받는다. 행에는 UTC ISO 타임스탬프와 아래 필드가 들어가며, 라이선스 선택지는 PR #77 허용 목록(`CC-BY-4.0`, `CC0-1.0`, `MIT`, `Apache-2.0`)이다.
+- **`recordings.jsonl` 다운로드**: 4번 카드 버튼으로 모든 take의 매니페스트를 한 번에 받는다. 행에는 UTC ISO 타임스탬프와 아래 필드가 들어가며, 라이선스 선택지는 `pipeline/` 허용 목록(`CC-BY-4.0`, `CC0-1.0`, `MIT`, `Apache-2.0`)이다.
 
 | 필드 | 설명 |
 | --- | --- |
 | `created_at` | 녹음 시작 시각(UTC ISO 8601, `...Z`) |
 | `prompt_id`, `purpose`, `take` | 대본 번호, `read`/`shadow`, 자동 증가 take 번호 |
-| `filename`, `audio` | 표준 파일명. `audio`는 PR #77의 `audio` 필드와 맞춘 같은 값 |
+| `filename`, `audio` | 표준 파일명. `audio`는 `pipeline/` 의 `audio` 필드와 맞춘 같은 값 |
 | `text`, `speaker`, `language` | 대본 원문, 화자 표기(기본 `speaker1`), `ko` |
 | `duration_sec`, `sample_rate`, `channels` | 실제 녹음 길이(초), 샘플레이트(보통 48000), 1(모노) |
 | `license` | 녹음 라이선스(선택값) |
@@ -103,10 +102,10 @@ SNR의 활성 구간은 배경 잡음보다 6 dB 이상 큰 20ms 프레임으로
 
 ```bash
 # 파일 하나
-python3 ai/playbooks/tts-vc-recorder/scripts/quality_gate_cli.py data/recordings/read_p0001_take01.wav
+python3 recorder/scripts/quality_gate_cli.py data/recordings/read_p0001_take01.wav
 
 # 폴더 전체(하위 *.wav 재귀) + 방 체크 noise floor 적용 + JSON 리포트
-python3 ai/playbooks/tts-vc-recorder/scripts/quality_gate_cli.py data/recordings \
+python3 recorder/scripts/quality_gate_cli.py data/recordings \
   --noise-floor-dbfs -62.0 --format json --json-out reports/gate.json --md-out reports/gate.md
 ```
 
@@ -118,7 +117,7 @@ python3 ai/playbooks/tts-vc-recorder/scripts/quality_gate_cli.py data/recordings
 ### 3.2 `generate_bad_examples.py` — 합성 비교 샘플 4종 생성
 
 ```bash
-python3 ai/playbooks/tts-vc-recorder/scripts/generate_bad_examples.py --out-dir data/bad_examples
+python3 recorder/scripts/generate_bad_examples.py --out-dir data/bad_examples
 # 기존 파일을 덮어쓰려면 --overwrite
 ```
 
@@ -127,55 +126,26 @@ python3 ai/playbooks/tts-vc-recorder/scripts/generate_bad_examples.py --out-dir 
 ### 3.3 `test_recorder.py` — 자동 검증
 
 ```bash
-python3 -m unittest discover -s ai/playbooks/tts-vc-recorder/scripts -p 'test_*.py' -v
-python3 -m py_compile ai/playbooks/tts-vc-recorder/scripts/*.py
+python3 -m unittest discover -s recorder/scripts -p 'test_*.py' -v
+python3 -m py_compile recorder/scripts/*.py
 ```
 
 - 합성 WAV 4종 생성 → `ok_reference` 정상 통과, `bad_clipping` 클리핑 검출, `bad_too_quiet` 저볼륨 검출, `bad_noisy` SNR 부족 검출, 1.5초/11초 길이 이탈 검출, 2초 앞 침묵 검출, `--noise-floor-dbfs` 반영, CLI JSON/마크다운/종료 코드 검증.
 - `recorder/index.html` 정적 검사: `CORE_START`/`CORE_END` 구획, 필수 함수 선언, CORE의 DOM 비의존, 외부 `http(s)` 자산·`<script src>`·`new MediaRecorder` 없음, 4개 기능 섹션 존재.
 - **Node.js가 있으면** `CORE` 구획을 꺼내 `node --check`로 구문을 검사하고, `buildStandardFilename`·`parsePromptsText`·`analyzePcmSamples`·`encodeMono16Wav`·`buildManifestRow`·`measureLevel`·`evaluateRoomCheck` 단위 검증을 한다. Node가 없으면 이 두 검사만 건너뛰고 나머지는 그대로 통과한다. JS가 인코딩한 WAV를 Python `wave` 모듈로 다시 열어 헤더·샘플 값까지 확인한다.
 
-## 4. PR #77 연계 (`tts-vc-pipeline`)
+## 4. `pipeline/` 과 이어 쓰기
 
-PR #77: <https://github.com/oomia-dev/TIL/pull/77> (`ai/playbooks/tts-vc-pipeline/`). 2026-12-22 기준 미병합이므로 이 문서에서는 상대 경로 링크를 만들지 않고 PR 링크만 둔다.
-
-1. PR #77의 `prepare_prompts.py`로 만든 `prompts.jsonl` 또는 `prompts.tsv`를 이 녹음기의 **대본 파일 불러오기**로 읽는다. PR #77 헤더(`prompt_id  char_len  stratum  text`)를 그대로 지원한다.
-2. 녹음 후 WAV와 `recordings.jsonl`을 같은 폴더(예: `data/recordings/`)에 내려받는다. 매니페스트에는 PR #77이 읽는 `prompt_id`, `audio`(파일명), `text`, `speaker`, `language`, `duration_sec`, `license`가 들어 있다.
-3. **PR #77은 `prompt_id`당 녹음 1행만 허용한다.** `--verify-manifest`는 같은 `prompt_id`가 두 번 나오면 `duplicate_recording`, `build_dataset_manifest.py`는 `prompt_id 중복` 오류를 낸다. 반면 이 녹음기 매니페스트는 모든 take를 `accepted`/`rejected` 상태로 보존하므로, PR #77에 넘기기 전에 **`prompt_id`마다 합격(`accepted`) take 하나만** 골라 별도 파일로 만든다. 예:
+1. `pipeline/scripts/prepare_prompts.py` 로 만든 `prompts.jsonl` 또는 `prompts.tsv`, 평가 문장 `pipeline/scripts/eval_sentences_ko.tsv` 를 이 녹음기의 **대본 파일 불러오기**로 읽는다.
+2. 녹음한 WAV와 `recordings.jsonl` 을 리포 루트의 `data/recordings/` 에 함께 저장한다.
+3. 모든 take 가 담긴 `recordings.jsonl` 을 그대로 넘긴다. `rejected` take 는 검증과 빌드가 스스로 빼고, 한 문장의 낭독(`read`)과 섀도잉(`shadow`)은 파일 이름으로 구분한다.
 
 ```bash
-python3 - <<'PY'
-import json
-from pathlib import Path
-src = Path('data/recordings/recordings.jsonl')
-dst = Path('data/recordings/recordings_accepted.jsonl')
-rows = [json.loads(l) for l in src.read_text(encoding='utf-8').splitlines() if l.strip()]
-best = {}
-for r in rows:
-    if r.get('accepted'):
-        cur = best.get(r['prompt_id'])
-        if cur is None or r['take'] > cur['take']:
-            best[r['prompt_id']] = r
-dst.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in best.values()) + '\n', encoding='utf-8')
-print('accepted', len(best), 'of', len(rows))
-PY
+python3 pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files
+python3 pipeline/scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list data/manifests/gpt_sovits.list --cosyvoice-jsonl data/manifests/cosyvoice.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42
 ```
 
-4. PR #77이 병합되면 그 스크립트로 이어 간다(3–10초 길이·라이선스 허용 목록·매핑 누락 검증 후 데이터 매니페스트 빌드).
-
-```bash
-python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
-  --verify-manifest data/recordings/recordings_accepted.jsonl \
-  --prompts data/prompts/prompts.jsonl --check-files
-
-python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
-  --input data/recordings/recordings_accepted.jsonl \
-  --gpt-sovits-list data/manifests/gpt_sovits.list \
-  --cosyvoice-jsonl data/manifests/cosyvoice.jsonl \
-  --split-dir data/manifests/splits --val-ratio 0.1 --seed 42
-```
-
-> 위 경로는 PR #77이 병합된 뒤에 존재한다. 로컬 확인으로 PR #77 브랜치(`3fa2e6a`)의 두 스크립트에 이 녹음기 형식의 합성 합격 매니페스트 1행 + 5초 48kHz 모노 WAV를 넣어 `VERIFY: PASS prompts=1 mapped=1 issues=0`, `BUILD: OK samples=1 train=1 val=0 rejected=0 leaks=0`을 확인했다. 저장소 자동 테스트에는 PR #77 파일이 미병합이라 포함하지 않았다.
+이 형식(여러 take, `rejected`, 낭독과 섀도잉)을 끝까지 넣어 본 실험은 [연구 기록 E01](../research/README.md)에 있다.
 
 ## 5. 한계: 측정 가능한 최악 불량 vs 사람이 들어야 하는 주관적 음질
 
@@ -190,7 +160,7 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
 | 방 체크 noise floor 대비 추정 SNR(25/15 dB) | 배경 소음의 종류(저주파 웅웅거림, 냉장고 소리, 알림음)와 거슬림 정도 |
 | — | 화자가 맞는지, 녹음 동의·라이선스가 실제로 유효한지 |
 
-추정 SNR은 주파수 가중 없는 단일 스칼라 근사값이고, 게이트는 사람의 청취를 대체하지 못한다. 합성 비교 샘플 4종도 실제 사람 목소리가 아닌 참고 신호다. 최종 채택 전에는 반드시 **사람이 직접 들어보고**(필요하면 PR #77/별도 ASR로 전사 일치도 확인) 판단한다.
+추정 SNR은 주파수 가중 없는 단일 스칼라 근사값이고, 게이트는 사람의 청취를 대체하지 못한다. 합성 비교 샘플 4종도 실제 사람 목소리가 아닌 참고 신호다. 최종 채택 전에는 반드시 **사람이 직접 들어보고**(필요하면 `pipeline/`/별도 ASR로 전사 일치도 확인) 판단한다.
 
 ## 6. 확인 안 함
 
@@ -201,4 +171,4 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
 - 합성 비교 샘플 4종을 **사람 귀로 청취 평가**하지 않았다. 합성 신호이므로 음질 비교의 기준으로만 쓰고, 실제 사람 목소리의 좋고 나쁨을 대표하지 않는다.
 - `quality_gate_cli.py`는 합성한 48kHz·Mono·16-bit WAV로만 테스트했다. 8/24/32-bit WAV, 스테레오 다운믹스, 손상된 WAV, 스테레오 실제 파일은 테스트하지 않았다.
 - JS CORE와 Python CLI의 임계값은 같은 값을 손으로 맞춰 두었다. 자동 테스트가 양쪽의 시나리오 판정을 각각 검증하지만, 한쪽 임계값만 바꾸면 어긋날 수 있다.
-- PR #77 연계는 미병합 브랜치의 스크립트에 합성 매니페스트 1건을 넣어 로컬에서만 확인했다. 병합 후 실제 다중 파일 워크플로·Windows 경로에서는 다시 확인하지 않았다.
+- `pipeline/` 과의 연결은 합성 WAV로만 확인했다. 실제 녹음과 Windows 경로에서는 확인하지 않았다.

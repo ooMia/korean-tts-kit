@@ -15,7 +15,7 @@ ffmpeg 의 lavfi(tone·무음)로 /tmp 아래에 합성 오디오를 만들고, 
   - --lang 과 검증기 --expected-lang 일치: 다른 언어도 기본 ko 와 명시 지정 모두 검증
 
 실행
-  python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
+  python3 voice-spec/scripts/test_tts_voice_spec.py -v
 
 준비: ffmpeg · ffprobe(libmp3lame 포함) · Python 3 표준 라이브러리만 있으면 된다.
 """

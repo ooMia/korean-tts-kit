@@ -46,7 +46,7 @@ ffmpeg -y -i master/speaker_01_master.flac -c:a pcm_s24le master/speaker_01_mast
 | `whisper.cpp` 또는 `faster-whisper` (선택) | 로컬 초안 전사. 결과는 사람이 검수 | 로컬 실행 | 무료 오픈 소스 |
 | `Audacity` (선택) | 파형·숨소리·노이즈 육안 검수 | 데스크톱 GUI | 무료 오픈 소스 |
 
-- 선택 도구의 정확한 설치 명령과 라이선스 조건은 각 도구의 공식 문서를 따른다. 이 플레이북의 스크립트와 테스트는 선택 도구 없이 `ffmpeg`·`ffprobe`·Python 표준 라이브러리만으로 동작한다.
+- 선택 도구의 정확한 설치 명령과 라이선스 조건은 각 도구의 공식 문서를 따른다. 이 리포의 스크립트와 테스트는 선택 도구 없이 `ffmpeg`·`ffprobe`·Python 표준 라이브러리만으로 동작한다.
 - `test_tts_voice_spec.py` 는 `ffmpeg` 에 `libmp3lame`(손실 원본 테스트용 MP3 생성)이 포함된 빌드를 가정한다.
 
 ### 외부 무료 티어와 과금 요소

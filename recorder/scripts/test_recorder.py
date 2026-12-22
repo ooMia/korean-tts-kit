@@ -10,7 +10,7 @@
     (buildStandardFilename, parsePromptsText, analyzePcmSamples, encodeMono16Wav, evaluateRoomCheck)
 
 실행:
-  python3 -m unittest discover -s ai/playbooks/tts-vc-recorder/scripts -p 'test_*.py' -v
+  python3 -m unittest discover -s recorder/scripts -p 'test_*.py' -v
   python3 test_recorder.py -v
 """
 
@@ -79,7 +79,7 @@ threw = false;
 try { c.buildStandardFilename('other', 'p0001', 1); } catch (e) { threw = true; }
 assert(threw, 'invalid purpose must throw');
 
-// 2) parsePromptsText — JSONL (PR #77 prompts.jsonl 형식) / TSV (헤더 있음·없음)
+// 2) parsePromptsText — JSONL (pipeline prompts.jsonl 형식) / TSV (헤더 있음·없음)
 const jsonl = [
   '{"prompt_id":"p0001","text":"안녕하세요.","license":"CC-BY-4.0"}',
   '{"id":"p0002","text":"두 번째 문장입니다."}',
@@ -171,7 +171,7 @@ assert(warnRoom.verdict === 'warn' && warnRoom.label === '주의', 'room warn');
 const badRoom = c.evaluateRoomCheck({ noiseFloorDbfs: -38, speechRmsDbfs: -24, speechPeakDbfs: -2 });
 assert(badRoom.verdict === 'bad' && badRoom.label === '재조정 필요' && badRoom.hints.length >= 2, 'room bad hints');
 
-// 5) buildManifestRow (PR #77 호환 필드)
+// 5) buildManifestRow (pipeline 호환 필드)
 const row = c.buildManifestRow({
   createdAt: '2026-12-22T00:00:00.000Z', promptId: 'p0001', purpose: 'read', take: 1,
   filename: 'read_p0001_take01.wav', text: '안녕하세요.', speaker: 'speaker1', language: 'ko',

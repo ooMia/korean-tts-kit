@@ -1,18 +1,18 @@
-# TTS·STT 학습용 사용자 음성 스펙·전처리 플레이북 (무료·저비용 기준)
+# TTS·STT 학습용 사용자 음성 스펙·전처리 (무료·저비용 기준)
 
-TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 음성 데이터의 저장·변환·분할·검증 절차를 **무료 오픈 소스만으로 다시 실행(replay)할 수 있게** 모듈로 정리한 플레이북이다. 원본 음성을 마스터 보관본과 최종 학습용으로 나누고, 무음 기준으로 3.0–10.0초 구간을 분할해 `metadata.csv` 와 함께 검사하는 흐름을 다룬다.
+TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 음성 데이터의 저장·변환·분할·검증 절차를 **무료 오픈 소스만으로 다시 실행(replay)할 수 있게** 모듈로 정리한 문서다. 원본 음성을 마스터 보관본과 최종 학습용으로 나누고, 무음 기준으로 3.0–10.0초 구간을 분할해 `metadata.csv` 와 함께 검사하는 흐름을 다룬다.
 
-> 2026-12-22(KST)에 정리한 스펙이고, 스크립트 동작은 이 저장소의 `ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py` 로 합성 오디오에서 재현 검증한다. 실제 개인 음성 파일과 전사문은 저장소에 넣지 않는다.
+> 2026-12-22(KST)에 정리한 스펙이고, 스크립트 동작은 이 저장소의 `voice-spec/scripts/test_tts_voice_spec.py` 로 합성 오디오에서 재현 검증한다. 실제 개인 음성 파일과 전사문은 저장소에 넣지 않는다.
 
 ## 무료·저비용 원칙
 
 - 유료 API, 상용 클라우드 스토리지, 유료 오디오 편집·전사 소프트웨어를 쓰지 않는다.
-- 변환·분할·검증·전사는 모두 로컬에서 실행 가능한 무료 오픈 소스 도구(`ffmpeg`, `ffprobe`, Python 3 표준 라이브러리 등) 기준으로만 구성한다. 이 플레이북의 스크립트는 추가 pip 의존성이 0개다.
+- 변환·분할·검증·전사는 모두 로컬에서 실행 가능한 무료 오픈 소스 도구(`ffmpeg`, `ffprobe`, Python 3 표준 라이브러리 등) 기준으로만 구성한다. 이 폴더의 스크립트는 추가 pip 의존성이 0개다.
 - 외부 서비스가 꼭 필요할 때만 무료 티어·준무료 한도 안의 대안을 쓰고, 예상 과금 요소를 먼저 확인한다. [01 모듈의 외부 무료 티어 표](01-audio-spec-and-criteria.md#외부-무료-티어와-과금-요소)와 [02 모듈의 벤더별 무료 한도·위험 비교](02-storage-and-infra-limits.md#2-벤더별-공식-정책한도위험-비교)에 정리했다.
 
 ## TTS·보이스 클로닝과 STT 준비의 겸용 관계
 
-- 이 플레이북의 규격(무압축 PCM WAV + 1:1 전사 CSV)은 **TTS·보이스 클로닝 학습**과 **STT 모델 준비**에 같은 데이터로 쓸 수 있다. TTS 에서는 학습용 음성과 대본이 짝을 이루고, STT 에서는 음성과 정답 라벨(전사)이 짝을 이룬다.
+- 이 폴더의 규격(무압축 PCM WAV + 1:1 전사 CSV)은 **TTS·보이스 클로닝 학습**과 **STT 모델 준비**에 같은 데이터로 쓸 수 있다. TTS 에서는 학습용 음성과 대본이 짝을 이루고, STT 에서는 음성과 정답 라벨(전사)이 짝을 이룬다.
 - 마스터 보관본을 24-bit, 44,100Hz(원본이 48,000Hz 면 48,000Hz 유지)로 보존하므로, 나중에 16kHz STT 모델이나 24kHz/44.1kHz TTS 모델로 재인코딩 손실 없이 내려쓸 수 있다. 손실 압축(MP3·M4A·OGG 등) 재인코딩은 하지 않는다.
 - 대본(전사문)은 두 용도 모두에서 핵심이다. STT·TTS 는 자동 전사(`whisper.cpp`·`faster-whisper`)를 초안으로만 쓰고 사람이 숫자·고유명사·띄어쓰기를 직접 검수해 `metadata.csv` 의 `text` 를 확정한다.
 
@@ -68,7 +68,7 @@ python3 --version
 ### 1. 마스터 보관본 생성과 무음 기준 분할
 
 ```bash
-python3 ai/playbooks/tts-voice-spec/scripts/prepare_and_split.py \
+python3 voice-spec/scripts/prepare_and_split.py \
   --input raw/voice.wav \
   --speaker speaker_01 \
   --target-sr 24000 \
@@ -104,11 +104,11 @@ python3 ai/playbooks/tts-voice-spec/scripts/prepare_and_split.py \
 
 ```bash
 # 요약 확인 (REWORK 가 있어도 종료 코드 0)
-python3 ai/playbooks/tts-voice-spec/scripts/validate_dataset.py \
+python3 voice-spec/scripts/validate_dataset.py \
   --data-dir dataset/ --target-sr 24000
 
 # 자동 게이트: REWORK 가 하나라도 있으면 종료 코드 1
-python3 ai/playbooks/tts-voice-spec/scripts/validate_dataset.py \
+python3 voice-spec/scripts/validate_dataset.py \
   --data-dir dataset/ --target-sr 24000 --strict
 ```
 
@@ -129,7 +129,7 @@ SUMMARY: total=2, pass=1, rework=1
 ### 5. 손실 되짚기 테스트
 
 ```bash
-python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
+python3 voice-spec/scripts/test_tts_voice_spec.py -v
 ```
 
 합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존, 지수 표기 무음 시각(`6.80272e-05`) 파싱과 맨 앞 3샘플 클릭 입력의 4초 구간 분할, `--pad-sec` 기본값·0 끄기·경계 클램핑, `--lang` 과 `--expected-lang` 일치 검증.

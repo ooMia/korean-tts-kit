@@ -225,7 +225,7 @@ def make_examples(out_dir: Path, overwrite: bool = False) -> dict:
     meta = {
         "synthetic": True,
         "notice": SYNTHETIC_NOTICE,
-        "generator": "ai/playbooks/tts-vc-recorder/scripts/generate_bad_examples.py",
+        "generator": "recorder/scripts/generate_bad_examples.py",
         "generated_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "format": {"container": "WAV", "encoding": "PCM", "channels": 1, "bits_per_sample": 16, "sample_rate": SAMPLE_RATE},
         "files": files_meta,
@@ -240,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out-dir",
         default=str(Path(__file__).resolve().parent.parent / "data" / "bad_examples"),
-        help="출력 폴더 (기본: ai/playbooks/tts-vc-recorder/data/bad_examples)",
+        help="출력 폴더 (기본: recorder/data/bad_examples)",
     )
     parser.add_argument("--overwrite", action="store_true", help="기존 파일을 덮어쓴다")
     args = parser.parse_args(argv)

@@ -59,7 +59,7 @@
 - **ContentVec·ECAPA-TDNN·F0를 따로 뽑아 `.npy` 로 저장해도 두 학습기는 읽지 않는다.** ECAPA-TDNN과 F0는 5절의 평가에만 쓴다.
 - GPT-SoVITS는 위 결과가 모두 있는 녹음만 학습에 쓰고, 하나라도 빠진 녹음은 멈추지 않고 건너뛴다. 1A가 끝나면 `5-wav32k` 의 파일 수가 학습 목록의 줄 수와 같은지 확인한다.
 - CosyVoice 공식 예제(`examples/libritts/cosyvoice3/run.sh`)도 stage 1–2에서 campplus 임베딩과 음성 토큰을 미리 추출해 캐시하며, "온라인 추출도 지원하지만 학습 속도에 영향"이라는 주석이 있다. **특징 추출은 배치로 몰아서 하고, 본 학습 때는 인코더를 VRAM에서 내리거나 CPU ONNX 로 돌리는 것**이 피크 VRAM 절감 포인트다.
-- 캐시는 `data/` 아래에 두고 `.gitignore` 로 제외한다. 내장 NVMe(477GB)는 작업 캐시, 외장 HDD(1.86TB)는 마스터 음성·데이터셋 장기 보관에 쓴다(PR #69 스토리지 정책과 같은 구성).
+- 캐시는 `data/` 아래에 두고 `.gitignore` 로 제외한다. 내장 NVMe(477GB)는 작업 캐시, 외장 HDD(1.86TB)는 마스터 음성·데이터셋 장기 보관에 쓴다([`voice-spec/` 저장 정책](../voice-spec/02-storage-and-infra-limits.md)과 같은 구성).
 
 ## 2. 8GB VRAM 현실 판정
 
@@ -131,10 +131,10 @@
 
 ## 4. Windows 실무 주의사항
 
-- **UTF-8**: PowerShell에서 `$env:PYTHONUTF8 = "1"`(필요하면 `$env:PYTHONIOENCODING = "utf-8"`)을 설정한다. 이 플레이북의 두 스크립트는 입출력에 `encoding="utf-8"`(입력은 BOM 허용 `utf-8-sig`)을 명시하고 표준 출력도 UTF-8로 재설정하므로, 다른 콘솔 코드페이지에서도 파일은 깨지지 않는다.
+- **UTF-8**: PowerShell에서 `$env:PYTHONUTF8 = "1"`(필요하면 `$env:PYTHONIOENCODING = "utf-8"`)을 설정한다. 이 리포의 두 스크립트는 입출력에 `encoding="utf-8"`(입력은 BOM 허용 `utf-8-sig`)을 명시하고 표준 출력도 UTF-8로 재설정하므로, 다른 콘솔 코드페이지에서도 파일은 깨지지 않는다.
 - **경로**: `\` 와 `/` 를 모두 받고, 매니페스트·출력의 경로는 `/` 로 통일한다. Windows 기본 최대 경로 길이(260자)를 피하려고 `C:\tts\` 처럼 짧은 루트를 쓰고, 필요하면 Windows `LongPathsEnabled=1` 정책을 켠다. 데이터·캐시·체크포인트 경로에 한글·공백이 많으면 일부 외부 도구가 실패할 수 있어 ASCII 경로를 권장한다.
 - **WSL2 vs 네이티브 선택 기준**:
-  - **네이티브 Windows 권장**: GPT-SoVITS 통합 패키지/WebUI, 이 플레이북의 Python 표준 라이브러리 스크립트, 녹음·전처리.
+  - **네이티브 Windows 권장**: GPT-SoVITS 통합 패키지/WebUI, 이 리포의 Python 표준 라이브러리 스크립트, 녹음·전처리.
   - **WSL2(Ubuntu) 권장**: Fun-CosyVoice3 학습(공식 설치 절차가 conda·sox·DeepSpeed·vLLM 등 리눅스 기준), `bitsandbytes` 버전 충돌이 날 때, CUDA 확장 빌드가 MSVC 때문에 막힐 때. WSL2에서도 NVIDIA 드라이버는 Windows 쪽 것을 공유하며 VRAM 8GB 한도를 그대로 받는다.
 - **ffmpeg**: GPT-SoVITS는 루트에 `ffmpeg.exe`·`ffprobe.exe` 를 두는 것이 공식 안내다.
 - **인코딩 사고 예방**: JSONL/TSV는 UTF-8(BOM 없이 저장 권장, 읽기는 BOM 허용). Excel로 TSV를 열었다 저장하면 코드페이지가 바뀔 수 있으므로 편집은 텍스트 편집기에서 한다.

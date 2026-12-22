@@ -90,8 +90,8 @@ utt_004        23        len0_fin2 한국어 발음 연습을 위해 받침이 �
 
 - **마이크**: 유선 USB 콘덴서/다이내믹 마이크, 또는 스마트폰 기본 녹음 앱(무손실 WAV 지원 시). 무선 이어폰 마이크는 지연·잡음이 있어 피한다.
 - **위치**: 입에서 15–20cm, 살짝 비스듬히(공기 분사음·팝 노이즈 감소). 방의 반사음이 적은 곳(커튼·침대·옷장 근처).
-- **형식**: 마스터는 무압축 PCM WAV. 변환·분할·검증 규격은 [PR #69](https://github.com/oomia-dev/TIL/pull/69) 의 `ai/playbooks/tts-voice-spec/` 을 따른다(무압축 PCM WAV, 3.0–10.0초, `metadata.csv`). 이 플레이북은 그 규격을 전제로 대본 매핑만 담당한다.
-- **노이즈 제거 필터 금지**: PR #69 규격과 같이 마스터에는 노이즈 제거를 적용하지 않는다. 대신 조용한 환경에서 녹음한다.
+- **형식**: 마스터는 무압축 PCM WAV. 변환·분할·검증 규격은 [`voice-spec/`](../voice-spec/README.md) 을 따른다(무압축 PCM WAV, 3.0–10.0초, `metadata.csv`). 이 파이프라인은 그 규격을 전제로 대본 매핑만 담당한다.
+- **노이즈 제거 필터 금지**: `voice-spec/` 규격과 같이 마스터에는 노이즈 제거를 적용하지 않는다. 대신 조용한 환경에서 녹음한다.
 
 ### 3.2 낭독과 섀도잉
 
@@ -121,10 +121,10 @@ utt_004        23        len0_fin2 한국어 발음 연습을 위해 받침이 �
 
 ### 3.4 녹음 검증과 재녹음 판정
 
-명령은 플레이북 폴더(`ai/playbooks/tts-vc-pipeline`)에서 실행한다. 다른 곳에서 실행하면 `data/` 가 `.gitignore` 밖에 생긴다.
+명령은 리포 루트에서 실행한다.
 
 ```powershell
-python scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
+python pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
 ```
 
 | 코드 | 의미 | 조치 |

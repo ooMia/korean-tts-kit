@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tts-vc-pipeline 스크립트의 회귀 테스트.
+"""pipeline 스크립트의 회귀 테스트.
 
 Python 3 표준 라이브러리(unittest)만 사용하며, 임시 폴더에서 실제 스크립트를
 서브프로세스로 실행해 입출력 파일과 종료 코드를 확인한다.

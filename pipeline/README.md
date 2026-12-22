@@ -1,6 +1,6 @@
-# TTS·VC(음성 합성·음성 변환) 학습 파이프라인 플레이북
+# TTS·VC(음성 합성·음성 변환) 학습 파이프라인
 
-상업·공개 가능한 오픈 데이터셋·오픈 웨이트만으로 한국어 **TTS(음성 합성)·VC(음성 변환)** 학습 파이프라인을 다시 실행(replay)할 수 있게 모듈화한 플레이북이다.
+상업·공개 가능한 오픈 데이터셋·오픈 웨이트만으로 한국어 **TTS(음성 합성)·VC(음성 변환)** 학습 파이프라인을 다시 실행(replay)할 수 있게 모듈로 나눴다.
 
 첫 목표(MVP)는 **한국어 문장을 넣으면 내 목소리로 읽은 음성이 나오고, 그 품질을 같은 문장으로 다시 잴 수 있는 상태**다. 순서는 다음과 같다.
 
@@ -10,7 +10,7 @@
 
 발음과 운율은 사전학습 모델이 이미 배운 것을 쓰고, 내 녹음으로는 음색을 맞춘다. `Zeroth-Korean`(CC BY 4.0)은 읽을 대본으로 쓴다. `faster-whisper` 전사는 학습 대본으로 쓰지 않고 채점에만 쓴다. **`Fun-CosyVoice3-0.5B`(Apache-2.0)** 는 GPT-SoVITS로 한 바퀴를 끝낸 뒤 같은 문장으로 비교한다.
 
-> 기준일: 2026-12-22(KST). 이 플레이북의 스크립트는 Python 3 표준 라이브러리만 쓰고(`eval_tts.py transcribe` 만 `faster-whisper` 필요) 합성 데이터로 단위 테스트한다. 실제 개인 음성·전사문·모델 가중치는 저장소에 넣지 않는다(`.gitignore`).
+> 기준일: 2026-12-22(KST). 이 파이프라인의 스크립트는 Python 3 표준 라이브러리만 쓰고(`eval_tts.py transcribe` 만 `faster-whisper` 필요) 합성 데이터로 단위 테스트한다. 실제 개인 음성·전사문·모델 가중치는 저장소에 넣지 않는다(`.gitignore`).
 
 ## 1. 전체 흐름 (4단계)
 
@@ -45,10 +45,11 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 - **메모리 절감 체크리스트**: `bf16`(RTX 30/40 세대 네이티브) / 구형은 `fp16`, `gradient_checkpointing`, `batch_size=1`, `bitsandbytes` 8-bit AdamW(공식 지원표 기준 Windows 11 x86-64 + PyTorch ≥2.6, Python ≥3.10; 리눅스 전용 스택은 WSL2), `num_workers=0`(Windows `spawn` 주의사항).
 - Windows 실무 주의: PowerShell `PYTHONUTF8=1`, 짧은 작업 경로(260자 제한 회피), 네이티브 Windows(GPT-SoVITS·전처리) vs WSL2(CosyVoice 학습·CUDA 확장 빌드) 선택 기준.
 
-## 3. PR #69(`ai/playbooks/tts-voice-spec/`)와의 연계
+## 3. 다른 폴더와의 관계
 
-- [PR #69](https://github.com/oomia-dev/TIL/pull/69) 는 사용자 음성의 **마스터 보관본·무음 기준 분할·전사 검증 규격**(무압축 PCM WAV, 3.0–10.0초, `metadata.csv`, `prepare_and_split.py`·`validate_dataset.py`)을 담은 별도 플레이북이며, 2026-12-22 기준 승인 대기 중이다.
-- 이 플레이북의 ③ 녹음 단계는 PR #69의 규격을 전제로 **대본 프롬프트 매니페스트와 녹음 매핑 검증**을 추가하는 짝이다. PR #69가 병합되면 `ai/playbooks/tts-voice-spec/` 의 분할·검증 스크립트로 녹음을 만든 뒤 이 플레이북의 `--verify-manifest` 와 `build_dataset_manifest.py` 로 이어 간다. (미병합 상태이므로 이 문서에서는 상대 경로 링크를 만들지 않고 PR 링크만 둔다.)
+- [`recorder/`](../recorder/README.md): 대본 파일을 읽어 녹음하고 `recordings.jsonl` 을 만든다. ③ 녹음 단계에서 쓴다.
+- [`voice-spec/`](../voice-spec/README.md): 이미 있는 긴 녹음을 3–10초로 자르고 형식을 검사한다. 녹음기를 쓰지 않을 때의 대안이다.
+- [`research/`](../research/README.md): 이 문서의 수치와 판단이 나온 실험과 재현 명령이 있다.
 
 ## 4. 라이선스 허용/제외 매트릭스
 
@@ -97,11 +98,7 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 
 ## 6. 빠른 시작
 
-> ⚠️ **모든 명령은 이 폴더에서 실행한다.** `.gitignore` 는 이 폴더 아래의 `data/` 만 막는다. 리포 루트에서 실행하면 루트에 `data/` 가 생기고, 내 목소리 녹음이 공개 저장소에 올라갈 수 있다.
-
-```powershell
-cd ai/playbooks/tts-vc-pipeline
-```
+> 모든 명령은 **리포 루트**에서 실행한다. 녹음과 결과는 루트의 `data/` 에 생기고, 루트 `.gitignore` 가 막는다.
 
 명령은 PowerShell과 bash에서 똑같이 동작하도록 한 줄로 적었다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
 
@@ -132,7 +129,7 @@ python3 --version
 2. 다른 창을 열어 고정 문장 30개를 합성한다. `--ref-audio` 는 3–10초 WAV, `--ref-text` 는 그 음성에서 실제로 말한 문장이다. 가중치를 적지 않으면 서버 설정의 기본 모델이 쓰이므로 비교할 때는 반드시 적는다. 쓴 설정은 `run.json` 에 남는다.
 
    ```powershell
-   python scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/base --sovits-weights GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --gpt-weights GPT_SoVITS/pretrained_models/s1v3.ckpt
+   python pipeline/scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/base --sovits-weights GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --gpt-weights GPT_SoVITS/pretrained_models/s1v3.ckpt
    ```
 
 3. 같은 30문장을 직접 읽어 `data/eval/me/` 에 저장한다(약 2분 분량). 파일 이름에 문장 번호가 들어 있으면 된다(`s01.wav`, `read_s01_take01.wav`).
@@ -140,9 +137,9 @@ python3 --version
 4. 받아 적고 비교한다. 전사는 `pip install faster-whisper` 가 필요하고 기본으로 CPU에서 돈다(4코어 CPU에서 문장당 약 5초).
 
    ```powershell
-   python scripts/eval_tts.py transcribe --wav-dir data/eval/me
-   python scripts/eval_tts.py transcribe --wav-dir data/eval/base
-   python scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base
+   python pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/me
+   python pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/base
+   python pipeline/scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base
    ```
 
 표를 읽는 법과 다음 행동을 고르는 기준은 [02 모듈 5절](02-disentanglement-and-training.md#5-객관적-평가-지표)에 있다.
@@ -150,7 +147,7 @@ python3 --version
 ### 6.3 대본 프롬프트 만들기
 
 ```powershell
-python scripts/prepare_prompts.py --input data/zeroth/train_data_01 --out-dir data/prompts --target-count 50 --seed 42
+python pipeline/scripts/prepare_prompts.py --input data/zeroth/train_data_01 --out-dir data/prompts --target-count 50 --seed 42
 ```
 
 - 출력: `data/prompts/prompts.jsonl`, `data/prompts/prompts.tsv`. 기존 파일이 있으면 `--overwrite` 없이는 쓰지 않는다.
@@ -160,20 +157,20 @@ python scripts/prepare_prompts.py --input data/zeroth/train_data_01 --out-dir da
 ### 6.4 녹음 매핑 검증
 
 ```powershell
-python scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
+python pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
 ```
 
 이 검사는 파일의 길이와 형식만 본다. 대본과 다르게 읽은 녹음은 받아쓰기로 찾는다. 오류율이 높은 문장부터 나오므로 위에서부터 들어 보고 다시 녹음한다.
 
 ```powershell
-python scripts/eval_tts.py transcribe --wav-dir data/recordings --sentences data/prompts/prompts.tsv
-python scripts/eval_tts.py report --system rec=data/recordings --sentences data/prompts/prompts.tsv --worst 10
+python pipeline/scripts/eval_tts.py transcribe --wav-dir data/recordings --sentences data/prompts/prompts.tsv
+python pipeline/scripts/eval_tts.py report --system rec=data/recordings --sentences data/prompts/prompts.tsv --worst 10
 ```
 
 ### 6.5 학습 매니페스트 빌드(라이선스 게이트·누수 검증)
 
 ```powershell
-python scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list data/manifests/gpt_sovits_all.list --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42 --report data/manifests/build_report.json
+python pipeline/scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list data/manifests/gpt_sovits_all.list --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42 --report data/manifests/build_report.json
 ```
 
 - GPT-SoVITS 리스트 한 줄은 `wav|speaker|ko|text` (공식 언어 사전에 맞춰 소문자 `ko`)이고 wav 는 절대 경로다. 녹음 폴더를 옮기면 다시 빌드한다. CosyVoice JSONL 의 `audio` 는 매니페스트에 적힌 경로 그대로이고 `split`(`train`/`val`), `license`, `duration_sec` 등이 들어간다.
@@ -186,9 +183,9 @@ python scripts/build_dataset_manifest.py --input data/recordings/recordings.json
 - **다시 재기**: 1B가 저장한 가중치로 같은 문장을 합성해 기준선과 비교한다. 참조 음성은 바꾸지 않는다.
 
   ```powershell
-  python scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/tuned --sovits-weights "<저장된 .pth>" --gpt-weights "<저장된 .ckpt>"
-  python scripts/eval_tts.py transcribe --wav-dir data/eval/tuned
-  python scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system tuned=data/eval/tuned
+  python pipeline/scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/tuned --sovits-weights "<저장된 .pth>" --gpt-weights "<저장된 .ckpt>"
+  python pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/tuned
+  python pipeline/scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system tuned=data/eval/tuned
   ```
 
 - **Fun-CosyVoice3-0.5B**: 위 한 바퀴를 끝낸 뒤 [Colab 런북](notebooks/colab_t4_quickstart.md)에서 학습 없이 같은 문장을 합성해 먼저 비교한다. 학습(LoRA·풀 파인튜닝)은 이 비교에서 더 나을 때만 시작한다.
@@ -196,8 +193,8 @@ python scripts/build_dataset_manifest.py --input data/recordings/recordings.json
 ### 6.7 테스트
 
 ```powershell
-python -m py_compile scripts/prepare_prompts.py scripts/build_dataset_manifest.py scripts/eval_tts.py
-python -m unittest discover -s scripts -p 'test_*.py' -v
+python -m py_compile pipeline/scripts/prepare_prompts.py pipeline/scripts/build_dataset_manifest.py pipeline/scripts/eval_tts.py
+python -m unittest discover -s pipeline/scripts -p 'test_*.py' -v
 ```
 
 ## 7. 체크리스트
