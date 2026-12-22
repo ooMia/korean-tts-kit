@@ -10,7 +10,7 @@
 
 발음과 운율은 사전학습 모델이 이미 배운 것을 쓰고, 내 녹음으로는 음색을 맞춘다. `Zeroth-Korean`(CC BY 4.0)은 읽을 대본으로 쓴다. `faster-whisper` 전사는 학습 대본으로 쓰지 않고 채점에만 쓴다. **`Fun-CosyVoice3-0.5B`(Apache-2.0)** 는 GPT-SoVITS로 한 바퀴를 끝낸 뒤 같은 문장으로 비교한다.
 
-> 기준일: 2026-12-22(KST). 이 플레이북의 스크립트는 Python 3 표준 라이브러리만 쓰고 합성 데이터로 단위 테스트한다. 실제 개인 음성·전사문·모델 가중치는 저장소에 넣지 않는다(`.gitignore`).
+> 기준일: 2026-12-22(KST). 이 플레이북의 스크립트는 Python 3 표준 라이브러리만 쓰고(`eval_tts.py transcribe` 만 `faster-whisper` 필요) 합성 데이터로 단위 테스트한다. 실제 개인 음성·전사문·모델 가중치는 저장소에 넣지 않는다(`.gitignore`).
 
 ## 1. 전체 흐름 (4단계)
 
@@ -103,6 +103,8 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 cd ai/playbooks/tts-vc-pipeline
 ```
 
+명령은 PowerShell과 bash에서 똑같이 동작하도록 한 줄로 적었다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
+
 ### 6.1 환경 확인
 
 ```powershell
@@ -147,12 +149,8 @@ python3 --version
 
 ### 6.3 대본 프롬프트 만들기
 
-```bash
-python3 scripts/prepare_prompts.py \
-  --input data/zeroth/train_data_01 \
-  --out-dir data/prompts \
-  --target-count 50 \
-  --seed 42
+```powershell
+python scripts/prepare_prompts.py --input data/zeroth/train_data_01 --out-dir data/prompts --target-count 50 --seed 42
 ```
 
 - 출력: `data/prompts/prompts.jsonl`, `data/prompts/prompts.tsv`. 기존 파일이 있으면 `--overwrite` 없이는 쓰지 않는다.
@@ -161,13 +159,8 @@ python3 scripts/prepare_prompts.py \
 
 ### 6.4 녹음 매핑 검증
 
-```bash
-python3 scripts/prepare_prompts.py \
-  --verify-manifest data/recordings/recordings.jsonl \
-  --prompts data/prompts/prompts.jsonl \
-  --check-files \
-  --report-json data/reports/verify.json \
-  --report-md data/reports/verify.md
+```powershell
+python scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
 ```
 
 이 검사는 파일의 길이와 형식만 본다. 대본과 다르게 읽은 녹음은 받아쓰기로 찾는다. 오류율이 높은 문장부터 나오므로 위에서부터 들어 보고 다시 녹음한다.
@@ -179,14 +172,8 @@ python scripts/eval_tts.py report --system rec=data/recordings --sentences data/
 
 ### 6.5 학습 매니페스트 빌드(라이선스 게이트·누수 검증)
 
-```bash
-python3 scripts/build_dataset_manifest.py \
-  --input data/recordings/recordings.jsonl \
-  --gpt-sovits-list data/manifests/gpt_sovits_all.list \
-  --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl \
-  --split-dir data/manifests/splits \
-  --val-ratio 0.1 --seed 42 \
-  --report data/manifests/build_report.json
+```powershell
+python scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list data/manifests/gpt_sovits_all.list --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42 --report data/manifests/build_report.json
 ```
 
 - GPT-SoVITS 리스트 한 줄은 `wav|speaker|ko|text` (공식 언어 사전에 맞춰 소문자 `ko`)이고 wav 는 절대 경로다. 녹음 폴더를 옮기면 다시 빌드한다. CosyVoice JSONL 의 `audio` 는 매니페스트에 적힌 경로 그대로이고 `split`(`train`/`val`), `license`, `duration_sec` 등이 들어간다.
@@ -199,7 +186,7 @@ python3 scripts/build_dataset_manifest.py \
 - **다시 재기**: 1B가 저장한 가중치로 같은 문장을 합성해 기준선과 비교한다. 참조 음성은 바꾸지 않는다.
 
   ```powershell
-  python scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/tuned --sovits-weights <저장된 .pth> --gpt-weights <저장된 .ckpt>
+  python scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text "참조 음성에서 말한 문장" --out-dir data/eval/tuned --sovits-weights "<저장된 .pth>" --gpt-weights "<저장된 .ckpt>"
   python scripts/eval_tts.py transcribe --wav-dir data/eval/tuned
   python scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system tuned=data/eval/tuned
   ```
@@ -208,11 +195,9 @@ python3 scripts/build_dataset_manifest.py \
 
 ### 6.7 테스트
 
-```bash
-python3 -m py_compile scripts/prepare_prompts.py \
-  scripts/build_dataset_manifest.py \
-  scripts/eval_tts.py
-python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```powershell
+python -m py_compile scripts/prepare_prompts.py scripts/build_dataset_manifest.py scripts/eval_tts.py
+python -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
 ## 7. 체크리스트
@@ -234,6 +219,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ## 8. 확인하지 않은 것(미실측)
 
 - 이 Windows PC(RTX 4060 Laptop 8GB)에서의 **실제 VRAM 피크·학습 시간·품질 수치**는 측정하지 않았다. 문서의 VRAM·배치·에폭 수치는 공식 문서 근거 또는 "추정/권장(미실측)"으로 표시했다.
+- 6절의 `python` 명령은 PowerShell 7.4(Linux)와 bash에서 적힌 순서대로 실행해 확인했다(합성 서버와 전사 모델은 가짜). **Windows PC에서는 실행하지 않았다.**
 - `eval_tts.py synth` 는 `api_v2.py` 설명에 적힌 주소와 형식에 맞춰 만들고 가짜 서버로 시험했다. **실제 GPT-SoVITS 서버에 연결해 음성을 만들어 보지는 않았다.** 통합 패키지 안의 파이썬 경로와 v2ProPlus 가중치를 API로 바꾸는 동작도 확인하지 않았다.
 - Colab T4 15GB·GCP Spot VM에서의 실제 학습 실행은 GPU가 없어 하지 않았다([Colab 런북](notebooks/colab_t4_quickstart.md) 상단에 명시).
 - GCP 시간당 단가·리전별 GPU 쿼터는 콘솔에서 확인하지 않았다(**확인 필요**).
