@@ -725,6 +725,21 @@ class BuildDatasetManifestTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 2)
 
+    def test_split_does_not_give_most_rows_to_validation(self) -> None:
+        # 한 묶음이 목표보다 커도 전체보다 작기만 하면 val 로 들어가 train=2 val=18 이 되던 문제
+        shared = "우리는 좁은 골목길을 따라 천천히 걸어 내려갔다"
+        by_speaker = [row for i in range(9) for row in (
+            {"prompt_id": f"a{i}", "speaker": f"s{i}", "text": shared},
+            {"prompt_id": f"b{i}", "speaker": f"s{i}", "text": f"혼자 읽은 문장 {'가나다라마바사아자'[i]} 입니다"})]
+        by_speaker += [{"prompt_id": f"c{i}", "speaker": "alone", "text": f"따로 읽은 문장 {'차카'[i]} 입니다"} for i in range(2)]
+        by_text = [{"prompt_id": f"a{i}", "speaker": f"s{i}", "text": shared} for i in range(18)]
+        by_text += [{"prompt_id": f"b{i}", "speaker": "s0", "text": f"따로 읽은 문장 {'차카'[i]} 입니다"} for i in range(2)]
+        for unit, rows in (("speaker", by_speaker), ("utterance", by_text)):
+            for seed in [*range(1, 31), 42]:
+                with self.subTest(unit=unit, seed=seed):
+                    out, _ = bdm.split_dataset(rows, 0.1, seed, unit)
+                    self.assertEqual(sum(r["split"] == "val" for r in out), 2)
+
     def test_speaker_split_impossible_val_set_exits_2(self) -> None:
         rows = [
             {"prompt_id": "a1", "audio": "a1.wav", "speaker": "sa", "text": "두 화자가 함께 읽는 문장입니다.", "license": "CC-BY-4.0"},

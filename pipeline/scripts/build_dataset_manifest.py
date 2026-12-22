@@ -316,26 +316,22 @@ def split_dataset(rows: list[dict], val_ratio: float, seed: int, split_unit: str
     speakers = sorted({r["speaker"] for r in rows})
     val_indices: set[int] = set()
 
-    if n >= 2 and val_ratio > 0:
+    if len(ordered) >= 2 and val_ratio > 0:
         if split_unit == "utterance":
-            target_val = max(1, int(round(n * val_ratio)))
-            target_val = min(target_val, n - 1)
-            for comp in ordered:
-                if len(val_indices) >= target_val:
-                    break
-                if len(val_indices) + len(comp) <= n - 1:
-                    val_indices.update(comp)
+            total = n
+            sizes = [len(comp) for comp in ordered]
         else:
-            target_spk = max(1, int(round(len(speakers) * val_ratio)))
-            target_spk = min(target_spk, len(speakers) - 1)
-            val_spk: set[str] = set()
-            for comp in ordered:
-                if len(val_spk) >= target_spk:
-                    break
-                if len(val_indices) + len(comp) > n - 1:
-                    continue
+            total = len(speakers)
+            sizes = [len({rows[i]["speaker"] for i in comp}) for comp in ordered]
+        target = min(max(1, int(round(total * val_ratio))), total - 1)
+        taken = 0
+        for comp, size in zip(ordered, sizes):
+            if taken + size <= target:
                 val_indices.update(comp)
-                val_spk.update(rows[i]["speaker"] for i in comp)
+                taken += size
+        if not val_indices:
+            # 목표 안에 들어가는 그룹이 없으면 가장 작은 그룹 하나만 val 로 둔다
+            val_indices.update(ordered[sizes.index(min(sizes))])
 
     out = []
     for i, row in enumerate(rows):
