@@ -56,6 +56,7 @@ TEXT_COLUMNS = ("text", "transcript", "sentence")  # sentence: Common Voice TSV
 ID_COLUMNS = ("prompt_id", "id", "utt_id", "sentence_id")
 
 _HANGUL_RE = re.compile(r"[가-힣]")
+_NOT_SPOKEN_RE = re.compile(r"[\dA-Za-z]")
 _WS_RE = re.compile(r"\s+")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUOTE_TABLE = str.maketrans(
@@ -270,10 +271,14 @@ def load_candidates(inputs: list[Path], default_license: str, default_source: st
         origin = ZEROTH_ORIGIN if path.suffix.lower() == ".txt" else {"license": "", "source": ""}
         for row in rows:
             text = normalize_text(row["text"])
+            reason = ""
             if not _HANGUL_RE.search(text):
-                errors.append(
-                    {"file": str(path), "line": row["source_line"], "reason": "한글이 없는 문장(열이 밀렸는지 확인)"}
-                )
+                reason = "한글이 없는 문장(열이 밀렸는지 확인)"
+            elif _NOT_SPOKEN_RE.search(text):
+                # 학습기는 글자를 스스로 발음으로 바꾼다(12만 → 일이만). 사람이 읽은 소리와 다르면 틀린 짝으로 학습한다.
+                reason = "숫자나 로마자가 있는 문장(읽는 대로 한글로 적는다. 예: 3시 → 세 시, Python → 파이썬)"
+            if reason:
+                errors.append({"file": str(path), "line": row["source_line"], "reason": reason})
                 continue
             if text in seen_text:
                 duplicate_count += 1

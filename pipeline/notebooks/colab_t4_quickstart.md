@@ -4,6 +4,8 @@
 
 > ⚠️ **검증 범위 안내**: 아래 코드 셀은 이 저장소 작업 환경에 GPU가 없어 **실제 GPU에서 실행해 검증하지 않았다.** 명령과 경로는 FunAudioLLM/CosyVoice 공식 README·`examples/libritts/cosyvoice3/run.sh` 를 참고해 작성했으며, 패키지 버전·저장소 변경으로 달라질 수 있다. 실행 시점에 공식 저장소에서 다시 확인한다. VRAM 수치·소요 시간은 실측값이 아니라 추정이다.
 >
+> **실행 순서**: 먼저 0–2절과 5절만 실행해 학습하지 않은 모델을 로컬의 GPT-SoVITS 기준선과 비교한다. CosyVoice3가 더 나을 때만 3·4·6절의 학습으로 넘어간다.
+>
 > Colab은 개인 음성 파일을 다루는 임시 런타임이므로, 작업이 끝나면 런타임을 삭제하고 실제 음성·전사문은 저장소에 넣지 않는다(`data/` 는 `.gitignore` 대상).
 
 ## 0. 준비와 GPU 확인
@@ -54,19 +56,25 @@ snapshot_download('FunAudioLLM/Fun-CosyVoice3-0.5B-2512',
 
 ## 3. 우리 매니페스트를 CosyVoice 입력으로 변환
 
-로컬에서 `build_dataset_manifest.py --split-dir` 로 만든 `cosyvoice_train.jsonl` · `cosyvoice_val.jsonl` 을 Colab `data/` 에 올린다. 녹음 WAV 도 함께 올리되 경로는 매니페스트의 `audio` 와 맞춘다.
+로컬에서 `build_dataset_manifest.py --split-dir` 로 만든 `cosyvoice_train.jsonl` · `cosyvoice_val.jsonl` 과 녹음 WAV를 Colab의 `/content/data/` **한 폴더에** 올린다.
 
 ```python
 # [셀 5 · 미검증] JSONL → wav.scp / text / utt2spk / spk2utt / instruct
-import json, os, pathlib
+import json, pathlib
 
 def convert(manifest_path, out_dir, instruct_text):
+    manifest = pathlib.Path(manifest_path)
     out = pathlib.Path(out_dir); out.mkdir(parents=True, exist_ok=True)
-    rows = [json.loads(l) for l in open(manifest_path, encoding="utf-8") if l.strip()]
+    rows = [json.loads(l) for l in manifest.read_text(encoding="utf-8").splitlines() if l.strip()]
     wav_scp, text, utt2spk, spk2utt, instruct = [], [], [], {}, []
     for r in rows:
         utt = r["utt"]; spk = r["speaker"]
-        wav_scp.append(f"{utt} {r['audio']}")
+        # 녹음은 JSONL 과 같은 폴더에 있으므로 파일 이름만 쓴다(Windows 경로도 처리한다).
+        wav = manifest.parent / pathlib.PureWindowsPath(r["audio"]).name
+        assert wav.is_file(), f"녹음 파일이 없다: {wav}"
+        # 공식 도구는 빈칸에서 줄을 나누므로 이름에 빈칸이 있으면 경로가 잘린다.
+        assert " " not in wav.name + spk, f"이름에서 빈칸을 뺀다: {wav.name}, {spk}"
+        wav_scp.append(f"{utt} {wav}")
         text.append(f"{utt} {r['text']}")
         utt2spk.append(f"{utt} {spk}")
         spk2utt.setdefault(spk, []).append(utt)
@@ -89,21 +97,20 @@ convert("/content/data/cosyvoice_val.jsonl", "/content/CosyVoice/data/dev", INST
 공식 `examples/libritts/cosyvoice3/run.sh` 의 stage 1–3 에 해당한다. 8GB 로컬에서는 이 단계를 CPU ONNX 로 미리 돌려 캐시해 두는 것이 핵심이다.
 
 ```bash
+%%bash
 # [셀 6 · 미검증] campplus 임베딩·음성 토큰 추출 후 parquet 생성
-%cd /content/CosyVoice/examples/libritts/cosyvoice3
-export PRETRAINED=/content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B
+set -e
+cd /content/CosyVoice
+export PYTHONPATH=/content/CosyVoice:/content/CosyVoice/third_party/Matcha-TTS
+PRETRAINED=/content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B
 
 for x in train dev; do
-  ../../../tools/extract_embedding.py --dir ../../../data/$x \
-    --onnx_path $PRETRAINED/campplus.onnx
-
-  ../../../tools/extract_speech_token.py --dir ../../../data/$x \
-    --onnx_path $PRETRAINED/speech_tokenizer_v3.onnx
-
-  ../../../tools/make_parquet_list.py --num_utts_per_parquet 1000 \
-    --num_processes 4 \
-    --src_dir ../../../data/$x \
-    --des_dir ../../../data/$x/parquet
+  dir=/content/CosyVoice/data/$x
+  python tools/extract_embedding.py --dir $dir --onnx_path $PRETRAINED/campplus.onnx
+  python tools/extract_speech_token.py --dir $dir --onnx_path $PRETRAINED/speech_tokenizer_v3.onnx
+  mkdir -p $dir/parquet
+  python tools/make_parquet_list.py --num_utts_per_parquet 1000 --num_processes 4 \
+    --src_dir $dir --des_dir $dir/parquet
 done
 ```
 
@@ -112,13 +119,39 @@ done
 
 ## 5. 기준선 추론(학습 전)
 
-```bash
-# [셀 7 · 미검증] 저장소 루트의 example.py 로 제로샷 추론 확인
+`eval_sentences_ko.tsv` 와 기준선에 쓴 참조 음성 `ref.wav` 를 `/content/data/` 에 올린다. 참조 음성과 문장이 같아야 GPT-SoVITS와 비교할 수 있다.
+
+```python
+# [셀 7 · 미검증] 학습하지 않은 모델로 평가 문장 30개를 합성한다
 %cd /content/CosyVoice
-!python example.py
+import csv, pathlib, sys
+import torch, torchaudio
+sys.path.append("third_party/Matcha-TTS")
+from cosyvoice.cli.cosyvoice import AutoModel
+from cosyvoice.utils.common import set_all_random_seed
+
+REF_WAV, REF_TEXT = "/content/data/ref.wav", "참조 음성에서 말한 문장"
+out = pathlib.Path("/content/data/cosy"); out.mkdir(parents=True, exist_ok=True)
+model = AutoModel(model_dir="pretrained_models/Fun-CosyVoice3-0.5B")
+with open("/content/data/eval_sentences_ko.tsv", encoding="utf-8-sig", newline="") as f:
+    rows = list(csv.DictReader(f, delimiter="\t"))
+for row in rows:
+    set_all_random_seed(42)
+    chunks = model.inference_zero_shot(
+        row["text"], "You are a helpful assistant.<|endofprompt|>" + REF_TEXT, REF_WAV,
+        text_frontend=False)  # 기본값이면 한국어 문장의 숫자를 영어 단어로 바꾼다(3시 → three시)
+    speech = torch.concat([c["tts_speech"] for c in chunks], dim=1)
+    torchaudio.save(str(out / f"{row['prompt_id']}.wav"), speech, model.sample_rate)
+print(len(rows), "문장을 저장했다:", out)
 ```
 
-- 학습 전 기준 모델의 CER/WER·화자 유사도·F0·MOS 를 같은 val 문장으로 먼저 기록한다.
+`/content/data/cosy` 를 로컬의 `data/eval/cosy` 로 내려받아 플레이북 폴더에서 비교한다. 표를 읽는 법은 [02 모듈 5.1절](../02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)에 있다.
+
+```powershell
+python scripts/eval_tts.py transcribe --wav-dir data/eval/cosy
+python scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base --system cosy=data/eval/cosy
+```
+
 - T4 15GB에서 FP16 추론 피크는 대략 2–4GB로 추정한다(미실측). OOM 이 나면 배치·최대 토큰 길이를 줄인다.
 
 ## 6. 학습: 우선 LoRA, 풀 SFT는 마지막 선택
@@ -142,33 +175,39 @@ done
 ### 6.2 공식 풀 SFT 경로 (T4 15GB에서는 위험)
 
 ```bash
+%%bash
 # [셀 9 · 미검증] 공식 run.sh stage 5 형태. T4 15GB는 여유가 작다.
-%cd /content/CosyVoice/examples/libritts/cosyvoice3
+set -e
+cd /content/CosyVoice/examples/libritts/cosyvoice3
+export PYTHONPATH=/content/CosyVoice:/content/CosyVoice/third_party/Matcha-TTS
 export CUDA_VISIBLE_DEVICES=0
-export RNAME=data/train.data.list
-cat ../../../data/train/parquet/data.list > $RNAME
-cat ../../../data/dev/parquet/data.list > data/dev.data.list
+DATA=/content/CosyVoice/data
+PRETRAINED=/content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B
 
-for model in llm flow hifigan; do
+for model in llm flow; do
+  test -f $PRETRAINED/$model.pt  # 파일이 없어도 train.py 는 경고만 남기고 처음부터 학습한다
   torchrun --nnodes=1 --nproc_per_node=1 \
-    ../../../cosyvoice/bin/train.py \
+    /content/CosyVoice/cosyvoice/bin/train.py \
     --train_engine torch_ddp \
     --config conf/cosyvoice3.yaml \
-    --train_data $RNAME \
-    --cv_data data/dev.data.list \
-    --qwen_pretrain_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/CosyVoice-BlankEN \
-    --onnx_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B \
+    --train_data $DATA/train/parquet/data.list \
+    --cv_data $DATA/dev/parquet/data.list \
+    --qwen_pretrain_path $PRETRAINED/CosyVoice-BlankEN \
+    --onnx_path $PRETRAINED \
     --model $model \
-    --checkpoint /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/$model.pt \
+    --checkpoint $PRETRAINED/$model.pt \
     --model_dir exp/cosyvoice3/$model/torch_ddp \
     --tensorboard_dir tensorboard/cosyvoice3/$model/torch_ddp \
     --ddp.dist_backend gloo \
-    --num_workers 0 \
+    --num_workers 1 \
     --prefetch 10 \
     --use_amp
 done
 ```
 
+- 보코더(`hifigan`)는 학습하지 않는다. 모델 저장소에는 `hifigan.pt` 가 없고 `hift.pt` 만 있어, 공식 예제의 이름을 그대로 쓰면 사전학습 가중치 없이 처음부터 학습한다.
+- `--prefetch` 는 `--num_workers` 가 1 이상일 때만 쓸 수 있다. 0이면 PyTorch `DataLoader` 가 `ValueError` 로 멈춘다.
+- `--onnx_path` 는 [공식 스페이스의 `train.py`](https://huggingface.co/spaces/FunAudioLLM/Fun-CosyVoice3-0.5B/blob/8f4b0bef877a96a87bd1e317d887825badfcf0d6/cosyvoice/bin/train.py) 에 없는 인자다. GitHub 최신본이 받는지는 확인하지 못했다. `unrecognized arguments` 로 멈추면 이 줄을 뺀다.
 - 공식 `conf/cosyvoice3.yaml` 기본값은 `accum_grad: 2`, SFT 시 `lr: 1e-5`·`constantlr` 이다. 배치·에폭은 OOM 과 val 손실을 보며 낮춘다.
 - 외부 보고 기준 풀 SFT 피크가 약 13GB(3090 Ti 24GB)라 **T4 15GB에서도 아슬아슬하다.** 풀 SFT가 꼭 필요하면 Colab 대신 GCP L4 24GB Spot VM을 짧게 띄워 끝내고 즉시 삭제하는 편이 안전하다(시간당 단가·리전 GPU 쿼터는 콘솔 미실측 → **확인 필요**).
 
@@ -178,11 +217,12 @@ done
 # [셀 10 · 미검증] 학습 산출물을 Drive로 복사(런타임 종료 시 로컬 디스크는 사라짐)
 from google.colab import drive
 drive.mount('/content/drive')
+!mkdir -p /content/drive/MyDrive/tts_vc
 !cp -r /content/CosyVoice/examples/libritts/cosyvoice3/exp /content/drive/MyDrive/tts_vc/exp_cosyvoice3
 ```
 
-- 평가는 [02 모듈 5절](../02-disentanglement-and-training.md#5-객관적-평가-지표)의 CER/WER·화자 유사도 코사인·F0 상관·MOS 체크리스트를 같은 val 문장으로 수행한다.
-- 생성 샘플은 `split=val` 인 문장만 사용한다(train 문장으로 평가하면 암기 효과가 섞인다).
+- 복사한 폴더에 `.pt` 파일이 있는지 Drive에서 직접 확인한 뒤에 런타임을 삭제한다. `!cp` 는 실패해도 노트북이 멈추지 않는다.
+- 평가는 5절과 같은 문장·참조 음성으로 다시 합성해 비교한다. 학습에 쓴 문장으로 평가하면 암기 효과가 섞인다.
 
 ## 8. 마무리(비용·개인정보)
 

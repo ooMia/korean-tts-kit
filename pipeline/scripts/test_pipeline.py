@@ -7,8 +7,11 @@ Python 3 표준 라이브러리(unittest)만 사용하며, 임시 폴더에서 �
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +22,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 PREPARE = SCRIPTS / "prepare_prompts.py"
 BUILD = SCRIPTS / "build_dataset_manifest.py"
+RUNBOOK = SCRIPTS.parent / "notebooks" / "colab_t4_quickstart.md"
 
 sys.path.insert(0, str(SCRIPTS))
 import build_dataset_manifest as bdm  # noqa: E402
@@ -244,6 +248,23 @@ class PreparePromptsTests(unittest.TestCase):
         # then
         self.assertEqual(res.returncode, 2)
         self.assertIn("한글", res.stderr)
+
+    def test_sentence_not_written_as_spoken_is_skipped(self) -> None:
+        # given: 로마자·숫자가 든 문장과 읽는 대로 한글로 적은 문장
+        tsv = self.root / "own.tsv"
+        tsv.write_text(
+            "prompt_id\ttext\n"
+            "latin\tPython으로 만든 파일을 저장해 주세요\n"
+            "digit\t전체 금액은 12만 8천 원으로 정했어요\n"
+            "spoken\t파이썬으로 만든 파일을 저장해 주세요\n",
+            encoding="utf-8",
+        )
+        # when
+        res = run_script(PREPARE, "--input", tsv, "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([r["prompt_id"] for r in read_jsonl(self.out / "prompts.jsonl")], ["spoken"])
+        self.assertIn("읽는 대로", res.stderr)
 
     def test_default_length_filter_keeps_readings_under_ten_seconds(self) -> None:
         # given: 공백을 뺀 46자. 실제 Zeroth 낭독에서는 이 길이부터 10초를 넘는 녹음이 늘어난다.
@@ -862,6 +883,56 @@ class BuildDatasetManifestTests(unittest.TestCase):
         # then
         self.assertEqual(res.returncode, 2)
         self.assertIn("파일 이름이 겹친다", res.stderr)
+
+
+class ColabRunbookTests(unittest.TestCase):
+    """런북은 GPU 없이 실행할 수 없으므로 셀 문법과 빌드 결과를 넘겨받는 셀만 확인한다."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cells = re.findall(r"```(?:python|bash)\n(.*?)```", RUNBOOK.read_text(encoding="utf-8"), re.S)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_every_cell_parses(self) -> None:
+        for cell in self.cells:
+            with self.subTest(cell=cell.splitlines()[0:2]):
+                if cell.startswith("%%bash\n"):
+                    if shutil.which("bash"):
+                        res = subprocess.run(["bash", "-n"], input=cell.split("\n", 1)[1], capture_output=True, text=True, encoding="utf-8")
+                        self.assertEqual(res.returncode, 0, res.stderr)
+                    continue
+                # !명령과 %매직은 노트북이 처리한다. 나머지 줄은 파이썬이어야 한다.
+                ast.parse("\n".join(line for line in cell.splitlines() if not line.startswith(("!", "%"))))
+
+    def test_convert_cell_points_to_uploaded_recordings(self) -> None:
+        # given: 녹음 폴더에서 만든 학습 목록과 녹음을 Colab 의 한 폴더에 올렸다
+        rec, data = self.root / "recordings", self.root / "content" / "data"
+        data.mkdir(parents=True)
+        rows = [
+            {"prompt_id": f"p{i}", "audio": f"read_p{i}_take01.wav", "speaker": "me", "text": f"{t} 문장입니다.", "license": "CC-BY-4.0"}
+            for i, t in enumerate(["첫째", "둘째"])
+        ]
+        for row in rows:
+            write_wav(rec / row["audio"], 3.0)
+            write_wav(data / row["audio"], 3.0)
+        manifest = rec / "recordings.jsonl"
+        manifest.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        res = run_script(
+            BUILD, "--input", manifest, "--gpt-sovits-list", self.root / "all.list", "--cosyvoice-jsonl", self.root / "all.jsonl",
+            "--split-dir", data, "--val-ratio", "0.5", "--report", self.root / "report.json", cwd=self.root,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        # when
+        cell = next(c for c in self.cells if "def convert(" in c)
+        exec(compile(cell.replace("/content", (self.root / "content").as_posix()), "convert_cell", "exec"), {})
+        # then
+        for split in ("train", "dev"):
+            lines = (self.root / "content/CosyVoice/data" / split / "wav.scp").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertTrue(Path(lines[0].split(" ", 1)[1]).is_file(), lines[0])
 
 
 class HelperFunctionTests(unittest.TestCase):
