@@ -98,8 +98,10 @@ ffprobe -v error -print_format json -show_streams -show_format \
 | `--noise-db` | `-35` | `silencedetect` noise 임계값(dB) |
 | `--min-silence` | `0.45` | 이 길이(초) 이상 침묵을 무음으로 본다 |
 | `--min-dur` / `--max-dur` | `3.0` / `10.0` | `train/` 에 넣을 구간 길이 범위(초) |
+| `--overwrite` | 꺼짐 | 기존 데이터셋이 있어도 덮어쓴다. 기본은 파일 쓰기 전에 중단한다(기존 검수 `text` 가 지워질 수 있음) |
 
 동작 순서:
+0. 출력 폴더(`--out-dir`)에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 `--overwrite` 없이는 아무 파일도 쓰지 않고 종료 코드 2 로 멈춘다. 기존 검수 전사문(`text`)을 보존하려면 새 `--out-dir` 을 쓴다. 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 가리킬 수 있어 기존 `metadata.csv` 의 `text` 를 ID 만으로 이어 붙이지 않는다.
 1. `ffprobe` 로 원본 샘플레이트를 읽어 마스터 샘플레이트를 정한다(48,000Hz 원본이면 48,000Hz, 그 외 44,100Hz).
 2. 마스터를 24-bit PCM WAV(`pcm_s24le`)로 만든다. 노이즈 제거 필터는 넣지 않고 채널 수는 원본을 유지한다.
 3. 마스터에 `silencedetect=noise=<noise-db>dB:d=<min-silence>` 를 걸어 무음을 찾고, 무음이 아닌 구간(사이 간격 0.05초 초과)을 컷으로 잡는다.
@@ -115,13 +117,13 @@ ffprobe -v error -print_format json -show_streams -show_format \
 | `--min-dur` / `--max-dur` | `3.0` / `10.0` | 기대하는 구간 길이 범위(초) |
 | `--strict` | 꺼짐 | REWORK 가 하나라도 있으면 종료 코드 1 |
 
-종료 코드: `validate_dataset.py` 는 `0` 통과(기본은 REWORK 가 있어도 요약만 출력), `1` `--strict` 이고 REWORK 있음, `2` 준비 오류(`train/`·`metadata.csv` 없음, `metadata.csv` 필수 열 누락, `ffprobe` 실패). `prepare_and_split.py` 는 `0` 성공, `2` 입력·도구 오류.
+종료 코드: `validate_dataset.py` 는 `0` 통과(기본은 REWORK 가 있어도 요약만 출력), `1` `--strict` 이고 REWORK 있음, `2` 준비 오류(`train/`·`metadata.csv` 없음, `metadata.csv` 필수 열 누락, `ffprobe` 실패). `prepare_and_split.py` 는 `0` 성공, `2` 입력·도구 오류 또는 기존 데이터셋 보호(`--overwrite` 없이 기존 출력이 있음).
 
 ## 5. 재작업 처리 순서
 
 1. `validate_dataset.py` 를 `--strict` 없이 돌려 REWORK 목록을 확인한다.
-2. 파일 형식 계열(`코덱`·`샘플레이트`·`비트`·`채널`)은 마스터에서 다시 변환하거나 `prepare_and_split.py` 를 `--target-sr` 을 맞춰 다시 돌린다.
-3. 길이(`길이`)는 `review/` 로 옮기거나 무음 기준(`--noise-db`·`--min-silence`)을 바꿔 재분할한다.
+2. 파일 형식 계열(`코덱`·`샘플레이트`·`비트`·`채널`)은 마스터에서 다시 변환하거나 `prepare_and_split.py` 를 `--target-sr` 을 맞춰 **새 `--out-dir`** 으로 다시 돌린다. 같은 `--out-dir` 에서 재실행하면 기존 검수 전사문 보호를 위해 스크립트가 파일 쓰기 전에 거부한다. `--overwrite` 는 기존 `metadata.csv` 의 `text` 가 지워지므로 검수 전에는 쓰지 않는다.
+3. 길이(`길이`)는 `review/` 로 옮기거나 무음 기준(`--noise-db`·`--min-silence`)을 바꿔 새 `--out-dir` 에서 재분할한다. 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 가리킬 수 있으므로 기존 `text` 를 ID 만으로 옮겨 붙이지 말고 다시 대응시킨다.
 4. 대본(`메타누락`·`대본누락`·`언어`)은 사람이 `metadata.csv` 를 고친다.
 5. 손실 원본(`손실원본(source_lossy=YES)`)은 재녹음 가능 여부를 먼저 판단한다. 재녹음이 불가능하면 그대로 두고 `source_lossy=YES` 태그를 유지한 채 별도 데이터셋으로 분리할지 결정한다.
 6. `--strict` 로 다시 검증해 종료 코드 0 을 확인한다.

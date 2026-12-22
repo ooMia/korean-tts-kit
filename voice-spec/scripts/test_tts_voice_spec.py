@@ -8,6 +8,8 @@ ffmpeg 의 lavfi(tone·무음)로 /tmp 아래에 합성 오디오를 만들고, 
   - 대본 누락: REWORK (--strict 는 종료 코드 1, 기본은 요약만 0)
   - 손실 원본(.mp3): source_lossy=YES 기록과 REWORK 판정
   - 형식·파일명·길이·메타 위반: 항목별 REWORK 검출
+  - 기존 데이터셋 재실행: 검수 전사문이 든 metadata.csv 와 분할 파일을 보존하고 파일 쓰기 전에 거부,
+    새 --out-dir 허용, --overwrite 명시 시에만 덮어쓰기
 
 실행
   python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
@@ -304,6 +306,59 @@ class TtsVoiceSpecTest(unittest.TestCase):
                       "길이:2.00s", "파일명규칙", "확장자:.mp3", "파일없음"):
             self.assertIn(token, result.stdout, token)
         self.assertNotIn("[PASS]", result.stdout)
+
+    def test_rerun_refuses_existing_dataset_and_preserves_transcripts(self) -> None:
+        raw = self.tmp / "raw_protect.wav"
+        make_audio(raw, 44100, [("tone", 4), ("silence", 1), ("tone", 4)])
+        ds = self.tmp / "ds_protect"
+        prep = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                          "--target-sr", 24000, "--out-dir", ds)
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+
+        # 사람이 검수한 전사문을 metadata.csv 에 넣어 둔다
+        self.fill_text(ds)
+        meta_path = ds / "metadata.csv"
+        before_meta = meta_path.read_bytes()
+        self.assertIn("테스트 전사문입니다.", before_meta.decode("utf-8"))
+        before_wavs = {p.relative_to(ds): p.read_bytes() for p in ds.rglob("*.wav")}
+
+        # 같은 출력 폴더 재실행: 아무 파일도 쓰지 않고 거부하며 기존 바이트를 보존한다
+        rerun = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                           "--target-sr", 24000, "--out-dir", ds)
+        self.assertEqual(rerun.returncode, 2, rerun.stdout)
+        self.assertIn("기존 데이터셋", rerun.stderr)
+        self.assertIn("--out-dir", rerun.stderr)
+        self.assertEqual(meta_path.read_bytes(), before_meta)
+        after_wavs = {p.relative_to(ds): p.read_bytes() for p in ds.rglob("*.wav")}
+        self.assertEqual(after_wavs, before_wavs)
+
+        # metadata.csv 없이 분할 파일만 남은 기존 출력도 거부하고 손대지 않는다
+        partial = self.tmp / "ds_partial"
+        (partial / "train").mkdir(parents=True)
+        leftover = partial / "train" / "speaker_01_0001.wav"
+        leftover.write_bytes(b"existing")
+        blocked = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                             "--target-sr", 24000, "--out-dir", partial)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertEqual(leftover.read_bytes(), b"existing")
+        self.assertFalse((partial / "metadata.csv").exists())
+
+        # 새 --out-dir: 성공하고 기존 검수 전사문은 그대로다
+        new_ds = self.tmp / "ds_protect_v2"
+        fresh = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                           "--target-sr", 24000, "--out-dir", new_ds)
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.assertEqual(meta_path.read_bytes(), before_meta)
+        for row in read_metadata(new_ds):
+            self.assertEqual(row["text"], "")
+
+        # --overwrite 명시 시에만 덮어쓴다 (text 는 새로 비어 있는 상태로 생성)
+        forced = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                            "--target-sr", 24000, "--out-dir", ds, "--overwrite")
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertNotEqual(meta_path.read_bytes(), before_meta)
+        for row in read_metadata(ds):
+            self.assertEqual(row["text"], "")
 
     def test_empty_train_dir_flagged(self) -> None:
         ds = self.tmp / "ds_empty"

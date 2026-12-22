@@ -14,12 +14,16 @@
   4. metadata.csv : UTF-8. 열은 id,speaker_id,lang,text,source_lossy,duration_sec,split.
                text 는 사람이 전사해 채운다. 손실 압축 원본(.mp3·.m4a·.aac·.ogg·.opus·.wma)이면
                source_lossy=YES 로 기록한다.
+  5. 기존 출력 보호 : --out-dir 에 기존 데이터셋(metadata.csv 또는 master/·train/·review/ 안의 파일)이 있으면
+               --overwrite 없이는 아무 파일도 쓰지 않고 종료 코드 2 로 멈춘다. 검수한 전사문(text)을
+               보존하려면 새 --out-dir 을 쓴다. 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 가리킬 수
+               있으므로 기존 metadata.csv 의 text 를 ID 만으로 이어 붙이지 않는다.
 
 사용 예
   python3 prepare_and_split.py --input raw/voice.wav --speaker speaker_01 \\
       --target-sr 24000 --out-dir dataset/
 
-종료 코드: 0 성공, 2 입력·도구 오류
+종료 코드: 0 성공, 2 입력·도구 오류 또는 기존 데이터셋 보호로 중단
 """
 
 from __future__ import annotations
@@ -152,6 +156,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="이 길이(초) 이상 침묵을 무음으로 본다 (기본 0.45)")
     parser.add_argument("--min-dur", type=float, default=3.0, help="train 최소 길이(초, 기본 3.0)")
     parser.add_argument("--max-dur", type=float, default=10.0, help="train 최대 길이(초, 기본 10.0)")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="기존 데이터셋(metadata.csv·master/·train/·review/)이 있어도 덮어쓴다. "
+                             "기본은 기존 검수 전사문 보호를 위해 파일을 쓰지 않고 중단한다")
     return parser.parse_args(argv)
 
 
@@ -173,6 +180,27 @@ def main(argv: list[str] | None = None) -> int:
     master_dir = out_dir / "master"
     train_dir = out_dir / "train"
     review_dir = out_dir / "review"
+    meta_path = out_dir / "metadata.csv"
+
+    # 기존 데이터셋이 있으면 파일을 쓰기 전에 멈춘다. 같은 폴더에서 재실행하면
+    # 사람이 검수한 metadata.csv 의 text 가 사라지고, 분할점이 바뀌면 같은 일련번호가
+    # 다른 음성 구간을 가리킬 수 있어 ID 만으로 text 를 안전하게 이어 붙일 수 없다.
+    existing: list[pathlib.Path] = []
+    if meta_path.exists():
+        existing.append(meta_path)
+    for d in (master_dir, train_dir, review_dir):
+        if d.is_dir() and any(d.iterdir()):
+            existing.append(d)
+    if existing and not args.overwrite:
+        print(f"오류: 기존 데이터셋이 있어 파일을 쓰지 않고 중단했다: {out_dir}", file=sys.stderr)
+        print(
+            "힌트: 검수한 전사문(text)을 보존하려면 새 --out-dir 로 다시 실행한다"
+            f"(예: --out-dir {out_dir}/rework). 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 "
+            "가리킬 수 있어 기존 text 를 ID 로 이어 붙이지 않는다. 정말 덮어쓰려면 --overwrite 를 명시한다.",
+            file=sys.stderr,
+        )
+        return 2
+
     try:
         for d in (master_dir, train_dir, review_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -216,7 +244,6 @@ def main(argv: list[str] | None = None) -> int:
             ])
 
         # 5) metadata.csv (UTF-8, 단일 형식)
-        meta_path = out_dir / "metadata.csv"
         with open(meta_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f, lineterminator="\n")
             writer.writerow(META_FIELDS)

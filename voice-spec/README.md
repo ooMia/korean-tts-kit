@@ -49,7 +49,7 @@ TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 �
 | [`README.md`](README.md) | 진입점(이 문서): 무료·저비용 원칙, TTS/STT 겸용 관계, 모듈 링크, 전체 실행 순서 |
 | [`01-audio-spec-and-criteria.md`](01-audio-spec-and-criteria.md) | 확정 스펙 표(마스터 vs 학습용), 무료 오픈 소스 도구 스택과 외부 무료 티어 과금 요소, 7개 항목 PASS/REWORK 판정 기준, FLAC 장기 보관 옵션 |
 | [`02-storage-and-infra-limits.md`](02-storage-and-infra-limits.md) | 무손실 음성 용량 기준(Mono 1채널), 벤더별 공식 무료 한도·위험 비교표(로컬·R2·GCP·Drive·OneDrive·GitHub LFS·YouTube), 과금 0원 하이브리드 운영 절차, SHA-256·FLAC·rclone 점검 명령 |
-| [`scripts/prepare_and_split.py`](scripts/prepare_and_split.py) | 원본에서 `master/`·`train/`·`review/`·`metadata.csv` 를 만든다. `--input`, `--speaker`, `--target-sr`, `--out-dir` |
+| [`scripts/prepare_and_split.py`](scripts/prepare_and_split.py) | 원본에서 `master/`·`train/`·`review/`·`metadata.csv` 를 만든다. `--input`, `--speaker`, `--target-sr`, `--out-dir`. 기존 데이터셋이 있으면 `--overwrite` 없이는 파일 쓰기 전에 중단 |
 | [`scripts/validate_dataset.py`](scripts/validate_dataset.py) | `train/*.wav` + `metadata.csv` 전수 검사(`ffprobe` JSON 기반), PASS/REWORK 판정, `--strict` 종료 코드 |
 | [`scripts/test_tts_voice_spec.py`](scripts/test_tts_voice_spec.py) | `ffmpeg` 합성 오디오(44.1kHz/48kHz)로 `prepare_and_split.py` → `validate_dataset.py` 전체 흐름을 `/tmp` 에서 재현하는 단위 테스트 |
 
@@ -76,6 +76,7 @@ python3 ai/playbooks/tts-voice-spec/scripts/prepare_and_split.py \
 ```
 
 - 출력: `dataset/master/speaker_01_master.wav`, `dataset/train/`, `dataset/review/`, `dataset/metadata.csv`.
+- 같은 `--out-dir` 에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 파일을 쓰기 전에 종료 코드 2 로 멈춘다. 검수한 전사문을 보존하려면 새 `--out-dir` 을 쓰고, 정말 덮어쓸 때만 `--overwrite` 를 명시한다.
 - 원본이 48,000Hz 면 마스터를 48,000Hz 로 유지하고, 그 외에는 44,100Hz 로 만든다.
 - `silencedetect=noise=-35dB:d=0.45` 로 무음을 찾아 발화 구간을 나누고, 3.0–10.0초 구간은 `train/`, 범위 밖은 `review/` 로 둔다.
 - `.mp3`·`.m4a`·`.aac`·`.ogg`·`.opus`·`.wma` 같은 손실 압축 원본이면 `metadata.csv` 의 `source_lossy` 가 `YES` 로 기록된다. 마스터는 손실 원본이라도 무압축 PCM WAV 로 보관하며, 노이즈 제거 필터는 적용하지 않는다.
@@ -121,7 +122,7 @@ SUMMARY: total=2, pass=1, rework=1
 
 ### 4. 재작업 루프
 
-`REWORK` 항목은 [01 모듈의 판정 기준 표](01-audio-spec-and-criteria.md#3-7개-항목-통과pass--재작업rework-판정-기준)의 조치 방법으로 고친 뒤 3번 검증을 다시 돌린다. 손실 원본(`source_lossy=YES`)은 스펙 위반이 아니라 품질 경고 성격의 REWORK 이므로, 재녹음이 불가능하면 별도 태그로 분리해 보관할지 결정한다.
+`REWORK` 항목은 [01 모듈의 판정 기준 표](01-audio-spec-and-criteria.md#3-7개-항목-통과pass--재작업rework-판정-기준)의 조치 방법으로 고친 뒤 3번 검증을 다시 돌린다. 재분할이 필요하면 새 `--out-dir` 에서 실행해 기존 검수 전사문을 지킨다(분할점이 바뀌면 같은 일련번호가 다른 구간을 가리킬 수 있어 기존 `text` 를 ID 만으로 옮기지 않는다). 손실 원본(`source_lossy=YES`)은 스펙 위반이 아니라 품질 경고 성격의 REWORK 이므로, 재녹음이 불가능하면 별도 태그로 분리해 보관할지 결정한다.
 
 ### 5. 손실 되짚기 테스트
 
@@ -129,7 +130,7 @@ SUMMARY: total=2, pass=1, rework=1
 python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
 ```
 
-합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정.
+합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존.
 
 ### 6. 마스터 보관과 오프사이트 백업
 
