@@ -1,0 +1,44 @@
+# korean-tts-kit
+
+한국어 문장을 넣으면 **내 목소리로 읽은 음성**이 나오고, 그 품질을 같은 문장으로 다시 잴 수 있게 하는 프로젝트다.
+
+**지금 상태(2026-12-22):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
+
+## 다음 할 일
+
+1. **기준선 재기.** GPT-SoVITS를 켜고 [`pipeline/` 6.2절](pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다)을 따라 학습 없이 30문장을 합성한다. 이 한 번으로 실제 서버 연결과 음질을 처음 확인한다.
+2. **판단.** [판단표](pipeline/02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)로 다음 행동을 고른다. 충분하면 학습하지 않는다.
+3. **숫자·영어 변환기.** 합성하기 전에 "12만"을 "십이만"으로 바꾸는 단계가 없다. 두 엔진 모두 숫자를 잘못 바꾸는 것을 확인했다([E07, E08](research/README.md)).
+4. **녹음과 미세조정.** 음색이 부족할 때만 50문장을 녹음한다.
+
+## 구성
+
+| 폴더 | 하는 일 |
+| --- | --- |
+| [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
+| [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
+| [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
+| [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
+
+## 명령
+
+모든 명령은 리포 루트에서 실행한다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
+
+```powershell
+python -m unittest discover -s pipeline/scripts -p "test_*.py"
+python -m unittest discover -s recorder/scripts -p "test_*.py"
+python voice-spec/scripts/test_tts_voice_spec.py
+python research/replay.py
+```
+
+세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다.
+
+## 지킬 것
+
+- **목소리와 전사문은 올리지 않는다.** 루트 `.gitignore` 가 음성 파일, `data/`, `raw/`, `dataset/`, 모델 가중치를 막는다. 비공개 리포여도 같다.
+- 참조 음성은 본인 목소리나 동의받은 목소리만 쓴다.
+- 새 수치를 문서에 적을 때는 `research/` 에 재현 명령을 함께 넣는다.
+
+## 출처
+
+`pipeline/`, `recorder/`, `voice-spec/` 은 공개 리포 [oomia-dev/TIL](https://github.com/oomia-dev/TIL) 의 PR [77](https://github.com/oomia-dev/TIL/pull/77), [78](https://github.com/oomia-dev/TIL/pull/78), [69](https://github.com/oomia-dev/TIL/pull/69) 에서 커밋 이력과 함께 옮겼다. 외부 자료의 라이선스는 [NOTICE.md](NOTICE.md)에 있다.

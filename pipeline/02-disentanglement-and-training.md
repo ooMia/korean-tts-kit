@@ -131,7 +131,7 @@
 
 ## 4. Windows 실무 주의사항
 
-- **UTF-8**: PowerShell에서 `$env:PYTHONUTF8 = "1"`(필요하면 `$env:PYTHONIOENCODING = "utf-8"`)을 설정한다. 이 리포의 두 스크립트는 입출력에 `encoding="utf-8"`(입력은 BOM 허용 `utf-8-sig`)을 명시하고 표준 출력도 UTF-8로 재설정하므로, 다른 콘솔 코드페이지에서도 파일은 깨지지 않는다.
+- **UTF-8**: PowerShell에서 `$env:PYTHONUTF8 = "1"`(필요하면 `$env:PYTHONIOENCODING = "utf-8"`)을 설정한다. 이 폴더의 스크립트는 입출력에 `encoding="utf-8"`(입력은 BOM 허용 `utf-8-sig`)을 명시하고 표준 출력도 UTF-8로 재설정하므로, 다른 콘솔 코드페이지에서도 파일은 깨지지 않는다.
 - **경로**: `\` 와 `/` 를 모두 받고, 매니페스트·출력의 경로는 `/` 로 통일한다. Windows 기본 최대 경로 길이(260자)를 피하려고 `C:\tts\` 처럼 짧은 루트를 쓰고, 필요하면 Windows `LongPathsEnabled=1` 정책을 켠다. 데이터·캐시·체크포인트 경로에 한글·공백이 많으면 일부 외부 도구가 실패할 수 있어 ASCII 경로를 권장한다.
 - **WSL2 vs 네이티브 선택 기준**:
   - **네이티브 Windows 권장**: GPT-SoVITS 통합 패키지/WebUI, 이 리포의 Python 표준 라이브러리 스크립트, 녹음·전처리.
