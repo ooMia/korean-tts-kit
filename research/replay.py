@@ -103,7 +103,6 @@ def run(e: tuple, save: bool) -> tuple[str, str]:
         out, code = f"준비 실패: {err}\n{err.stdout or ''}{err.stderr or ''}", 1
     out = out.replace(str(ROOT), "<리포>").replace(ROOT.as_posix(), "<리포>")
     out = re.sub(re.escape(tempfile.gettempdir()) + r"[/\\]tmp\w+", "<임시>", out)
-    (HERE / "out").mkdir(exist_ok=True)
     (HERE / f"out/{eid}.log").write_text(out, encoding="utf-8")
     lost = [x for x in expect if not re.search(x, out)]
     ok = code == 0 and not lost
@@ -127,6 +126,9 @@ def main(argv: list[str]) -> int:
         if len(chosen) != len(set(words)):
             print(__doc__, file=sys.stderr)
             return 2
+    # 새로 복제한 리포에는 두 폴더가 없다
+    for folder in ("out", "results"):
+        (HERE / folder).mkdir(exist_ok=True)
     # E13 두 개는 같은 포트를 쓰고 slow 는 CPU 를 모두 쓰므로 차례로 돌린다. 나머지는 함께 돌린다.
     alone = [e for e in chosen if e[0].startswith("E13") or e[1] == "slow"]
     # 같은 자료를 두 실험이 동시에 받지 않도록 먼저 한 번 받는다
