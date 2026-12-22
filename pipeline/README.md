@@ -158,6 +158,8 @@ python pipeline/scripts/prepare_prompts.py --input data/zeroth/train_data_01 --o
 
 ### 6.4 녹음 매핑 검증
 
+[녹음기](../recorder/README.md)에 `data/prompts/prompts.tsv` 를 불러와 녹음하고, 저장된 WAV와 `recordings.jsonl` 을 `data/recordings/` 에 둔다. 목록을 직접 적을 때의 형식은 [01 모듈 3.3절](01-data-and-shadowing.md#33-녹음-매니페스트recordingsjsonl)에 있다.
+
 ```powershell
 python pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/recordings.jsonl --prompts data/prompts/prompts.jsonl --check-files --report-json data/reports/verify.json --report-md data/reports/verify.md
 ```

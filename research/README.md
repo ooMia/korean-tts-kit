@@ -61,6 +61,16 @@ python research/replay.py all
 | [PR 77](https://github.com/oomia-dev/TIL/pull/77#discussion_r5014753939) | 20문장 중 18개가 검증 세트로 감 | `test_split_does_not_give_most_rows_to_validation` |
 | [PR 78](https://github.com/oomia-dev/TIL/pull/78#discussion_r5014798193) | 학습 목록의 경로를 리포 루트에서 열 수 없음 | `test_gpt_sovits_list_points_to_real_files_from_any_folder` |
 
+## TIL에 반영한 것
+
+공개 리포에는 어느 프로젝트에서나 다시 쓸 수 있는 부분만 남겼다.
+
+| PR | 반영한 커밋 | TIL에 있는 것 | 이 리포에만 있는 것 |
+| --- | --- | --- | --- |
+| [PR 77](https://github.com/oomia-dev/TIL/pull/77) | [`11f0cc9`](https://github.com/oomia-dev/TIL/commit/11f0cc997826af3aca8b1b2cd9b8aa67a5b7b7fe33938408ace9811feadd0a92) | 대본 고르기, 녹음 검사, 학습 목록, 평가표 | PC 사양과 VRAM, 3분리 구조, 엔진별 학습 설정, Colab·GCP 절차, `eval_tts.py synth` |
+| [PR 78](https://github.com/oomia-dev/TIL/pull/78) | [`a465032`](https://github.com/oomia-dev/TIL/commit/a465032bac4da7c7b18209f573d370332fcbdbcc048bc87e61ab0ac09cfc2b9e) | 녹음기와 불량 녹음 검사 | 없음. 경로와 이름 표기만 다르다 |
+| [PR 69](https://github.com/oomia-dev/TIL/pull/69) | [`071c8ad`](https://github.com/oomia-dev/TIL/commit/071c8adbd0b9d5d45c933d26a239d645b6b92a8c00fa457fa6afd954aae43993) | 음성 규격, 분할, 검사, 보관 안내 | 없음. 경로와 이름 표기만 다르다 |
+
 ## 들어 있는 자료
 
 | 위치 | 내용 |

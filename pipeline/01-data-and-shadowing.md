@@ -22,7 +22,7 @@
 
 **대본으로 쓸 때의 한계**: 전사문에서 중복을 뺀 3,003문장에는 문장부호·숫자·영문이 하나도 없다. 87%가 "-다"로 끝나고 "-까"로 끝나는 문장은 50개다. 이 대본만 읽으면 묻는 억양, 숫자, 영어가 섞인 문장이 거의 빠진다. 필요한 문장은 직접 써서 `prompt_id`·`text`·`license` 열이 있는 TSV로 만들고 `--input` 을 한 번 더 써서 함께 넣는다.
 
-**직접 쓰는 대본은 읽는 대로 한글로 적는다**(`3시` → `세 시`, `Python` → `파이썬`). 학습기는 대본의 글자를 스스로 발음으로 바꾸는데, GPT-SoVITS는 `12만` 을 `일이만` 으로, `Python` 을 `피와이티에이치오엔` 으로 바꾼다. 녹음한 소리와 발음 표기가 어긋난 채 학습하게 되므로 `prepare_prompts.py` 는 숫자나 로마자가 든 문장을 건너뛰고 알려 준다.
+**직접 쓰는 대본은 읽는 대로 한글로 적는다**(`3시` → `세 시`, `Python` → `파이썬`). 학습기는 대본의 글자를 스스로 발음으로 바꾸는데, GPT-SoVITS는 `12만` 을 `일이만` 으로, `Python` 을 `피와이티에이치오엔` 으로 바꾼다([02 모듈 5.1절](02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)). 녹음한 소리와 발음 표기가 어긋난 채 학습하게 되므로 `prepare_prompts.py` 는 숫자나 로마자가 든 문장을 건너뛰고 알려 준다.
 
 **고지 의무(CC BY 4.0)**: 데이터를 쓰거나 변형해 배포·공개할 때는 ① 창작자(저자)와 출처(OpenSLR 40 URL)를 밝히고, ② 라이선스 링크(CC BY 4.0)를 함께 표시하고, ③ 변경이 있으면 변경 사실을 적는다. 학습 데이터·모델 카드·README·생성 결과를 공개할 때 아래 인용을 그대로 쓰거나 동등한 고지를 남긴다.
 
@@ -81,7 +81,7 @@ prompt_id      char_len  stratum   text
 utt_004        23        len0_fin2 한국어 발음 연습을 위해 받침이 있는 문장을 읽습니다.
 ```
 
-- `--target-count` 는 목표 문장 수다. 50문장이면 약 5분 낭독 분량이고(위에서 잰 속도로 계산), GPT-SoVITS 공식 README의 "1분 데이터로도 미세조정 가능"·"5초 참조로 제로샷" 기준을 넉넉히 넘는 양이다. 처음에는 30–50문장으로 시작해 `--verify-manifest` 를 통과한 뒤 늘리는 것을 권장한다.
+- `--target-count` 는 목표 문장 수다. 50문장이면 약 5분 낭독 분량이고(위에서 잰 속도로 계산), [GPT-SoVITS README](https://huggingface.co/kevinwang676/GPT-SoVITS-v3-api/blob/80b2033dccc8d5049c5bd652f602fdb9bcefc31f/docs/ko/README.md)의 "1분 데이터로도 미세조정 가능"·"5초 참조로 제로샷" 기준을 넉넉히 넘는 양이다. 처음에는 30–50문장으로 시작해 `--verify-manifest` 를 통과한 뒤 늘리는 것을 권장한다.
 - Zeroth-Korean 음성은 섀도잉할 때 듣는 용도로만 쓰고 학습 목록에는 넣지 않는다. GPT-SoVITS와 CosyVoice 학습은 녹음 하나에 문장 하나를 받으며, "같은 문장, 다른 화자" 쌍을 입력으로 받지 않는다.
 
 ## 3. 사용자 낭독·섀도잉 녹음 프로토콜
@@ -113,9 +113,9 @@ utt_004        23        len0_fin2 한국어 발음 연습을 위해 받침이 �
 | `prompt_id` | 예 | `prompts.jsonl` 의 `prompt_id` 와 같아야 한다. 한 문장을 낭독과 섀도잉으로 두 번 녹음했으면 같은 값을 두 줄에 쓴다 |
 | `audio` | 예 | 녹음 파일 경로. Windows의 `\` 와 `/` 를 모두 받고 매니페스트 기준 상대/절대 경로 모두 된다 |
 | `speaker` | 예 | 화자 ID(영문·숫자·`_`·`-` 권장, 예: `oomia`) |
-| `text` | 빌드에 필수 | `--verify-manifest` 에서는 생략할 수 있고, 넣으면 프롬프트 원문과 정규화 비교한다. `build_dataset_manifest.py` 는 없으면 종료 코드 2로 멈춘다 |
+| `text` | 학습 목록에 필수 | `--verify-manifest` 에서는 생략할 수 있고, 넣으면 프롬프트 원문과 정규화 비교한다. `build_dataset_manifest.py` 는 없으면 종료 코드 2로 멈춘다 |
 | `duration_sec` | 아니오 | 파일이 있으면 적힌 값을 믿지 않고 WAV를 직접 재서 0.1초 넘게 다르면 알린다 |
-| `license` | 빌드에 필수 | `--verify-manifest` 에서는 없으면 프롬프트의 라이선스(기본 `CC-BY-4.0`)를 상속한다. `build_dataset_manifest.py` 는 상속하지 않고 미확인으로 보아 종료 코드 1로 거부한다. **대본 문장의 라이선스**이며 내 목소리를 공개한다는 뜻이 아니다. 직접 쓴 문장은 `CC0-1.0` 으로 적는다 |
+| `license` | 학습 목록에 필수 | `--verify-manifest` 에서는 없으면 프롬프트의 라이선스(기본 `CC-BY-4.0`)를 상속한다. `build_dataset_manifest.py` 는 상속하지 않고 미확인으로 보아 종료 코드 1로 거부한다. **대본 문장의 라이선스**이며 내 목소리를 공개한다는 뜻이 아니다. 직접 쓴 문장은 `CC0-1.0` 으로 적는다 |
 | `accepted` / `status` | 아니오 | `accepted: false` 또는 `status: rejected` 인 줄은 검증과 빌드에서 뺀다 |
 | `language` | 아니오 | 기본 `ko` |
 
@@ -137,8 +137,8 @@ python pipeline/scripts/prepare_prompts.py --verify-manifest data/recordings/rec
 | `sample_rate_low` | 샘플레이트가 24,000Hz 미만 | 마스터 녹음에서 다시 내보낸다. 낮은 파일을 올려도 잃은 고음은 돌아오지 않는다 |
 | `audio_unreadable` | PCM WAV로 읽을 수 없음 | PCM WAV로 다시 내보낸다 |
 | `duration_missing` | 길이 필드도 없고 WAV 로 읽을 수도 없음 | `duration_sec` 를 채우거나 PCM WAV 로 다시 내보낸다 |
-| `text_mismatch` | 매니페스트의 `text` 가 프롬프트 원문과 다름 | 오타·임의 수정 문장을 원문으로 되돌립니다 |
-| `license_not_allowed` | 프롬프트 또는 녹음 라이선스가 허용 목록 밖(또는 미확인) | NC/ND/SA 데이터는 제외; 라이선스 표기를 고칩니다 |
+| `text_mismatch` | 매니페스트의 `text` 가 프롬프트 원문과 다름 | 오타·임의 수정 문장을 원문으로 되돌린다 |
+| `license_not_allowed` | 프롬프트 또는 녹음 라이선스가 허용 목록 밖(또는 미확인) | NC/ND/SA 데이터는 빼고 라이선스 표기를 고친다 |
 
 **사람 청취 재녹음 기준(권장값, 미실측)**: 아래는 파이프라인이 자동 판정하지 않는 항목이므로 녹음자가 직접 듣고 표시한다. 수치는 일반적인 실내 녹음 기준으로 제시하는 권장값이다.
 
