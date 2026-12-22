@@ -1,0 +1,21 @@
+확인 | 음성 폴더를 지정하면 목록의 파일 이름만 쓴다 | gptsovits-mirror/GPT_SoVITS/prepare_datasets/2-get-hubert-wav32k.py:106
+확인 | 지정하지 않으면 목록에 적힌 경로를 그대로 연다 | gptsovits-mirror/GPT_SoVITS/prepare_datasets/2-get-hubert-wav32k.py:110
+확인 | SoVITS 학습은 2-name2text.txt 를 읽는다 | gptsovits-mirror/GPT_SoVITS/module/data_utils.py:32
+확인 | SoVITS 학습은 4-cnhubert 를 읽는다 | gptsovits-mirror/GPT_SoVITS/module/data_utils.py:33
+확인 | SoVITS 학습은 5-wav32k 를 읽는다 | gptsovits-mirror/GPT_SoVITS/module/data_utils.py:34
+확인 | API 기본 포트는 9880 이다 | gptsovits-mirror/api_v2.py:4
+확인 | API 로 GPT 가중치를 바꾼다 | gptsovits-mirror/api_v2.py:75
+확인 | API 로 SoVITS 가중치를 바꾼다 | gptsovits-mirror/api_v2.py:88
+확인 | 제작자 Space 는 v2ProPlus 를 쓴다 | gsv-space/inference_webui.py:29
+확인 | 제작자 Space 는 s1v3.ckpt 를 쓴다 | gsv-space/inference_webui.py:17
+확인 | 참조 음성은 3~10초만 받는다(16kHz 로 48000~160000 표본) | gsv-space/inference_webui.py:554
+확인 | '한국어'는 all_ko 로, 글자를 모두 한국어로 읽는다 | gsv-space/inference_webui.py:181
+확인 | '한국어·영어 혼합'은 ko 로, 영어를 따로 읽는다 | gsv-space/inference_webui.py:185
+확인 | SoVITS 학습은 0.6초보다 길고 54초보다 짧은 음성만 쓴다 | gptsovits-mirror/GPT_SoVITS/module/data_utils.py:94
+확인 | SoVITS 학습은 음성이 100개보다 적으면 반복해서 늘린다 | gptsovits-mirror/GPT_SoVITS/module/data_utils.py:53
+확인 | CosyVoice 는 가중치 파일이 없어도 경고만 한다 | cosyvoice-space/cosyvoice/bin/train.py:144
+확인 | CosyVoice 는 prefetch 를 DataLoader 에 그대로 넘긴다 | cosyvoice-space/cosyvoice/utils/train_utils.py:63
+확인 | CosyVoice 도구는 목록을 공백으로 나눈다 | cosyvoice-mirror/tools/make_parquet_list.py:75
+확인 | CosyVoice 는 text_frontend 를 끌 수 있다 | cosyvoice-space/cosyvoice/cli/cosyvoice.py:80
+미리 뽑은 content/speaker/prosody 특징을 읽는 곳: []
+CosyVoice3 공식 모델: apache-2.0 | llm.pt=있음 flow.pt=있음 hift.pt=있음 hifigan.pt=없음

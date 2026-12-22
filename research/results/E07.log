@@ -1,0 +1,40 @@
+[nltk_data] Error loading cmudict: Security Violation
+[nltk_data]     [pathsec.urlopen]: refusing a proxied fetch of
+[nltk_data]     'https://raw.githubusercontent.com/nltk/nltk_data/gh-
+[nltk_data]     pages/index.xml'. A configured proxy performs the
+[nltk_data]     egress, so NLTK cannot pin the validated IP and SSRF
+[nltk_data]     protection cannot be enforced (CWE-918). If and only
+[nltk_data]     if the proxy is trusted to be SSRF-safe, opt in via
+[nltk_data]     NLTK_ALLOW_PROXIED_URLOPEN=1 or
+[nltk_data]     nltk.pathsec.ALLOW_PROXIED_FETCH=True.
+mecab installed
+n02 원문      전체 금액은 12만 8천 원입니다.
+    맞는 읽기 전체 금액은 십이만 팔천 원입니다.
+    학습 목록  전체 그매근 이리만 팔천 워님니다.
+    추론(ko)   영어로 넘긴 조각=[] 나머지가 읽기와 같은가=False
+n05 원문      어제보다 기온이 4.5도 낮아졌습니다.
+    맞는 읽기 어제보다 기온이 사 점 오 도 낮아졌습니다.
+    학습 목록  어제보다 기오니 사.오도 나자젇씀니다.
+    추론(ko)   영어로 넘긴 조각=[] 나머지가 읽기와 같은가=False
+e01 원문      새 GPU를 설치한 뒤에 컴퓨터를 다시 켰어요.
+    맞는 읽기 새 지피유를 설치한 뒤에 컴퓨터를 다시 켰어요.
+    학습 목록  새 지피유를 설치한 뒤에 컴퓨터를 다시 켜써요.
+    추론(ko)   영어로 넘긴 조각=['GPU'] 나머지가 읽기와 같은가=None
+e02 원문      API 문서를 먼저 읽고 코드를 고치세요.
+    맞는 읽기 에이피아이 문서를 먼저 읽고 코드를 고치세요.
+    학습 목록  에이피아이 문서를 먼저 일꼬 코드를 고치세요.
+    추론(ko)   영어로 넘긴 조각=['API'] 나머지가 읽기와 같은가=None
+e03 원문      Python으로 만든 파일을 저장해 주세요.
+    맞는 읽기 파이썬으로 만든 파일을 저장해 주세요.
+    학습 목록  피와이티에이치오에느로 만든 파이를 저장해 주세요.
+    추론(ko)   영어로 넘긴 조각=['Python'] 나머지가 읽기와 같은가=None
+e04 원문      결과는 PDF로 정리해서 보내 드릴게요.
+    맞는 읽기 결과는 피디에프로 정리해서 보내 드릴게요.
+    학습 목록  결과는 피디에프로 정니해서 보내 드릴게요.
+    추론(ko)   영어로 넘긴 조각=['PDF'] 나머지가 읽기와 같은가=None
+e05 원문      오늘 배포한 서버는 AWS에 있습니다.
+    맞는 읽기 오늘 배포한 서버는 에이더블유에스에 있습니다.
+    학습 목록  오늘 배포한 서버는 에이더브류에스에 읻씀니다.
+    추론(ko)   영어로 넘긴 조각=['AWS'] 나머지가 읽기와 같은가=None
+범주: [문장, 학습 목록에서 읽기와 다름, 추론에서 한국어 부분이 다름, 추론에서 영어로 넘긴 조각이 있음]
+{'평서': [5, 0, 0, 0], '의문': [5, 0, 0, 0], '숫자': [5, 2, 2, 0], '영어': [5, 1, 0, 5], '발음': [5, 0, 0, 0], '긴문장': [5, 0, 0, 0]}

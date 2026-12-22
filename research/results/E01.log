@@ -1,0 +1,45 @@
+## 원본에 들어 있던 테스트
+원본 Ran 21 tests in 2.000s OK
+## bash 가 와일드카드를 파일 두 개로 펼쳤을 때
+원본 exit=2 | prepare_prompts.py: error: unrecognized arguments: zeroth/003/105/105_003.trans.txt
+현재 exit=2 | prepare_prompts.py: error: unrecognized arguments: zeroth/003/105/105_003.trans.txt
+## PowerShell 처럼 와일드카드를 글자 그대로 넘겼을 때
+원본 exit=2 | 오류: 입력 파일이 없다: zeroth/*.trans.txt
+현재 exit=2 | 오류: 입력 파일이 없다: zeroth/*.trans.txt
+## 압축을 푼 폴더를 넘겼을 때
+원본 exit=2 | 오류: 입력 파일이 없다: zeroth
+현재 exit=0 | PREPARE: selected=4 candidates=4 filtered=4 duplicates=0 parse_errors=0
+## Common Voice TSV
+원본 exit=0 | PREPARE: selected=2 candidates=3 filtered=2 duplicates=0 parse_errors=0
+현재 exit=0 | PREPARE: selected=2 candidates=2 filtered=2 duplicates=0 parse_errors=0
+   원본 대본=common_voice_ko_1.mp3 source=zeroth-korean license=CC-BY-4.0
+   현재 대본=저는 오늘 도서관에서 책을 두 권 빌렸어요. source= license=
+## 녹음기가 탈락시킨 take 가 섞였을 때
+원본 exit=0 | BUILD: OK samples=2 train=2 val=0 rejected=0 leaks=0
+현재 exit=0 | BUILD: OK samples=1 train=1 val=0 rejected=0 leaks=0 skipped_takes=1
+## 두 사람이 같은 문장을 읽었을 때
+원본 exit=2 | 오류: b.jsonl:2: prompt_id 중복: p1 (먼저 1번째 행)
+현재 exit=0 | BUILD: OK samples=2 train=2 val=0 rejected=0 leaks=0 skipped_takes=0
+## 녹음 파일이 없을 때
+원본 exit=0 | BUILD: OK samples=1 train=1 val=0 rejected=0 leaks=0
+현재 exit=2 | 오류: c.jsonl:1: 녹음 파일이 없다: clips/nope.wav
+## 폴더만 다르고 파일 이름이 같을 때
+원본 exit=0 | BUILD: OK samples=2 train=2 val=0 rejected=0 leaks=0
+현재 exit=2 | 오류: d.jsonl:2: 파일 이름이 겹친다: clips/shadow/utt_5.wav
+## 0.4초·8kHz 파일을 5초라고 적었을 때
+원본 exit=0 | VERIFY: PASS prompts=3 mapped=3 issues=0
+현재 exit=1 | VERIFY: FAIL prompts=3 mapped=3 issues=3 / - [duration_mismatch] p2: 매니페스트에는 5.00s, 실제 파일은 0.40s 다 / - [duration_out_of_range] p2: 0.40s 가 허용 범위 3–10s 밖이다 / - [sample_rate_low] p3: 8000Hz 는 최소 24000Hz 보다 낮다
+## 녹음 목록에 text 가 없을 때 검증
+원본 exit=1 | - [missing_recording] p4: 프롬프트에 대응하는 녹음 매핑이 없다
+현재 exit=1 | - [missing_recording] p4: 프롬프트에 대응하는 녹음 매핑이 없다
+## 녹음 목록에 text 가 없을 때 빌드
+원본 exit=2 | 오류: h.jsonl:1: text 필드 누락
+현재 exit=2 | 오류: h.jsonl:1: text 필드 누락
+## 학습 목록의 음성 경로: 원본 상대 경로 clips/utt_1.wav
+## 학습 목록의 음성 경로: 현재 절대 경로 <작업>/clips/utt_1.wav
+## 녹음기가 만든 take 8개 검증
+원본 exit=1 | VERIFY: FAIL prompts=6 mapped=6 issues=3 / - [duration_out_of_range] q0: 0.40s 가 허용 범위 3–10s 밖이다 / - [duplicate_recording] q0: line 2: 같은 prompt_id 가 이미 있다 / - [duplicate_recording] q1: line 4: 같은 prompt_id 가 이미 있다
+현재 exit=0 | VERIFY: PASS prompts=6 mapped=6 issues=0
+## 녹음기가 만든 take 8개 빌드
+원본 exit=2 | 오류: recordings.jsonl:2: prompt_id 중복: q0 (먼저 1번째 행) / 오류: recordings.jsonl:4: prompt_id 중복: q1 (먼저 3번째 행)
+현재 exit=0 | BUILD: OK samples=7 train=6 val=1 rejected=0 leaks=0 skipped_takes=1

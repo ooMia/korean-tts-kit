@@ -1,0 +1,13 @@
+python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
+  --input data/zeroth/train_data_01/*.trans.txt \
+  --out-dir data/prompts \
+  --target-count 50 \
+  --min-chars 12 --max-chars 60 \
+  --seed 42
+
+PowerShell exit 1
+ParserError: <작업>/first.ps1:2
+Line |
+   2 |    --input data/zeroth/train_data_01/*.trans.txt \
+     |      ~
+     | Missing expression after unary operator '--'.

@@ -1,0 +1,2 @@
+원본: .gitignore 가 플레이북 폴더에만 있음 -> ['data/recordings/read_p1_take01.wav', 'data/recordings/recordings.jsonl', 'dataset/metadata.csv', 'dataset/train/speaker_01_0001.wav', 'raw/voice.wav']
+현재: 리포 루트 .gitignore -> []

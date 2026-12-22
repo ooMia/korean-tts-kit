@@ -1,0 +1,3 @@
+num_workers=0 prefetch=10: ValueError prefetch_factor option could only be specified in multiprocessing.let 
+num_workers=1 prefetch=10: 정상
+num_workers=0 prefetch=None: 정상

@@ -1,0 +1,16 @@
+30 문장을 저장했다: <임시>/content/data/cosy
+셀 7: 30 파일 ['e01.wav', 'e02.wav'] 내용 AB24000 | 첫 호출 {'text': '오늘은 비가 와서 우산을 챙겨 나왔어요.', 'prompt': 'You are a helpful assistant.<|endofprompt|>참조 음성에서 말한 문장', 'wav': '/content/data/ref.wav', 'front': 'False'}
+셀 6 exit 0 
+python tools/extract_embedding.py --dir /content/CosyVoice/data/train --onnx_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/campplus.onnx
+python tools/extract_speech_token.py --dir /content/CosyVoice/data/train --onnx_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/speech_tokenizer_v3.onnx
+python tools/make_parquet_list.py --num_utts_per_parquet 1000 --num_processes 4 --src_dir /content/CosyVoice/data/train --des_dir /content/CosyVoice/data/train/parquet
+python tools/extract_embedding.py --dir /content/CosyVoice/data/dev --onnx_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/campplus.onnx
+python tools/extract_speech_token.py --dir /content/CosyVoice/data/dev --onnx_path /content/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B/speech_tokenizer_v3.onnx
+python tools/make_parquet_list.py --num_utts_per_parquet 1000 --num_processes 4 --src_dir /content/CosyVoice/data/dev --des_dir /content/CosyVoice/data/dev/parquet
+
+셀 9, 가중치 파일이 없을 때: exit 1 | 학습을 불렀는가 False
+셀 9, 있을 때: exit 0 | 학습 호출 2 회
+셀 10 원본: 복사 exit 1, 옮겨진 체크포인트 0개
+셀 10 현재: 복사 exit 0, 옮겨진 체크포인트 1개
+공식 Space 의 train.py, 뺀 인자 None -> 거부
+공식 Space 의 train.py, 뺀 인자 --onnx_path -> 받아들임

@@ -1,0 +1,16 @@
+exit 0 | pipeline/scripts/eval_tts.py synth --ref-audio data/eval/ref.wa | [30/30] l05
+exit 0 | pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/me  | [30/30] read_l05_take01.wav: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/bas | [30/30] l05.wav: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | pipeline/scripts/eval_tts.py report --system me=data/eval/me -- | - q03 107%  대본: 정말 그 일을 혼자서 다 끝냈다고요?  들은 말: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | pipeline/scripts/prepare_prompts.py --input data/zeroth/train_d | PREPARE: selected=50 candidates=347 filtered=220 duplicates=22 parse_errors
+exit 0 | pipeline/scripts/prepare_prompts.py --verify-manifest data/reco | VERIFY: PASS prompts=50 mapped=50 issues=0
+exit 0 | pipeline/scripts/eval_tts.py transcribe --wav-dir data/recordin | [50/50] read_149_003_2621_take01.wav: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | pipeline/scripts/eval_tts.py report --system rec=data/recording | - 121_003_2650 100%  대본: 그녀는 그 과정을 힘들어 하지 않고 재밌게 받아들인다  들은 말: 오늘은 비가 와서 우산을
+exit 0 | pipeline/scripts/build_dataset_manifest.py --input data/recordi | BUILD: OK samples=50 train=45 val=5 rejected=0 leaks=0 skipped_takes=0
+exit 0 | pipeline/scripts/eval_tts.py synth --ref-audio data/eval/ref.wa | [30/30] l05
+exit 0 | pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/tun | [30/30] l05.wav: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | pipeline/scripts/eval_tts.py report --system me=data/eval/me -- | - q03 107%  대본: 정말 그 일을 혼자서 다 끝냈다고요?  들은 말: 오늘은 비가 와서 우산을 챙겨 나왔어요
+exit 0 | -m py_compile pipeline/scripts/prepare_prompts.py pipeline/scri | 
+exit 0 | -m unittest discover -s pipeline/scripts -p 'test_*.py' -v      | OK
+명령 14개, 실패 0개
+git 에 잡히는 음성·data 파일: 0
