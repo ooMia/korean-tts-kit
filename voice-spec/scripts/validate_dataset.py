@@ -10,7 +10,7 @@
   4. 채널           : 1 (Mono)
   5. 재생 시간      : --min-dur – --max-dur (기본 3.0–10.0초)
   6. 식별자·대본    : 파일명 ^[a-zA-Z0-9_-]+_[0-9]{4}$ , metadata.csv 행과 id 1:1,
-                      text 공란 아님, lang=ko, 중복 id 없음
+                      text 공란 아님, lang=--expected-lang(기본 ko), 중복 id 없음
   7. 손실 압축 원본 : metadata.csv source_lossy 가 YES 가 아님
 
 사용 예
@@ -109,7 +109,7 @@ def judge_file(wav: pathlib.Path, info: dict, meta: dict | None, args: argparse.
     else:
         if not meta.get("text", "").strip():
             issues.append("대본누락")
-        if meta.get("lang", "").strip() != "ko":
+        if meta.get("lang", "").strip() != args.expected_lang:
             issues.append(f"언어:{(meta.get('lang') or '(공란)').strip()}")
         if meta.get("source_lossy", "").strip().upper() == "YES":
             issues.append("손실원본(source_lossy=YES)")
@@ -127,6 +127,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="최소 길이 초 (기본 3.0)")
     parser.add_argument("--max-dur", type=float, default=DEFAULT_MAX_DUR,
                         help="최대 길이 초 (기본 10.0)")
+    parser.add_argument("--expected-lang", default="ko",
+                        help="metadata.csv 의 lang 이 이 값과 같아야 한다 (기본 ko)")
     parser.add_argument("--strict", action="store_true",
                         help="REWORK 항목이 하나라도 있으면 종료 코드 1 로 끝낸다")
     return parser.parse_args(argv)
@@ -134,6 +136,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    args.expected_lang = args.expected_lang.strip()
+    if not args.expected_lang:
+        print("오류: --expected-lang 은 비어 있을 수 없다", file=sys.stderr)
+        return 2
 
     data_dir = pathlib.Path(args.data_dir)
     train_dir = data_dir / "train"

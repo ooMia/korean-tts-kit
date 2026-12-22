@@ -10,6 +10,9 @@ ffmpeg 의 lavfi(tone·무음)로 /tmp 아래에 합성 오디오를 만들고, 
   - 형식·파일명·길이·메타 위반: 항목별 REWORK 검출
   - 기존 데이터셋 재실행: 검수 전사문이 든 metadata.csv 와 분할 파일을 보존하고 파일 쓰기 전에 거부,
     새 --out-dir 허용, --overwrite 명시 시에만 덮어쓰기
+  - 지수 표기 무음 시각(silence_start: 6.80272e-05): ffmpeg 6.1.1 로그를 파서에 넣어 분할 경계 검증
+  - 분할 여유(--pad-sec, 기본 0.1초): 앞뒤 확장, 파일 범위·인접 구간 경계 클램핑, 0 으로 끄기
+  - --lang 과 검증기 --expected-lang 일치: 다른 언어도 기본 ko 와 명시 지정 모두 검증
 
 실행
   python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
@@ -29,6 +32,9 @@ import sys
 import tempfile
 import unittest
 
+# prepare_and_split 을 불러올 때 저장소 안에 __pycache__ 가 생기지 않게 한다
+sys.dont_write_bytecode = True
+
 HERE = pathlib.Path(__file__).resolve().parent
 PREPARE = HERE / "prepare_and_split.py"
 VALIDATE = HERE / "validate_dataset.py"
@@ -44,7 +50,7 @@ def run_script(script: pathlib.Path, *args) -> subprocess.CompletedProcess:
 
 def make_audio(path: pathlib.Path, sr: int, segments: list[tuple[str, float]],
                codec: str = "pcm_s24le", channels: int = 1) -> None:
-    """tone·silence 구간을 이어 붙여 합성 WAV 를 만든다. 예: [('tone',4),('silence',1)]"""
+    """tone·silence·click 구간을 이어 붙여 합성 WAV 를 만든다. 예: [('tone',4),('silence',1)]"""
     inputs: list[str] = []
     labels: list[str] = []
     for i, (kind, dur) in enumerate(segments):
@@ -52,6 +58,9 @@ def make_audio(path: pathlib.Path, sr: int, segments: list[tuple[str, float]],
             inputs += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate={sr}:duration={dur}"]
         elif kind == "silence":
             inputs += ["-f", "lavfi", "-i", f"anullsrc=r={sr}:cl=mono:d={dur}"]
+        elif kind == "click":
+            # 3샘플처럼 아주 짧은 구간은 sine duration 이 지수 표기를 거부하므로 aevalsrc 로 만든다
+            inputs += ["-f", "lavfi", "-i", f"aevalsrc=0.9:s={sr}:d={dur:.6f}"]
         else:
             raise ValueError(f"알 수 없는 구간 종류: {kind}")
         labels.append(f"[{i}:a]")
@@ -125,7 +134,8 @@ class TtsVoiceSpecTest(unittest.TestCase):
         self.assertEqual([p.name for p in train],
                          ["speaker_01_0001.wav", "speaker_01_0002.wav", "speaker_01_0003.wav"])
         self.assertEqual(list((ds / "review").glob("*.wav")), [])
-        for path, want in zip(train, (4.0, 5.0, 4.0)):
+        # 기본 여유 --pad-sec 0.1초가 양 끝과 구간 경계에 더해진다(파일 시작·끝은 [0, 길이] 로 잘림)
+        for path, want in zip(train, (4.1, 5.2, 4.1)):
             info = probe(path)
             self.assertEqual(
                 (info["codec"], info["sr"], info["bits"], info["channels"]),
@@ -208,9 +218,9 @@ class TtsVoiceSpecTest(unittest.TestCase):
         rows = read_metadata(ds)
         self.assertEqual([r["split"] for r in rows], ["review", "train", "review"])
         self.assertAlmostEqual(probe(ds / "review" / "speaker_01_0001.wav")["duration"],
-                               1.5, delta=0.05)
+                               1.6, delta=0.05)
         self.assertAlmostEqual(probe(ds / "review" / "speaker_01_0003.wav")["duration"],
-                               11.5, delta=0.05)
+                               11.6, delta=0.05)
 
         # review/ 구간은 검증 대상이 아니다: train 1건만 검사한다
         self.fill_text(ds)
@@ -367,6 +377,146 @@ class TtsVoiceSpecTest(unittest.TestCase):
         result = run_script(VALIDATE, "--data-dir", ds, "--target-sr", 24000, "--strict")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("데이터없음", result.stdout)
+
+    def test_silence_log_exponent_notation_parsed(self) -> None:
+        """ffmpeg 6.1.1 은 맨 앞 3샘플 클릭을 silence_start: 6.80272e-05 로 출력한다.
+
+        지수부를 읽지 못해 6.80초로 잘리면 4초 두 구간이 6.803초와 3.197초로 분할된다.
+        """
+        import prepare_and_split as ps
+
+        stderr = (
+            "[Parsed_silencedetect_0 @ 0x1] silence_start: 6.80272e-05\n"
+            "[Parsed_silencedetect_0 @ 0x1] silence_end: 1.00006 | silence_duration: 1\n"
+            "[Parsed_silencedetect_0 @ 0x1] silence_start: 5.00006\n"
+            "[Parsed_silencedetect_0 @ 0x1] silence_end: 6.00006 | silence_duration: 1\n"
+        )
+        silences = ps.parse_silences(stderr, 10.0)
+        self.assertEqual(len(silences), 2)
+        self.assertAlmostEqual(silences[0][0], 6.80272e-05, places=6)
+        self.assertAlmostEqual(silences[0][1], 1.00006, places=5)
+        self.assertAlmostEqual(silences[1][0], 5.00006, places=5)
+        self.assertAlmostEqual(silences[1][1], 6.00006, places=5)
+
+        cuts = ps.apply_padding(ps.plan_cuts(silences, 10.0), 10.0, 0.0)
+        self.assertEqual(len(cuts), 2)
+        self.assertAlmostEqual(cuts[0][0], 1.00006, places=5)
+        self.assertAlmostEqual(cuts[0][1], 5.00006, places=5)
+        self.assertAlmostEqual(cuts[1][0], 6.00006, places=5)
+        self.assertAlmostEqual(cuts[1][1], 10.0, places=5)
+
+    def test_leading_three_sample_click_splits_into_full_segments(self) -> None:
+        # claude 재현 입력: 맨 앞 3샘플 0.9 클릭, 1초 무음, 4초 사인, 1초 무음, 4초 사인.
+        # ffmpeg 6.1.1 은 이 클릭을 silence_start: 6.80272e-05 로 출력한다.
+        raw = self.tmp / "raw_click.wav"
+        make_audio(raw, 44100, [("click", 3 / 44100), ("silence", 1), ("tone", 4),
+                                ("silence", 1), ("tone", 4)])
+        ds = self.tmp / "ds_click"
+        prep = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                          "--target-sr", 24000, "--out-dir", ds, "--pad-sec", 0)
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+
+        durations = [probe(p)["duration"] for p in sorted((ds / "train").glob("*.wav"))]
+        self.assertEqual(len(durations), 2, durations)
+        for dur in durations:
+            self.assertAlmostEqual(dur, 4.0, delta=0.1)
+
+    def test_apply_padding_clamps_to_file_and_neighbor_boundaries(self) -> None:
+        import prepare_and_split as ps
+
+        def assert_cuts(got, want):
+            self.assertEqual(len(got), len(want))
+            for (gs, ge), (ws, we) in zip(got, want):
+                self.assertAlmostEqual(gs, ws, places=6)
+                self.assertAlmostEqual(ge, we, places=6)
+
+        self.assertEqual(ps.apply_padding([], 10.0, 0.1), [])
+        # 0 이면 무음 경계 그대로
+        assert_cuts(ps.apply_padding([(0.0, 4.0), (5.0, 9.0)], 9.0, 0.0),
+                    [(0.0, 4.0), (5.0, 9.0)])
+        # 파일 시작·끝은 [0, duration] 으로 잘고, 무음 쪽으로 0.1초씩 넓힌다
+        assert_cuts(ps.apply_padding([(0.0, 4.0), (5.0, 9.0)], 9.0, 0.1),
+                    [(0.0, 4.1), (4.9, 9.0)])
+        assert_cuts(ps.apply_padding([(0.2, 4.0)], 4.05, 0.5),
+                    [(0.0, 4.05)])
+        # 무음 0.1초가 양쪽 여유 0.2초보다 짧으면 무음 중간점(4.05)에서 만난다
+        assert_cuts(ps.apply_padding([(0.0, 4.0), (4.1, 8.0)], 8.0, 0.1),
+                    [(0.0, 4.05), (4.05, 8.0)])
+
+    def test_pad_sec_cli_default_and_disable(self) -> None:
+        raw = self.tmp / "raw_pad.wav"
+        make_audio(raw, 44100, [("tone", 4), ("silence", 1), ("tone", 4)])
+
+        # 기본값 0.1: 첫 구간은 0에서 시작해 4.1초, 둘째 구간은 9초에서 끝나 4.1초
+        ds = self.tmp / "ds_pad"
+        prep = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                          "--target-sr", 24000, "--out-dir", ds)
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        for path in sorted((ds / "train").glob("*.wav")):
+            self.assertAlmostEqual(probe(path)["duration"], 4.1, delta=0.05, msg=path.name)
+        for row in read_metadata(ds):
+            self.assertAlmostEqual(float(row["duration_sec"]), 4.1, delta=0.05)
+
+        # --pad-sec 0: 무음 경계에서 바로 잘라 4.0초
+        ds0 = self.tmp / "ds_pad0"
+        prep0 = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                           "--target-sr", 24000, "--out-dir", ds0, "--pad-sec", 0)
+        self.assertEqual(prep0.returncode, 0, prep0.stderr)
+        for path in sorted((ds0 / "train").glob("*.wav")):
+            self.assertAlmostEqual(probe(path)["duration"], 4.0, delta=0.05, msg=path.name)
+
+        # 여유 0.5초와 무음 1.0초: 두 구간이 무음 중간점에서 만난다
+        ds5 = self.tmp / "ds_pad5"
+        prep5 = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                           "--target-sr", 24000, "--out-dir", ds5, "--pad-sec", 0.5)
+        self.assertEqual(prep5.returncode, 0, prep5.stderr)
+        for path in sorted((ds5 / "train").glob("*.wav")):
+            self.assertAlmostEqual(probe(path)["duration"], 4.5, delta=0.05, msg=path.name)
+
+        negative = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                              "--target-sr", 24000, "--out-dir", self.tmp / "ds_neg",
+                              "--pad-sec", -0.1)
+        self.assertEqual(negative.returncode, 2, negative.stdout)
+        self.assertIn("--pad-sec", negative.stderr)
+
+    def test_expected_lang_option_matches_prepared_lang(self) -> None:
+        raw = self.tmp / "raw_lang.wav"
+        make_audio(raw, 44100, [("tone", 4), ("silence", 1), ("tone", 4)])
+
+        # prepare --lang en → 기본 기대 언어 ko 와 어긋나 언어:en REWORK
+        ds_en = self.tmp / "ds_en"
+        prep = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                          "--target-sr", 24000, "--out-dir", ds_en, "--lang", "en")
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        self.fill_text(ds_en)
+        for row in read_metadata(ds_en):
+            self.assertEqual(row["lang"], "en")
+
+        default = run_script(VALIDATE, "--data-dir", ds_en, "--target-sr", 24000, "--strict")
+        self.assertEqual(default.returncode, 1, default.stdout)
+        self.assertIn("언어:en", default.stdout)
+        self.assertEqual(default.stdout.count("[PASS]"), 0)
+
+        matched = run_script(VALIDATE, "--data-dir", ds_en, "--target-sr", 24000,
+                             "--expected-lang", "en", "--strict")
+        self.assertEqual(matched.returncode, 0, matched.stdout)
+        self.assertEqual(matched.stdout.count("[PASS]"), 2)
+
+        # 반대 방향: 기본 ko 데이터셋에 --expected-lang en → 언어:ko REWORK
+        ds_ko = self.tmp / "ds_ko"
+        prep_ko = run_script(PREPARE, "--input", raw, "--speaker", "speaker_01",
+                             "--target-sr", 24000, "--out-dir", ds_ko)
+        self.assertEqual(prep_ko.returncode, 0, prep_ko.stderr)
+        self.fill_text(ds_ko)
+        mismatch = run_script(VALIDATE, "--data-dir", ds_ko, "--target-sr", 24000,
+                              "--expected-lang", "en", "--strict")
+        self.assertEqual(mismatch.returncode, 1, mismatch.stdout)
+        self.assertIn("언어:ko", mismatch.stdout)
+
+        empty = run_script(VALIDATE, "--data-dir", ds_ko, "--target-sr", 24000,
+                           "--expected-lang", "  ")
+        self.assertEqual(empty.returncode, 2, empty.stdout)
+        self.assertIn("--expected-lang", empty.stderr)
 
 
 if __name__ == "__main__":

@@ -49,8 +49,8 @@ TTS(음성 합성)·보이스 클로닝과 STT 모델 준비에 쓸 사용자 �
 | [`README.md`](README.md) | 진입점(이 문서): 무료·저비용 원칙, TTS/STT 겸용 관계, 모듈 링크, 전체 실행 순서 |
 | [`01-audio-spec-and-criteria.md`](01-audio-spec-and-criteria.md) | 확정 스펙 표(마스터 vs 학습용), 무료 오픈 소스 도구 스택과 외부 무료 티어 과금 요소, 7개 항목 PASS/REWORK 판정 기준, FLAC 장기 보관 옵션 |
 | [`02-storage-and-infra-limits.md`](02-storage-and-infra-limits.md) | 무손실 음성 용량 기준(Mono 1채널), 벤더별 공식 무료 한도·위험 비교표(로컬·R2·GCP·Drive·OneDrive·GitHub LFS·YouTube), 과금 0원 하이브리드 운영 절차, SHA-256·FLAC·rclone 점검 명령 |
-| [`scripts/prepare_and_split.py`](scripts/prepare_and_split.py) | 원본에서 `master/`·`train/`·`review/`·`metadata.csv` 를 만든다. `--input`, `--speaker`, `--target-sr`, `--out-dir`. 기존 데이터셋이 있으면 `--overwrite` 없이는 파일 쓰기 전에 중단 |
-| [`scripts/validate_dataset.py`](scripts/validate_dataset.py) | `train/*.wav` + `metadata.csv` 전수 검사(`ffprobe` JSON 기반), PASS/REWORK 판정, `--strict` 종료 코드 |
+| [`scripts/prepare_and_split.py`](scripts/prepare_and_split.py) | 원본에서 `master/`·`train/`·`review/`·`metadata.csv` 를 만든다. `--input`, `--speaker`, `--target-sr`, `--out-dir`, `--pad-sec`(분할 여유, 기본 0.1초). 기존 데이터셋이 있으면 `--overwrite` 없이는 파일 쓰기 전에 중단 |
+| [`scripts/validate_dataset.py`](scripts/validate_dataset.py) | `train/*.wav` + `metadata.csv` 전수 검사(`ffprobe` JSON 기반), PASS/REWORK 판정, `--strict` 종료 코드, `--expected-lang`(기본 `ko`) |
 | [`scripts/test_tts_voice_spec.py`](scripts/test_tts_voice_spec.py) | `ffmpeg` 합성 오디오(44.1kHz/48kHz)로 `prepare_and_split.py` → `validate_dataset.py` 전체 흐름을 `/tmp` 에서 재현하는 단위 테스트 |
 
 ## 전체 실행 순서
@@ -78,14 +78,14 @@ python3 ai/playbooks/tts-voice-spec/scripts/prepare_and_split.py \
 - 출력: `dataset/master/speaker_01_master.wav`, `dataset/train/`, `dataset/review/`, `dataset/metadata.csv`.
 - 같은 `--out-dir` 에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 파일을 쓰기 전에 종료 코드 2 로 멈춘다. 검수한 전사문을 보존하려면 새 `--out-dir` 을 쓰고, 정말 덮어쓸 때만 `--overwrite` 를 명시한다.
 - 원본이 48,000Hz 면 마스터를 48,000Hz 로 유지하고, 그 외에는 44,100Hz 로 만든다.
-- `silencedetect=noise=-35dB:d=0.45` 로 무음을 찾아 발화 구간을 나누고, 3.0–10.0초 구간은 `train/`, 범위 밖은 `review/` 로 둔다.
+- `silencedetect=noise=-35dB:d=0.45` 로 무음을 찾아 발화 구간을 나누고, 각 경계를 `--pad-sec`(기본 0.1초)만큼 앞뒤로 넓혀 약한 첫 자음·끝음을 보존한다(파일 범위 `[0, 길이]` 와 인접 구간 경계에서 멈춤, `--pad-sec 0` 이면 무음 경계에서 바로 자름). 3.0–10.0초 구간은 `train/`, 범위 밖은 `review/` 로 둔다.
 - `.mp3`·`.m4a`·`.aac`·`.ogg`·`.opus`·`.wma` 같은 손실 압축 원본이면 `metadata.csv` 의 `source_lossy` 가 `YES` 로 기록된다. 마스터는 손실 원본이라도 무압축 PCM WAV 로 보관하며, 노이즈 제거 필터는 적용하지 않는다.
 - `review/` 로 간 구간은 자동으로 버리지 않는다. 무음 기준을 바꿔 다시 자르거나 병합·폐기할지 사람이 판단한다.
 
 ### 2. 전사(text) 채우기
 
 1. 선택 도구로 초안 전사를 만든다: `whisper.cpp` 또는 `faster-whisper` (로컬 실행).
-2. 사람이 초안을 검수해 `dataset/metadata.csv` 의 `text` 열을 채운다. 행 키는 `id`(예: `speaker_01_0001`)이고 `lang` 은 `ko` 로 둔다.
+2. 사람이 초안을 검수해 `dataset/metadata.csv` 의 `text` 열을 채운다. 행 키는 `id`(예: `speaker_01_0001`)이고 `lang` 은 기본 `ko` 다. 다른 언어 데이터셋은 `prepare_and_split.py --lang` 으로 만들고 검증할 때 `validate_dataset.py --expected-lang` 을 같은 값으로 맞춘다.
 3. `train/` 에 있는 모든 행의 `text` 가 공란이 아니어야 한다. 전사 전에는 검증에서 `대본누락` 으로 REWORK 판정된다.
 
 `metadata.csv` 열 구성(UTF-8):
@@ -94,7 +94,7 @@ python3 ai/playbooks/tts-voice-spec/scripts/prepare_and_split.py \
 | --- | --- | --- |
 | `id` | `speaker_01_0001` | 파일명(확장자 제외)과 같아야 한다 |
 | `speaker_id` | `speaker_01` | 화자 ID. 파일명 접두와 같다 |
-| `lang` | `ko` | 언어 코드 |
+| `lang` | `ko` | 언어 코드 (`--lang` 으로 기록, 검증은 `--expected-lang` 과 일치해야 PASS) |
 | `text` | (사람이 채움) | 정확한 전사문. 공란은 REWORK |
 | `source_lossy` | `NO` / `YES` | 손실 압축 원본 여부 |
 | `duration_sec` | `4.000` | 분할 구간 길이(초) |
@@ -111,6 +111,8 @@ python3 ai/playbooks/tts-voice-spec/scripts/validate_dataset.py \
 python3 ai/playbooks/tts-voice-spec/scripts/validate_dataset.py \
   --data-dir dataset/ --target-sr 24000 --strict
 ```
+
+- `lang` 검사는 `--expected-lang`(기본 `ko`)과 비교한다. `--lang en` 처럼 다른 언어로 만든 데이터셋은 `--expected-lang en` 을 함께 준다.
 
 출력 예:
 
@@ -130,7 +132,7 @@ SUMMARY: total=2, pass=1, rework=1
 python3 ai/playbooks/tts-voice-spec/scripts/test_tts_voice_spec.py -v
 ```
 
-합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존.
+합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존, 지수 표기 무음 시각(`6.80272e-05`) 파싱과 맨 앞 3샘플 클릭 입력의 4초 구간 분할, `--pad-sec` 기본값·0 끄기·경계 클램핑, `--lang` 과 `--expected-lang` 일치 검증.
 
 ### 6. 마스터 보관과 오프사이트 백업
 

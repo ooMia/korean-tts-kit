@@ -9,6 +9,8 @@
                채널 수는 원본 유지(기본 Mono 권장). 노이즈 제거 필터를 넣지 않는다.
   2. train/  : 최종 학습용. 16-bit PCM WAV(pcm_s16le), Mono(1채널), --target-sr(24,000 또는 44,100Hz),
                무음 기준 분할 결과가 --min-dur–--max-dur(기본 3.0–10.0초)인 구간.
+               분할 경계는 --pad-sec(기본 0.1초)만큼 앞뒤로 넓혀 약한 첫 자음·끝음을 보존하고,
+               파일 범위 [0, 길이] 와 인접 구간 경계에서 멈춘다. 0 이면 무음 경계에서 바로 자른다.
                파일명은 [화자ID]_[일련번호 4자리].wav (예: speaker_01_0001.wav).
   3. review/ : 무음 기준 분할 결과가 범위 밖인 구간(3.0초 미만 또는 10.0초 초과). 재검토 대상으로 격리한다.
   4. metadata.csv : UTF-8. 열은 id,speaker_id,lang,text,source_lossy,duration_sec,split.
@@ -42,6 +44,10 @@ TRAIN_CODEC = "pcm_s16le"
 META_FIELDS = ["id", "speaker_id", "lang", "text", "source_lossy", "duration_sec", "split"]
 SPEAKER_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 MIN_GAP_SEC = 0.05
+# ffmpeg 6.1.1 은 3샘플 같은 짧은 오프셋을 6.80272e-05 처럼 지수 표기로 출력한다.
+SILENCE_EVENT_RE = re.compile(
+    r"silence_(start|end):\s*(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)"
+)
 
 
 class ToolError(RuntimeError):
@@ -84,9 +90,18 @@ def detect_silences(path: pathlib.Path, noise_db: float, min_silence: float,
     ])
     if proc.returncode != 0:
         raise ToolError(f"silencedetect 실패: {path}: {proc.stderr.strip()[-400:]}")
+    return parse_silences(proc.stderr, duration)
+
+
+def parse_silences(stderr: str, duration: float) -> list[tuple[float, float]]:
+    """silencedetect 로그에서 무음 구간 (start, end) 목록을 만든다.
+
+    지수 표기(6.80272e-05)까지 읽어야 한다. 지수부를 잘라 6.80초로 읽으면
+    분할 경계가 오류 없이 틀어진다.
+    """
     events = [
         (m.group(1), float(m.group(2)))
-        for m in re.finditer(r"silence_(start|end):\s*(-?[0-9]+(?:\.[0-9]+)?)", proc.stderr)
+        for m in SILENCE_EVENT_RE.finditer(stderr)
     ]
     silences: list[tuple[float, float]] = []
     start = None
@@ -115,6 +130,29 @@ def plan_cuts(silences: list[tuple[float, float]], duration: float) -> list[tupl
     if duration > cur + MIN_GAP_SEC:
         cuts.append((cur, duration))
     return cuts
+
+
+def apply_padding(cuts: list[tuple[float, float]], duration: float,
+                  pad_sec: float) -> list[tuple[float, float]]:
+    """각 발화 구간의 앞뒤를 pad_sec 만큼 넓힌다.
+
+    약한 첫 자음·끝음이 무음 경계에 붙어 잘리지 않게 하기 위해서다.
+    파일 범위 [0, duration] 안으로 자르고, 무음이 2*pad_sec 보다 짧아 인접 구간과
+    겹치게 되면 두 구간이 무음의 중간점에서 만나도록 나눈다.
+    pad_sec 가 0 이하면 그대로 돌려준다.
+    """
+    if pad_sec <= 0 or not cuts:
+        return list(cuts)
+    padded = [
+        [max(0.0, start - pad_sec), min(duration, end + pad_sec)]
+        for start, end in cuts
+    ]
+    for i in range(len(cuts) - 1):
+        if padded[i][1] > padded[i + 1][0]:
+            mid = (cuts[i][1] + cuts[i + 1][0]) / 2
+            padded[i][1] = mid
+            padded[i + 1][0] = mid
+    return [(start, end) for start, end in padded]
 
 
 def make_master(src: pathlib.Path, master: pathlib.Path, sr_master: int) -> None:
@@ -156,6 +194,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="이 길이(초) 이상 침묵을 무음으로 본다 (기본 0.45)")
     parser.add_argument("--min-dur", type=float, default=3.0, help="train 최소 길이(초, 기본 3.0)")
     parser.add_argument("--max-dur", type=float, default=10.0, help="train 최대 길이(초, 기본 10.0)")
+    parser.add_argument("--pad-sec", type=float, default=0.1,
+                        help="분할 경계 앞뒤 여유(초, 기본 0.1). 무음 경계에서 바로 자르려면 0")
     parser.add_argument("--overwrite", action="store_true",
                         help="기존 데이터셋(metadata.csv·master/·train/·review/)이 있어도 덮어쓴다. "
                              "기본은 기존 검수 전사문 보호를 위해 파일을 쓰지 않고 중단한다")
@@ -174,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.min_dur <= 0 or args.max_dur <= args.min_dur:
         print("오류: --min-dur < --max-dur 이어야 하고 0보다 커야 한다", file=sys.stderr)
+        return 2
+    if args.pad_sec < 0:
+        print("오류: --pad-sec 은 0 이상이어야 한다", file=sys.stderr)
         return 2
 
     out_dir = pathlib.Path(args.out_dir)
@@ -218,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # 3) 무음 기준 분할 계획
         silences = detect_silences(master, args.noise_db, args.min_silence, duration)
-        cuts = plan_cuts(silences, duration)
+        cuts = apply_padding(plan_cuts(silences, duration), duration, args.pad_sec)
 
         # 4) 학습용 16-bit Mono 분할 — 3.0–10.0초는 train/, 범위 밖은 review/
         rows: list[list[str]] = []

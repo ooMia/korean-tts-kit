@@ -16,10 +16,10 @@
 | 음질·노이즈 | 과도한 노이즈 제거 금지(발음 뭉개짐 방지). 손실 원본은 메타에 플래그 기록 | 마스터 기준 리샘플링·비트 변환만 수행 |
 | 분할 길이 | 원본 연속 녹음 그대로 보존 | 무음 기준 **3.0초–10.0초** (범위 밖은 `review/` 로 격리) |
 | 파일명 | `[화자ID]_master.wav` (예: `speaker_01_master.wav`) | `[화자ID]_[일련번호 4자리].wav` (예: `speaker_01_0001.wav`). 확장자를 뺀 이름이 `^[a-zA-Z0-9_-]+_[0-9]{4}$` |
-| 메타데이터 | 원본 코덱·샘플레이트·손실 압축 여부 기록 | 단일 **CSV** (`metadata.csv`, UTF-8): `id,speaker_id,lang,text,source_lossy,duration_sec,split` (`lang=ko`) |
+| 메타데이터 | 원본 코덱·샘플레이트·손실 압축 여부 기록 | 단일 **CSV** (`metadata.csv`, UTF-8): `id,speaker_id,lang,text,source_lossy,duration_sec,split` (`lang` 기본 `ko`, 검증기 `--expected-lang` 과 일치) |
 
 - 식별자 규칙: 각 세그먼트는 고유 ID `[화자ID]_[일련번호 4자리]` 를 가지며, 일련번호는 `train/`·`review/` 를 합친 분할 순서대로 1부터 매긴다.
-- 대본 매칭: 오디오 세그먼트마다 `id`, `speaker_id`, `lang`(ko), 정확한 전사 텍스트(`text`)를 1:1로 대응시킨다. 형식은 CSV 하나로 통일한다(`.txt`·`.list` 를 섞지 않는다).
+- 대본 매칭: 오디오 세그먼트마다 `id`, `speaker_id`, `lang`(기본 `ko`), 정확한 전사 텍스트(`text`)를 1:1로 대응시킨다. 형식은 CSV 하나로 통일한다(`.txt`·`.list` 를 섞지 않는다).
 - `review/` 로 간 구간의 메타 행은 `split=review` 로 남고 `text` 는 비워 둘 수 있다. 검증은 `train/*.wav` 만 판정한다.
 
 ### FLAC 장기 보관 옵션
@@ -71,7 +71,7 @@ ffmpeg -y -i master/speaker_01_master.flac -c:a pcm_s24le master/speaker_01_mast
 | 비트 뎁스 | `16-bit` | `24/32-bit` 등 혼재 | 마스터 기준으로 16-bit 로 통일 변환 | `비트:<n>` |
 | 채널 수 | `1채널 (Mono)` | `2채널 (Stereo)` 이상 | `-ac 1` 로 변환(좌우 위상 문제가 있으면 채널 분리 먼저 확인) | `채널:<n>` |
 | 재생 시간 | `3.0초 ≤ 길이 ≤ 10.0초` | `3.0초 미만` 또는 `10.0초 초과` | `review/` 격리 후 무음 기준 재분할·병합·폐기 판단 | `길이:<sec>s` |
-| 식별자·대본 | `[화자ID]_[4자리].wav` + CSV `id,speaker_id,lang=ko,text` 1:1 매칭, `text` 공란 없음, 중복 ID 없음 | 파일명 불일치, 메타 행 없음, 전사 공란, `lang≠ko`, 중복 ID, `split=train` 인데 파일 없음 | ID 재부여, `text` 1:1 검수·기입, 메타 행 정리 | `파일명규칙`, `메타누락`, `대본누락`, `언어:<lang>`, `중복ID`, `파일없음` |
+| 식별자·대본 | `[화자ID]_[4자리].wav` + CSV `id,speaker_id,lang=--expected-lang,text` 1:1 매칭, `text` 공란 없음, 중복 ID 없음 | 파일명 불일치, 메타 행 없음, 전사 공란, `lang≠--expected-lang`(기본 `ko`), 중복 ID, `split=train` 인데 파일 없음 | ID 재부여, `text` 1:1 검수·기입, 메타 행 정리 | `파일명규칙`, `메타누락`, `대본누락`, `언어:<lang>`, `중복ID`, `파일없음` |
 | 손실 압축 원본 여부 | 무손실 원본(WAV·FLAC)에서 생성 (`source_lossy=NO`) | 원본이 MP3·M4A·OGG 등 (`source_lossy=YES`) | 고주파 대역 손실 가능성 표기, 가능하면 무손실 재녹음 권장(재녹음 불가 시 별도 태그로 분리 보관) | `손실원본(source_lossy=YES)` |
 
 참고:
@@ -98,14 +98,15 @@ ffprobe -v error -print_format json -show_streams -show_format \
 | `--noise-db` | `-35` | `silencedetect` noise 임계값(dB) |
 | `--min-silence` | `0.45` | 이 길이(초) 이상 침묵을 무음으로 본다 |
 | `--min-dur` / `--max-dur` | `3.0` / `10.0` | `train/` 에 넣을 구간 길이 범위(초) |
+| `--pad-sec` | `0.1` | 분할 경계 앞뒤 여유(초). 약한 첫 자음·끝음이 무음 경계에서 잘리지 않게 넓힌다. 파일 범위 `[0, 길이]` 와 인접 구간 경계에서 멈추고, 무음이 `2×--pad-sec` 보다 짧으면 무음 중간점에서 만난다. `0` 이면 무음 경계에서 바로 자른다 |
 | `--overwrite` | 꺼짐 | 기존 데이터셋이 있어도 덮어쓴다. 기본은 파일 쓰기 전에 중단한다(기존 검수 `text` 가 지워질 수 있음) |
 
 동작 순서:
 0. 출력 폴더(`--out-dir`)에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 `--overwrite` 없이는 아무 파일도 쓰지 않고 종료 코드 2 로 멈춘다. 기존 검수 전사문(`text`)을 보존하려면 새 `--out-dir` 을 쓴다. 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 가리킬 수 있어 기존 `metadata.csv` 의 `text` 를 ID 만으로 이어 붙이지 않는다.
 1. `ffprobe` 로 원본 샘플레이트를 읽어 마스터 샘플레이트를 정한다(48,000Hz 원본이면 48,000Hz, 그 외 44,100Hz).
 2. 마스터를 24-bit PCM WAV(`pcm_s24le`)로 만든다. 노이즈 제거 필터는 넣지 않고 채널 수는 원본을 유지한다.
-3. 마스터에 `silencedetect=noise=<noise-db>dB:d=<min-silence>` 를 걸어 무음을 찾고, 무음이 아닌 구간(사이 간격 0.05초 초과)을 컷으로 잡는다.
-4. 각 컷을 `-ss`/`-to` 로 잘라 `-ar <target-sr> -ac 1 -c:a pcm_s16le` 로 저장한다. 길이가 `--min-dur`–`--max-dur` 이면 `train/`, 아니면 `review/`.
+3. 마스터에 `silencedetect=noise=<noise-db>dB:d=<min-silence>` 를 걸어 무음을 찾고, 무음이 아닌 구간(사이 간격 0.05초 초과)을 컷으로 잡는다. 무음 시각은 `6.80272e-05` 같은 지수 표기까지 읽는다.
+4. 각 컷의 앞뒤를 `--pad-sec` 만큼 넓히되 파일 범위 `[0, 길이]` 와 인접 구간 경계로 제한한다. 각 컷을 `-ss`/`-to` 로 잘라 `-ar <target-sr> -ac 1 -c:a pcm_s16le` 로 저장한다. 길이가 `--min-dur`–`--max-dur` 이면 `train/`, 아니면 `review/`.
 5. `metadata.csv` 에 `id,speaker_id,lang,text,source_lossy,duration_sec,split` 행을 쓴다. 손실 확장자(`.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.wma`) 원본이면 `source_lossy=YES`.
 
 검증 스크립트 인자:
@@ -115,6 +116,7 @@ ffprobe -v error -print_format json -show_streams -show_format \
 | `--data-dir` | `.` | `prepare_and_split.py` 의 `--out-dir` 폴더 |
 | `--target-sr` | `24000` | 기대하는 `train/` 샘플레이트 (`24000` 또는 `44100`) |
 | `--min-dur` / `--max-dur` | `3.0` / `10.0` | 기대하는 구간 길이 범위(초) |
+| `--expected-lang` | `ko` | `metadata.csv` 의 `lang` 이 이 값과 같아야 PASS. 다른 언어 데이터셋은 `prepare_and_split.py --lang` 과 같은 값을 준다 |
 | `--strict` | 꺼짐 | REWORK 가 하나라도 있으면 종료 코드 1 |
 
 종료 코드: `validate_dataset.py` 는 `0` 통과(기본은 REWORK 가 있어도 요약만 출력), `1` `--strict` 이고 REWORK 있음, `2` 준비 오류(`train/`·`metadata.csv` 없음, `metadata.csv` 필수 열 누락, `ffprobe` 실패). `prepare_and_split.py` 는 `0` 성공, `2` 입력·도구 오류 또는 기존 데이터셋 보호(`--overwrite` 없이 기존 출력이 있음).
