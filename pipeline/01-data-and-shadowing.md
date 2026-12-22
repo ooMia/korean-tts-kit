@@ -119,9 +119,11 @@ utt_004        23        len0_fin2 한국어 발음 연습을 위해 받침이 �
 
 ### 3.4 녹음 검증과 재녹음 판정
 
+명령은 플레이북 폴더(`ai/playbooks/tts-vc-pipeline`)에서 실행한다. 다른 곳에서 실행하면 `data/` 가 `.gitignore` 밖에 생긴다.
+
 ```bash
-python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
-  --verify-manifest recordings.jsonl \
+python3 scripts/prepare_prompts.py \
+  --verify-manifest data/recordings/recordings.jsonl \
   --prompts data/prompts/prompts.jsonl \
   --check-files \
   --report-json data/reports/verify.json \

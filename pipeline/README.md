@@ -90,6 +90,12 @@ prepare_prompts.py             recordings.jsonl 매핑               Speaker: EC
 
 ## 6. 빠른 시작
 
+> ⚠️ **모든 명령은 이 폴더에서 실행한다.** `.gitignore` 는 이 폴더 아래의 `data/` 만 막는다. 리포 루트에서 실행하면 루트에 `data/` 가 생기고, 내 목소리 녹음이 공개 저장소에 올라갈 수 있다.
+
+```powershell
+cd ai/playbooks/tts-vc-pipeline
+```
+
 ### 6.1 환경 확인
 
 ```powershell
@@ -107,7 +113,7 @@ python3 --version
 ### 6.2 1단계 — 대본 프롬프트 만들기
 
 ```bash
-python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
+python3 scripts/prepare_prompts.py \
   --input data/zeroth/train_data_01 \
   --out-dir data/prompts \
   --target-count 50 \
@@ -121,7 +127,7 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
 ### 6.3 2단계 — 녹음 매핑 검증
 
 ```bash
-python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
+python3 scripts/prepare_prompts.py \
   --verify-manifest data/recordings/recordings.jsonl \
   --prompts data/prompts/prompts.jsonl \
   --check-files \
@@ -132,7 +138,7 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
 ### 6.4 3단계 — 학습 매니페스트 빌드(라이선스 게이트·누수 검증)
 
 ```bash
-python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
+python3 scripts/build_dataset_manifest.py \
   --input data/recordings/recordings.jsonl \
   --gpt-sovits-list data/manifests/gpt_sovits_all.list \
   --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl \
@@ -154,10 +160,10 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
 ### 6.6 테스트
 
 ```bash
-python3 -m py_compile ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
-  ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
-  ai/playbooks/tts-vc-pipeline/scripts/test_pipeline.py
-python3 -m unittest discover -s ai/playbooks/tts-vc-pipeline/scripts -p 'test_*.py' -v
+python3 -m py_compile scripts/prepare_prompts.py \
+  scripts/build_dataset_manifest.py \
+  scripts/test_pipeline.py
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
 ## 7. 체크리스트
