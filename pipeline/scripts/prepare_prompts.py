@@ -2,11 +2,13 @@
 """낭독·섀도잉용 한국어 대본 프롬프트 매니페스트를 만든다.
 
 - 입력: Zeroth-Korean 형식의 ``*.trans.txt``(``utt_id 문장``), 헤더가 있거나 없는 TSV,
-  JSONL(``{"id": ..., "text": ...}``) 파일을 여러 개 받을 수 있다.
+  JSONL(``{"id": ..., "text": ...}``) 파일을 여러 개 받을 수 있다. 폴더를 주면 그 아래의
+  ``*.trans.txt`` 를 모두 읽는다.
 - 처리: NFC·공백·따옴표 정규화, 중복 제거, 길이 필터, 한글 음소/받침 다양성 휴리스틱
   기반 층화 샘플링 후 ``prompts.jsonl`` 과 ``prompts.tsv`` 를 만든다.
 - ``--verify-manifest``: 사용자가 녹음 결과를 매핑한 매니페스트를 점검해 매핑 누락,
-  길이 이탈, 라이선스 허용 목록 위반을 JSON/마크다운 리포트로 출력한다.
+  길이 이탈, 낮은 샘플레이트, 라이선스 허용 목록 위반을 JSON/마크다운 리포트로 출력한다.
+  파일이 있으면 매니페스트에 적힌 길이 대신 WAV 를 직접 잰다.
 
 Python 3 표준 라이브러리만 사용한다. 모든 입출력은 UTF-8 이며 Windows 경로
 (``\\`` 와 ``/``)를 모두 받는다.
@@ -45,6 +47,15 @@ _LICENSE_ALIASES = {
     "cc-0": "CC0-1.0",
 }
 
+# 배포본 형식(*.trans.txt)에만 붙이는 출처. 다른 입력의 빈칸은 채우지 않아야 라이선스 게이트가 잡는다.
+ZEROTH_ORIGIN = {"license": "CC-BY-4.0", "source": "zeroth-korean"}
+
+DURATION_TOLERANCE_SEC = 0.1  # 매니페스트 길이와 실제 WAV 길이의 허용 차이
+
+TEXT_COLUMNS = ("text", "transcript", "sentence")  # sentence: Common Voice TSV
+ID_COLUMNS = ("prompt_id", "id", "utt_id", "sentence_id")
+
+_HANGUL_RE = re.compile(r"[가-힣]")
 _WS_RE = re.compile(r"\s+")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _QUOTE_TABLE = str.maketrans(
@@ -190,16 +201,11 @@ def _read_text_rows(path: Path) -> tuple[list[dict], list[dict]]:
         start = 0
         if lines and ("\t" in lines[0]):
             cols = [c.strip().lower() for c in lines[0].split("\t")]
-            if "text" in cols or "transcript" in cols or "id" in cols or "prompt_id" in cols or "utt_id" in cols:
+            if any(name in cols for name in TEXT_COLUMNS + ID_COLUMNS):
                 header = cols
                 start = 1
-                text_idx = cols.index("text") if "text" in cols else (
-                    cols.index("transcript") if "transcript" in cols else -1
-                )
-                for key in ("prompt_id", "id", "utt_id"):
-                    if key in cols:
-                        id_idx = cols.index(key)
-                        break
+                text_idx = next((cols.index(name) for name in TEXT_COLUMNS if name in cols), -1)
+                id_idx = next((cols.index(name) for name in ID_COLUMNS if name in cols), 0)
                 if text_idx < 0:
                     raise ValueError(f"TSV 헤더에 text 열이 없다: {path}")
         for lineno, line in enumerate(lines[start:], start + 1):
@@ -237,35 +243,52 @@ def _read_text_rows(path: Path) -> tuple[list[dict], list[dict]]:
     raise ValueError(f"지원하지 않는 입력 확장자다(.trans.txt/.tsv/.jsonl): {path}")
 
 
+def expand_inputs(values: list[str]) -> list[Path]:
+    """폴더는 그 아래 *.trans.txt 로 펼친다. 와일드카드 처리는 셸마다 달라서 기대지 않는다."""
+    paths: list[Path] = []
+    for value in values:
+        path = Path(value)
+        if not path.is_dir():
+            paths.append(path)
+            continue
+        found = sorted(path.rglob("*.trans.txt"))
+        if not found:
+            raise ValueError(f"폴더 아래에 *.trans.txt 가 없다: {path}")
+        paths.extend(found)
+    return paths
+
+
 def load_candidates(inputs: list[Path], default_license: str, default_source: str) -> tuple[list[dict], list[dict], int]:
     """모든 입력을 읽어 정규화·중복 제거한 후보 목록을 만든다."""
-    raw_rows: list[dict] = []
     errors: list[dict] = []
-    for path in inputs:
-        rows, errs = _read_text_rows(path)
-        raw_rows.extend(rows)
-        errors.extend(errs)
-
-    seen_text: dict[str, dict] = {}
+    seen_text: set[str] = set()
     deduped: list[dict] = []
     duplicate_count = 0
-    for row in raw_rows:
-        text = normalize_text(row["text"])
-        if not text:
-            continue
-        if text in seen_text:
-            duplicate_count += 1
-            continue
-        item = {
-            "source_id": str(row.get("source_id") or "").strip(),
-            "text": text,
-            "license": normalize_license(row.get("license") or default_license) or (row.get("license") or default_license),
-            "raw_license": row.get("license") or default_license,
-            "source": (row.get("source") or default_source).strip() or default_source,
-            "char_len": char_length(text),
-        }
-        seen_text[text] = item
-        deduped.append(item)
+    for path in inputs:
+        rows, errs = _read_text_rows(path)
+        errors.extend(errs)
+        origin = ZEROTH_ORIGIN if path.suffix.lower() == ".txt" else {"license": "", "source": ""}
+        for row in rows:
+            text = normalize_text(row["text"])
+            if not _HANGUL_RE.search(text):
+                errors.append(
+                    {"file": str(path), "line": row["source_line"], "reason": "한글이 없는 문장(열이 밀렸는지 확인)"}
+                )
+                continue
+            if text in seen_text:
+                duplicate_count += 1
+                continue
+            seen_text.add(text)
+            raw_license = str(row["license"] or default_license or origin["license"])
+            deduped.append(
+                {
+                    "source_id": str(row["source_id"] or "").strip(),
+                    "text": text,
+                    "license": normalize_license(raw_license) or raw_license,
+                    "source": str(row["source"] or default_source or origin["source"]).strip(),
+                    "char_len": char_length(text),
+                }
+            )
     return deduped, errors, duplicate_count
 
 
@@ -454,17 +477,20 @@ def first_field(rec: dict, names: tuple[str, ...]) -> object:
     return ""
 
 
-def wav_duration_sec(path: Path) -> float | None:
-    """PCM WAV 이면 표준 라이브러리로 길이를 읽는다. 읽지 못하면 None."""
+def wav_info(path: Path) -> tuple[float, int] | None:
+    """PCM WAV 의 (길이 초, 샘플레이트). 읽지 못하면 None."""
     try:
         with wave.open(str(path), "rb") as wf:
             rate = wf.getframerate()
-            frames = wf.getnframes()
-            if rate <= 0:
-                return None
-            return frames / float(rate)
+            return (wf.getnframes() / rate, rate) if rate > 0 else None
     except (OSError, wave.Error, EOFError):
         return None
+
+
+def is_rejected_take(rec: dict) -> bool:
+    """녹음기가 불량으로 표시한 take 인지 본다. TSV 에서는 불리언도 문자열로 온다."""
+    accepted = str(rec.get("accepted", "")).strip().lower()
+    return accepted == "false" or str(rec.get("status", "")).strip().lower() == "rejected"
 
 
 def verify_manifest(
@@ -472,6 +498,7 @@ def verify_manifest(
     manifest_path: Path,
     min_sec: float,
     max_sec: float,
+    min_sample_rate: int,
     allowed: tuple[str, ...],
     check_files: bool,
     report_json: Path | None,
@@ -506,11 +533,13 @@ def verify_manifest(
         return 2
 
     issues: list[dict] = []
-    by_prompt: dict[str, list[dict]] = {}
+    mapped: set[str] = set()
+    seen_files: set[str] = set()
     base_dir = manifest_path.parent
+    takes = [rec for rec in records if not is_rejected_take(rec)]
 
-    def add_issue(code: str, prompt_id: str, detail: str) -> None:
-        issues.append({"code": code, "prompt_id": prompt_id, "detail": detail})
+    def add_issue(code: str, prompt_id: str, detail: str, audio: str = "") -> None:
+        issues.append({"code": code, "prompt_id": prompt_id, "audio": audio, "detail": detail})
 
     # 프롬프트 자체의 라이선스 검사
     for pid, prompt in prompts.items():
@@ -519,7 +548,7 @@ def verify_manifest(
             add_issue("license_not_allowed", pid, f"프롬프트 {license_rejection_reason(lic)}")
 
     items: list[dict] = []
-    for rec in records:
+    for rec in takes:
         pid = str(first_field(rec, ("prompt_id", "id", "utt_id")) or "").strip()
         audio_raw = str(first_field(rec, ("audio", "wav", "path", "file")) or "").strip()
         audio = audio_raw.replace("\\", "/")
@@ -533,10 +562,14 @@ def verify_manifest(
         if pid not in prompts:
             add_issue("unknown_prompt", pid, f"프롬프트 목록에 없는 prompt_id (line {rec.get('_line', '?')})")
             continue
-        if pid in by_prompt:
-            add_issue("duplicate_recording", pid, f"line {rec.get('_line', '?')}: 같은 prompt_id 가 이미 있다")
+        # 한 문장을 여러 번 녹음할 수 있으므로 문장이 아니라 파일 이름으로 중복을 본다.
+        # GPT-SoVITS 전처리는 폴더를 빼고 파일 이름만 쓰기 때문에 이름이 같으면 서로 덮어쓴다.
+        file_name = audio.rsplit("/", 1)[-1]
+        if audio and file_name in seen_files:
+            add_issue("duplicate_recording", pid, f"line {rec.get('_line', '?')}: 파일 이름이 겹친다: {file_name}", audio)
             continue
-        by_prompt[pid] = rec
+        seen_files.add(file_name)
+        mapped.add(pid)
 
         prompt = prompts[pid]
         item = {"prompt_id": pid, "audio": audio, "duration_sec": None, "status": "PASS"}
@@ -550,47 +583,57 @@ def verify_manifest(
             if not audio_path.is_absolute():
                 audio_path = base_dir / audio_path
             if check_files and not audio_path.is_file():
-                add_issue("missing_file", pid, f"녹음 파일이 없다: {audio}")
+                add_issue("missing_file", pid, f"녹음 파일이 없다: {audio}", audio)
 
         dur: float | None = None
         if dur_raw not in ("", None):
             try:
                 dur = float(str(dur_raw).replace(",", "."))
             except ValueError:
-                add_issue("duration_invalid", pid, f"duration_sec 를 숫자로 읽지 못했다: {dur_raw!r}")
-        if dur is None and audio_path is not None:
-            dur = wav_duration_sec(audio_path)
-        if dur is None:
-            add_issue("duration_missing", pid, "duration_sec 가 없고 WAV 길이도 읽지 못했다")
-        else:
+                add_issue("duration_invalid", pid, f"duration_sec 를 숫자로 읽지 못했다: {dur_raw!r}", audio)
+        measured = wav_info(audio_path) if audio_path is not None else None
+        if measured is not None:
+            actual, rate = measured
+            if dur is not None and abs(dur - actual) > DURATION_TOLERANCE_SEC:
+                add_issue("duration_mismatch", pid, f"매니페스트에는 {dur:.2f}s, 실제 파일은 {actual:.2f}s 다", audio)
+            if rate < min_sample_rate:
+                add_issue("sample_rate_low", pid, f"{rate}Hz 는 최소 {min_sample_rate}Hz 보다 낮다", audio)
+            dur = actual
+        elif audio_path is not None and audio_path.is_file():
+            add_issue("audio_unreadable", pid, "PCM WAV 로 읽을 수 없어 길이와 샘플레이트를 재지 못했다", audio)
+        elif dur is None:
+            add_issue("duration_missing", pid, "duration_sec 가 없고 WAV 길이도 읽지 못했다", audio)
+        if dur is not None:
             item["duration_sec"] = round(dur, 3)
             if dur < min_sec or dur > max_sec:
-                add_issue("duration_out_of_range", pid, f"{dur:.2f}s 가 허용 범위 {min_sec:g}–{max_sec:g}s 밖이다")
+                add_issue("duration_out_of_range", pid, f"{dur:.2f}s 가 허용 범위 {min_sec:g}–{max_sec:g}s 밖이다", audio)
 
         if rec_text:
             if normalize_text(rec_text) != normalize_text(str(prompt.get("text") or "")):
-                add_issue("text_mismatch", pid, "녹음 매니페스트의 text 가 프롬프트 원문과 다르다")
+                add_issue("text_mismatch", pid, "녹음 매니페스트의 text 가 프롬프트 원문과 다르다", audio)
 
         effective_license = rec_license or str(prompt.get("license") or "")
         if normalize_license(effective_license) not in allowed_norm:
-            add_issue("license_not_allowed", pid, license_rejection_reason(effective_license))
+            add_issue("license_not_allowed", pid, license_rejection_reason(effective_license), audio)
 
         items.append(item)
 
     for pid in prompts:
-        if pid not in by_prompt:
+        if pid not in mapped:
             add_issue("missing_recording", pid, "프롬프트에 대응하는 녹음 매핑이 없다")
 
-    issue_prompts = {i["prompt_id"] for i in issues if i["prompt_id"]}
+    # audio 가 빈 문제는 문장 전체의 문제이므로 그 문장의 모든 녹음에 적용한다.
+    failed = {(i["prompt_id"], i["audio"]) for i in issues}
     for item in items:
-        if item["prompt_id"] in issue_prompts:
+        if (item["prompt_id"], "") in failed or (item["prompt_id"], item["audio"]) in failed:
             item["status"] = "FAIL"
 
     status = "PASS" if not issues else "FAIL"
     summary = {
         "prompts": len(prompts),
         "records": len(records),
-        "mapped": len(by_prompt),
+        "rejected_takes": len(records) - len(takes),
+        "mapped": len(mapped),
         "missing_recording": sum(1 for i in issues if i["code"] == "missing_recording"),
         "issues": len(issues),
     }
@@ -619,6 +662,7 @@ def render_markdown_report(report: dict, min_sec: float, max_sec: float) -> str:
         f"- 판정: **{report['status']}**",
         f"- 프롬프트 수: {s['prompts']}",
         f"- 녹음 매핑 수: {s['mapped']}",
+        f"- 불량 표시로 뺀 take: {s['rejected_takes']}",
         f"- 매핑 누락: {s['missing_recording']}",
         f"- 전체 문제: {s['issues']}",
         f"- 허용 길이: {min_sec:g}–{max_sec:g}초",
@@ -645,7 +689,11 @@ def render_markdown_report(report: dict, min_sec: float, max_sec: float) -> str:
 
 
 def run_prepare(args: argparse.Namespace) -> int:
-    inputs = [Path(p) for p in args.input]
+    try:
+        inputs = expand_inputs(args.input)
+    except ValueError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 2
     missing = [str(p) for p in inputs if not p.is_file()]
     if missing:
         print(f"오류: 입력 파일이 없다: {', '.join(missing)}", file=sys.stderr)
@@ -699,20 +747,21 @@ def run_prepare(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="한국어 낭독·섀도잉 대본 프롬프트 매니페스트 생성/검증")
-    p.add_argument("--input", action="append", default=[], help="입력 파일(.trans.txt/.tsv/.jsonl), 여러 번 가능")
+    p.add_argument("--input", action="append", default=[], help="입력 파일(.trans.txt/.tsv/.jsonl) 또는 *.trans.txt 가 든 폴더, 여러 번 가능")
     p.add_argument("--out-dir", default=".", help="출력 폴더(기본 현재 폴더)")
     p.add_argument("--target-count", type=int, default=50, help="고를 문장 수(기본 50)")
     p.add_argument("--min-chars", type=int, default=12, help="최소 글자 수(공백 제외, 기본 12)")
-    p.add_argument("--max-chars", type=int, default=60, help="최대 글자 수(공백 제외, 기본 60)")
+    p.add_argument("--max-chars", type=int, default=45, help="최대 글자 수(공백 제외, 기본 45)")
     p.add_argument("--seed", type=int, default=42, help="샘플링 시드(기본 42)")
-    p.add_argument("--license", default="CC-BY-4.0", help="입력 행에 라이선스가 없을 때 쓸 기본값")
-    p.add_argument("--source", default="zeroth-korean", help="입력 행에 출처가 없을 때 쓸 기본값")
+    p.add_argument("--license", default="", help="입력 행에 라이선스가 없을 때 쓸 값(*.trans.txt 는 기본 CC-BY-4.0, 나머지는 빈칸)")
+    p.add_argument("--source", default="", help="입력 행에 출처가 없을 때 쓸 값(*.trans.txt 는 기본 zeroth-korean, 나머지는 빈칸)")
     p.add_argument("--overwrite", action="store_true", help="기존 prompts.jsonl/prompts.tsv 덮어쓰기")
 
     p.add_argument("--verify-manifest", metavar="PATH", help="녹음 매핑 매니페스트를 검사")
     p.add_argument("--prompts", metavar="PATH", help="검사할 prompts.jsonl 경로")
     p.add_argument("--min-sec", type=float, default=3.0, help="허용 최소 길이(초, 기본 3.0)")
     p.add_argument("--max-sec", type=float, default=10.0, help="허용 최대 길이(초, 기본 10.0)")
+    p.add_argument("--min-sample-rate", type=int, default=24000, help="허용 최소 샘플레이트(Hz, 기본 24000)")
     p.add_argument(
         "--allow-licenses",
         default=",".join(ALLOWED_LICENSES),
@@ -738,6 +787,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.verify_manifest),
             args.min_sec,
             args.max_sec,
+            args.min_sample_rate,
             allowed,
             args.check_files,
             Path(args.report_json) if args.report_json else None,

@@ -42,7 +42,7 @@ def run_script(script: Path, *args: object, cwd: Path) -> subprocess.CompletedPr
     )
 
 
-def write_wav(path: Path, seconds: float, rate: int = 8000) -> None:
+def write_wav(path: Path, seconds: float, rate: int = 24000) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     frames = int(rate * seconds)
     with wave.open(str(path), "wb") as wf:
@@ -188,6 +188,73 @@ class PreparePromptsTests(unittest.TestCase):
         res = run_script(PREPARE, "--input", all_broken, "--out-dir", self.root / "x", cwd=self.root)
         self.assertEqual(res.returncode, 2)
 
+    def test_folder_input_reads_nested_zeroth_transcripts(self) -> None:
+        # given: 실제 배포본처럼 화자 폴더마다 전사문이 하나씩 있다.
+        base = self.root / "zeroth" / "train_data_01" / "003"
+        for spk, text in (("104", "우리는 좁은 골목길을 따라 천천히 걸었다"), ("105", "그는 새로운 곳에서 다시 일을 시작했다")):
+            (base / spk).mkdir(parents=True)
+            (base / spk / f"{spk}_003.trans.txt").write_text(f"{spk}_003_0001 {text}\n", encoding="utf-8")
+        # when: 와일드카드 없이 폴더만 넘긴다.
+        res = run_script(PREPARE, "--input", self.root / "zeroth" / "train_data_01", "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        ids = {r["prompt_id"] for r in read_jsonl(self.out / "prompts.jsonl")}
+        self.assertEqual(ids, {"104_003_0001", "105_003_0001"})
+
+    def test_folder_without_transcripts_exits_2(self) -> None:
+        (self.root / "empty_dir").mkdir()
+        res = run_script(PREPARE, "--input", self.root / "empty_dir", "--out-dir", self.out, cwd=self.root)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("*.trans.txt", res.stderr)
+
+    def _write_common_voice_tsv(self) -> Path:
+        tsv = self.root / "validated.tsv"
+        tsv.write_text(
+            "client_id\tpath\tsentence_id\tsentence\tlocale\n"
+            "abc\tcommon_voice_ko_1.mp3\ts1\t저는 오늘 도서관에서 책을 두 권 빌렸어요.\tko\n",
+            encoding="utf-8",
+        )
+        return tsv
+
+    def test_common_voice_tsv_uses_sentence_column(self) -> None:
+        # given: Common Voice 의 문장 열 이름은 text 가 아니라 sentence 다.
+        tsv = self._write_common_voice_tsv()
+        # when
+        res = run_script(PREPARE, "--input", tsv, "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rows = read_jsonl(self.out / "prompts.jsonl")
+        self.assertEqual([r["text"] for r in rows], ["저는 오늘 도서관에서 책을 두 권 빌렸어요."])
+
+    def test_unlabelled_tsv_is_not_recorded_as_zeroth(self) -> None:
+        # given: 출처와 라이선스를 적지 않은 다른 데이터셋
+        tsv = self._write_common_voice_tsv()
+        # when
+        run_script(PREPARE, "--input", tsv, "--out-dir", self.out, cwd=self.root)
+        # then: 모르는 값은 비워 두어 뒤의 라이선스 게이트가 막게 한다.
+        rows = read_jsonl(self.out / "prompts.jsonl")
+        self.assertEqual([(r["license"], r["source"]) for r in rows], [("", "")])
+
+    def test_text_without_hangul_is_skipped(self) -> None:
+        # given: 열이 밀려 문장 자리에 파일 이름이 들어온 입력
+        jsonl = self.root / "shifted.jsonl"
+        jsonl.write_text('{"id": "x", "text": "common_voice_ko_36541234.mp3"}\n', encoding="utf-8")
+        # when
+        res = run_script(PREPARE, "--input", jsonl, "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("한글", res.stderr)
+
+    def test_default_length_filter_keeps_readings_under_ten_seconds(self) -> None:
+        # given: 공백을 뺀 46자. 실제 Zeroth 낭독에서는 이 길이부터 10초를 넘는 녹음이 늘어난다.
+        trans = self.root / "long.trans.txt"
+        trans.write_text(f"ok_1 {'가나다라마' * 9}\nlong_1 {'가나다라마' * 9}바\n", encoding="utf-8")
+        # when
+        res = run_script(PREPARE, "--input", trans, "--out-dir", self.out, cwd=self.root)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([r["prompt_id"] for r in read_jsonl(self.out / "prompts.jsonl")], ["ok_1"])
+
     def _make_prompts(self, n: int = 3) -> list[dict]:
         res = run_script(
             PREPARE,
@@ -321,6 +388,99 @@ class PreparePromptsTests(unittest.TestCase):
         codes = {i["code"] for i in json.loads(report_json.read_text(encoding="utf-8"))["issues"]}
         self.assertIn("duration_out_of_range", codes)
 
+    def _verify(self, rows: list[dict]) -> tuple[int, dict]:
+        """rows 를 녹음 매니페스트로 써서 검증하고 (종료 코드, JSON 리포트)를 돌려준다."""
+        manifest = self.root / "recordings.jsonl"
+        manifest.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        report = self.root / "verify.json"
+        res = run_script(
+            PREPARE,
+            "--verify-manifest", manifest,
+            "--prompts", self.out / "prompts.jsonl",
+            "--check-files",
+            "--report-json", report,
+            cwd=self.root,
+        )
+        return res.returncode, json.loads(report.read_text(encoding="utf-8"))
+
+    def _issue_codes(self, report: dict) -> set[str]:
+        return {i["code"] for i in report["issues"]}
+
+    def test_verify_measures_wav_instead_of_trusting_manifest(self) -> None:
+        # given: 매니페스트에는 5초라고 적혀 있지만 실제 파일은 0.4초다.
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        write_wav(self.root / "short.wav", 0.4)
+        # when
+        code, report = self._verify([{"prompt_id": pid, "audio": "short.wav", "duration_sec": 5.0}])
+        # then
+        self.assertEqual(code, 1)
+        self.assertEqual(self._issue_codes(report), {"duration_mismatch", "duration_out_of_range"})
+
+    def test_verify_flags_sample_rate_below_training_rate(self) -> None:
+        # given: 전화 음질(8kHz) 녹음
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        write_wav(self.root / "phone.wav", 5.0, rate=8000)
+        # when
+        code, report = self._verify([{"prompt_id": pid, "audio": "phone.wav"}])
+        # then
+        self.assertEqual(code, 1)
+        self.assertEqual(self._issue_codes(report), {"sample_rate_low"})
+
+    def test_verify_flags_file_that_is_not_pcm_wav(self) -> None:
+        # given: 확장자만 wav 이고 길이는 매니페스트에만 적힌 파일
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        (self.root / "fake.wav").write_bytes(b"not a wav")
+        # when
+        code, report = self._verify([{"prompt_id": pid, "audio": "fake.wav", "duration_sec": 5.0}])
+        # then
+        self.assertEqual(code, 1)
+        self.assertEqual(self._issue_codes(report), {"audio_unreadable"})
+
+    def test_verify_ignores_rejected_takes(self) -> None:
+        # given: 녹음기가 불량으로 표시한 take01 과 합격한 take02
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        write_wav(self.root / "read_take01.wav", 0.4)
+        write_wav(self.root / "read_take02.wav", 5.0)
+        # when
+        code, report = self._verify(
+            [
+                {"prompt_id": pid, "audio": "read_take01.wav", "status": "rejected", "accepted": False},
+                {"prompt_id": pid, "audio": "read_take02.wav", "status": "accepted", "accepted": True},
+            ]
+        )
+        # then
+        self.assertEqual((code, report["issues"]), (0, []))
+        self.assertEqual(report["summary"]["rejected_takes"], 1)
+
+    def test_verify_accepts_reading_and_shadowing_of_one_prompt(self) -> None:
+        # given: 같은 문장을 낭독과 섀도잉으로 각각 녹음했다.
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        rows = []
+        for purpose in ("read", "shadow"):
+            write_wav(self.root / f"{purpose}_1.wav", 5.0)
+            rows.append({"prompt_id": pid, "audio": f"{purpose}_1.wav"})
+        # when
+        code, report = self._verify(rows)
+        # then
+        self.assertEqual((code, report["issues"]), (0, []))
+
+    def test_verify_marks_only_the_bad_recording_of_a_prompt(self) -> None:
+        # given: 같은 문장의 낭독은 정상이고 섀도잉만 너무 짧다.
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        write_wav(self.root / "read_1.wav", 5.0)
+        write_wav(self.root / "shadow_1.wav", 0.4)
+        # when
+        _code, report = self._verify([{"prompt_id": pid, "audio": f"{x}_1.wav"} for x in ("read", "shadow")])
+        # then
+        self.assertEqual({i["audio"]: i["status"] for i in report["items"]}, {"read_1.wav": "PASS", "shadow_1.wav": "FAIL"})
+
+    def test_verify_flags_same_file_mapped_twice(self) -> None:
+        pid = self._make_prompts(1)[0]["prompt_id"]
+        write_wav(self.root / "a.wav", 5.0)
+        code, report = self._verify([{"prompt_id": pid, "audio": "a.wav"}, {"prompt_id": pid, "audio": "a.wav"}])
+        self.assertEqual(code, 1)
+        self.assertEqual(self._issue_codes(report), {"duplicate_recording"})
+
 
 class BuildDatasetManifestTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -330,7 +490,14 @@ class BuildDatasetManifestTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def _touch(self, audio: str) -> None:
+        path = self.root / audio.replace("\\", "/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
     def _write_manifest(self, rows: list[dict], name: str = "recordings.jsonl", encoding: str = "utf-8") -> Path:
+        for row in rows:
+            self._touch(row["audio"])
         path = self.root / name
         path.write_text(
             "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding=encoding
@@ -387,7 +554,7 @@ class BuildDatasetManifestTests(unittest.TestCase):
         for line in gpt_lines:
             parts = line.split("|")
             self.assertEqual(len(parts), 4)
-            self.assertTrue(parts[0].startswith("clips/train/u"))
+            self.assertRegex(parts[0], r"/clips/train/u\d{3}\.wav$")
             self.assertNotIn("\\", parts[0])
             self.assertIn(parts[1], {"speaker_a", "speaker_b"})
             self.assertEqual(parts[2], "ko")
@@ -592,6 +759,8 @@ class BuildDatasetManifestTests(unittest.TestCase):
         self.assertEqual({r["split"] for r in got}, {"train"})
 
     def test_bom_tsv_input_and_overwrite(self) -> None:
+        for name in ("a", "b"):
+            self._touch(f"clips/{name}.wav")
         tsv = self.root / "rec.tsv"
         tsv.write_text(
             "\ufeffprompt_id\taudio\tspeaker\ttext\tlicense\n"
@@ -611,6 +780,88 @@ class BuildDatasetManifestTests(unittest.TestCase):
         self.assertEqual(out.read_text(encoding="utf-8"), sentinel)
         res = run_script(BUILD, "--input", tsv, "--cosyvoice-jsonl", out, "--overwrite", cwd=self.root)
         self.assertEqual(res.returncode, 0, res.stderr)
+
+    def _row(self, audio: str, **extra: object) -> dict:
+        return {"prompt_id": "p1", "audio": audio, "speaker": "me", "text": "첫 번째 문장입니다.", "license": "CC-BY-4.0", **extra}
+
+    def _build(self, manifest: Path, cwd: Path | None = None) -> tuple[subprocess.CompletedProcess, list[str], list[dict]]:
+        """학습 목록을 만들고 (실행 결과, GPT-SoVITS 목록 줄, JSONL 행)을 돌려준다."""
+        gpt, cosy = self.root / "train.list", self.root / "out.jsonl"
+        res = run_script(
+            BUILD,
+            "--input", manifest,
+            "--gpt-sovits-list", gpt,
+            "--cosyvoice-jsonl", cosy,
+            "--report", self.root / "report.json",
+            "--val-ratio", "0",
+            cwd=cwd or self.root,
+        )
+        if res.returncode:
+            return res, [], []
+        return res, gpt.read_text(encoding="utf-8").splitlines(), read_jsonl(cosy)
+
+    def test_rejected_takes_do_not_enter_training(self) -> None:
+        # given: 녹음기가 불량으로 표시한 take01 과 합격한 take02
+        manifest = self._write_manifest(
+            [
+                self._row("read_p1_take01.wav", status="rejected", accepted=False),
+                self._row("read_p1_take02.wav", status="accepted", accepted=True),
+            ]
+        )
+        # when
+        res, _lines, rows = self._build(manifest)
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([r["audio"] for r in rows], ["read_p1_take02.wav"])
+        report = json.loads((self.root / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["skipped_takes"], 1)
+
+    def test_missing_audio_file_exits_2(self) -> None:
+        # given: 매니페스트를 만든 뒤 녹음 파일이 사라졌다.
+        manifest = self._write_manifest([self._row("gone.wav")])
+        (self.root / "gone.wav").unlink()
+        # when
+        res, _lines, _rows = self._build(manifest)
+        # then
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("gone.wav", res.stderr)
+
+    def test_gpt_sovits_list_points_to_real_files_from_any_folder(self) -> None:
+        # given: 매니페스트에는 그 폴더 기준 상대 경로가 적혀 있다.
+        manifest = self._write_manifest([self._row("clips/read_p1_take01.wav")])
+        # when: GPT-SoVITS 처럼 전혀 다른 폴더에서 목록을 읽는다.
+        with tempfile.TemporaryDirectory() as elsewhere:
+            res, lines, _rows = self._build(manifest, cwd=Path(elsewhere))
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        audio = Path(lines[0].split("|")[0])
+        self.assertTrue(audio.is_absolute() and audio.is_file(), audio)
+
+    def test_one_sentence_read_by_two_speakers_and_shadowed(self) -> None:
+        # given: 같은 문장을 두 화자가 읽고, 한 화자는 섀도잉도 했다.
+        manifest = self._write_manifest(
+            [
+                self._row("me_read_p1.wav"),
+                self._row("me_shadow_p1.wav"),
+                self._row("friend_read_p1.wav", speaker="friend"),
+            ]
+        )
+        # when
+        res, _lines, rows = self._build(manifest)
+        # then: 세 녹음이 모두 들어가고 서로 다른 utt 로 구분된다.
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual({r["utt"] for r in rows}, {"me_read_p1", "me_shadow_p1", "friend_read_p1"})
+
+    def test_same_file_name_in_two_folders_exits_2(self) -> None:
+        # given: 폴더만 다른 같은 이름. GPT-SoVITS 전처리는 파일 이름만 써서 서로 덮어쓴다.
+        manifest = self._write_manifest(
+            [self._row("me/read_p1_take01.wav"), self._row("friend/read_p1_take01.wav", speaker="friend")]
+        )
+        # when
+        res, _lines, _rows = self._build(manifest)
+        # then
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("파일 이름이 겹친다", res.stderr)
 
 
 class HelperFunctionTests(unittest.TestCase):

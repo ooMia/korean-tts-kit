@@ -84,7 +84,7 @@ prepare_prompts.py             recordings.jsonl 매핑               Speaker: EC
 | [`02-disentanglement-and-training.md`](02-disentanglement-and-training.md) | 3분리 구조, 8GB VRAM 현실 판정·양자화 체크리스트, Windows 실무 주의, GPT-SoVITS/CosyVoice 학습 설정, 평가 지표 |
 | [`scripts/prepare_prompts.py`](scripts/prepare_prompts.py) | 대본 프롬프트 생성(`prompts.jsonl`/`prompts.tsv`)과 `--verify-manifest` 검증 리포트(JSON/Markdown) |
 | [`scripts/build_dataset_manifest.py`](scripts/build_dataset_manifest.py) | 라이선스 게이트, GPT-SoVITS 리스트(`wav\|speaker\|ko\|text`)·CosyVoice JSONL 변환, 누수 없는 train/val 분할 |
-| [`scripts/test_pipeline.py`](scripts/test_pipeline.py) | `unittest` 19건: 정규화·중복 제거·결정적 샘플링·덮어쓰기 방지·매핑/길이/라이선스 검출·라이선스 게이트·누수 0건·Windows 경로·BOM/UTF-8 |
+| [`scripts/test_pipeline.py`](scripts/test_pipeline.py) | `unittest`: 정규화·중복 제거·결정적 샘플링·덮어쓰기 방지·매핑/길이/라이선스 검출·라이선스 게이트·누수 0건·Windows 경로·BOM/UTF-8 |
 | [`notebooks/colab_t4_quickstart.md`](notebooks/colab_t4_quickstart.md) | Colab T4(15GB)에서 Fun-CosyVoice3를 돌리는 단계별 셀 런북(실제 GPU 미검증 명시) |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `data/`, `*.wav`, `*.flac`, `*.pt`, `*.ckpt`, `*.npy` |
 
@@ -108,15 +108,15 @@ python3 --version
 
 ```bash
 python3 ai/playbooks/tts-vc-pipeline/scripts/prepare_prompts.py \
-  --input data/zeroth/train_data_01/*.trans.txt \
+  --input data/zeroth/train_data_01 \
   --out-dir data/prompts \
   --target-count 50 \
-  --min-chars 12 --max-chars 60 \
   --seed 42
 ```
 
 - 출력: `data/prompts/prompts.jsonl`, `data/prompts/prompts.tsv`. 기존 파일이 있으면 `--overwrite` 없이는 쓰지 않는다.
-- Windows에서 여러 파일을 넘길 때는 `--input` 을 파일마다 반복한다(와일드카드 확장은 PowerShell이 처리).
+- 폴더를 넘기면 그 아래 `*.trans.txt` 를 모두 읽는다. 셸마다 처리가 다른 와일드카드(`*`)는 쓰지 않는다.
+- 다른 파일을 더하려면 `--input` 을 한 번 더 쓴다. Zeroth-Korean 대본에 없는 질문·숫자·영어 문장은 직접 써서 더한다([01 모듈 1.1절](01-data-and-shadowing.md#11-zeroth-korean-openslr-40--핵심-대본발음-레버리지)).
 
 ### 6.3 2단계 — 녹음 매핑 검증
 
@@ -141,7 +141,7 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
   --report data/manifests/build_report.json
 ```
 
-- GPT-SoVITS 리스트 한 줄은 `wav|speaker|ko|text` (공식 언어 사전에 맞춰 소문자 `ko`), CosyVoice JSONL 에는 `split`(`train`/`val`), `license`, `duration_sec` 등이 들어간다.
+- GPT-SoVITS 리스트 한 줄은 `wav|speaker|ko|text` (공식 언어 사전에 맞춰 소문자 `ko`)이고 wav 는 절대 경로다. 녹음 폴더를 옮기면 다시 빌드한다. CosyVoice JSONL 의 `audio` 는 매니페스트에 적힌 경로 그대로이고 `split`(`train`/`val`), `license`, `duration_sec` 등이 들어간다.
 - 같은 문장·같은 `prompt_id` 는 train/val 에 동시에 들어가지 않도록 묶어서 나누며, 빌드 후 누수 0건을 다시 검증한다.
 - `--val-ratio > 0` 인데 문장·화자 겹침 때문에 검증 세트를 하나도 만들 수 없으면 빈 검증 파일을 쓰지 않고 종료 코드 2로 멈춘다. 학습 전용으로 빌드하려면 `--val-ratio 0` 을 명시한다.
 

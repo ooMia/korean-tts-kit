@@ -5,7 +5,10 @@
   ``NC``/``ND``/``SA`` 또는 미확인 라이선스가 하나라도 있으면 종료 코드 1 로 멈추고
   출력 파일을 쓰지 않는다.
 - 통과한 샘플만 GPT-SoVITS 학습 리스트(``wav|speaker|ko|text``)와
-  CosyVoice/범용 JSONL 매니페스트로 쓴다.
+  CosyVoice/범용 JSONL 매니페스트로 쓴다. 리스트의 wav 는 GPT-SoVITS 가 자기 폴더에서
+  찾지 않도록 절대 경로로, 다른 컴퓨터로 옮겨 쓰는 JSONL 의 audio 는 받은 그대로 쓴다.
+- 녹음기가 불량으로 표시한 take 는 빼고, 녹음 파일이 없거나 파일 이름이 겹치면 종료 코드 2 로
+  멈춘다. 한 문장(``prompt_id``)에 녹음이 여러 개 있어도 되며 녹음은 파일 이름(``utt``)으로 구분한다.
 - 발화 단위 또는 화자 단위 train/val 분할(``--val-ratio``, ``--seed``)을 결정적으로 하고,
   같은 ``prompt_id`` 또는 같은 문장이 train/val 에 동시에 들어가는 데이터 누수가 0건인지
   자동 검증한다.
@@ -25,6 +28,8 @@ import sys
 import tempfile
 import unicodedata
 from pathlib import Path
+
+from prepare_prompts import is_rejected_take
 
 ALLOWED_LICENSES = ("Apache-2.0", "MIT", "CC-BY-4.0", "CC0-1.0")
 
@@ -165,18 +170,23 @@ def load_records(path: Path) -> list[dict]:
     raise ValueError(f"입력은 .jsonl 또는 .tsv 여야 한다: {path}")
 
 
-def parse_rows(inputs: list[Path], lang: str) -> tuple[list[dict], list[dict], list[dict]]:
-    """레코드를 정리해 (행, 라이선스 거부, 입력 오류) 를 돌려준다."""
+def parse_rows(inputs: list[Path], lang: str) -> tuple[list[dict], list[dict], list[dict], int]:
+    """레코드를 정리해 (행, 라이선스 거부, 입력 오류, 뺀 take 수) 를 돌려준다."""
     rows: list[dict] = []
     rejected: list[dict] = []
     errors: list[dict] = []
-    seen_ids: dict[str, int] = {}
+    seen_ids: dict[str, tuple[int, str]] = {}
+    seen_utts: set[str] = set()
+    skipped_takes = 0
     seq = 0
 
     for path in inputs:
         records = load_records(path)
         for rec in records:
             seq += 1
+            if is_rejected_take(rec):
+                skipped_takes += 1
+                continue
             line = rec.get("_line", "?")
             audio = normalize_path(str(first_field(rec, ("audio", "wav", "path", "file")) or ""))
             speaker = str(first_field(rec, ("speaker", "speaker_id", "spk")) or "").strip()
@@ -207,10 +217,20 @@ def parse_rows(inputs: list[Path], lang: str) -> tuple[list[dict], list[dict], l
             if any(ch in text or ch in speaker for ch in ("\n", "\r")):
                 errors.append({"where": where, "reason": "text/speaker 에 줄바꿈이 있다"})
                 continue
-            if pid in seen_ids:
-                errors.append({"where": where, "reason": f"prompt_id 중복: {pid} (먼저 {seen_ids[pid]}번째 행)"})
+            first_seq, first_text = seen_ids.setdefault(pid, (seq, text))
+            if text != first_text:
+                errors.append({"where": where, "reason": f"prompt_id 중복: {pid} (먼저 {first_seq}번째 행과 문장이 다르다)"})
                 continue
-            seen_ids[pid] = seq
+            audio_path = (path.resolve().parent / audio).resolve()
+            if not audio_path.is_file():
+                errors.append({"where": where, "reason": f"녹음 파일이 없다: {audio}"})
+                continue
+            # GPT-SoVITS 전처리는 폴더를 빼고 파일 이름만 쓰므로 이름이 같으면 서로 덮어쓴다.
+            utt = _WS_RE.sub("_", audio_path.stem)
+            if utt in seen_utts:
+                errors.append({"where": where, "reason": f"파일 이름이 겹친다: {audio}"})
+                continue
+            seen_utts.add(utt)
 
             dur: float | None = None
             if dur_raw not in ("", None):
@@ -236,7 +256,9 @@ def parse_rows(inputs: list[Path], lang: str) -> tuple[list[dict], list[dict], l
             rows.append(
                 {
                     "prompt_id": pid,
+                    "utt": utt,
                     "audio": audio,
+                    "audio_path": audio_path.as_posix(),
                     "speaker": speaker,
                     "text": text,
                     "language": row_lang,
@@ -245,7 +267,7 @@ def parse_rows(inputs: list[Path], lang: str) -> tuple[list[dict], list[dict], l
                     "line": line,
                 }
             )
-    return rows, rejected, errors
+    return rows, rejected, errors, skipped_takes
 
 
 def split_dataset(rows: list[dict], val_ratio: float, seed: int, split_unit: str) -> tuple[list[dict], list[str]]:
@@ -341,12 +363,12 @@ def find_leakage(rows: list[dict]) -> list[dict]:
 
 
 def gpt_list_line(row: dict) -> str:
-    return f"{row['audio']}|{row['speaker']}|{row['language']}|{row['text']}"
+    return f"{row['audio_path']}|{row['speaker']}|{row['language']}|{row['text']}"
 
 
 def cosyvoice_obj(row: dict) -> dict:
     return {
-        "utt": row["prompt_id"],
+        "utt": row["utt"],
         "prompt_id": row["prompt_id"],
         "audio": row["audio"],
         "text": row["text"],
@@ -401,7 +423,7 @@ def run_build(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        rows, rejected, errors = parse_rows(inputs, args.lang)
+        rows, rejected, errors, skipped_takes = parse_rows(inputs, args.lang)
     except ValueError as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 2
@@ -503,6 +525,7 @@ def run_build(args: argparse.Namespace) -> int:
         "samples_total": len(rows),
         "accepted": len(rows),
         "rejected": [],
+        "skipped_takes": skipped_takes,
         "errors": [],
         "train": train_n,
         "val": val_n,
@@ -511,7 +534,7 @@ def run_build(args: argparse.Namespace) -> int:
     if args.report:
         write_atomic(Path(args.report), json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
-    print(f"BUILD: OK samples={len(rows)} train={train_n} val={val_n} rejected=0 leaks=0")
+    print(f"BUILD: OK samples={len(rows)} train={train_n} val={val_n} rejected=0 leaks=0 skipped_takes={skipped_takes}")
     return 0
 
 
