@@ -445,6 +445,12 @@ def run_build(args: argparse.Namespace) -> int:
             return 2
 
     rows, _speakers = split_dataset(rows, args.val_ratio, args.seed, args.split_unit)
+    if args.val_ratio > 0 and not any(row["split"] == "val" for row in rows):
+        print(
+            "오류: 문장·화자 겹침 없이 검증 세트를 만들 수 없다. 학습 전용이면 --val-ratio 0 을 지정한다.",
+            file=sys.stderr,
+        )
+        return 2
     leaks = find_leakage(rows)
     if leaks:
         report = {

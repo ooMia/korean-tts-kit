@@ -143,6 +143,7 @@ python3 ai/playbooks/tts-vc-pipeline/scripts/build_dataset_manifest.py \
 
 - GPT-SoVITS 리스트 한 줄은 `wav|speaker|ko|text` (공식 언어 사전에 맞춰 소문자 `ko`), CosyVoice JSONL 에는 `split`(`train`/`val`), `license`, `duration_sec` 등이 들어간다.
 - 같은 문장·같은 `prompt_id` 는 train/val 에 동시에 들어가지 않도록 묶어서 나누며, 빌드 후 누수 0건을 다시 검증한다.
+- `--val-ratio > 0` 인데 문장·화자 겹침 때문에 검증 세트를 하나도 만들 수 없으면 빈 검증 파일을 쓰지 않고 종료 코드 2로 멈춘다. 학습 전용으로 빌드하려면 `--val-ratio 0` 을 명시한다.
 
 ### 6.5 4단계 — 학습·평가
 

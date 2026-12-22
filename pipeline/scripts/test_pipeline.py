@@ -537,6 +537,60 @@ class BuildDatasetManifestTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 2)
 
+    def test_speaker_split_impossible_val_set_exits_2(self) -> None:
+        rows = [
+            {"prompt_id": "a1", "audio": "a1.wav", "speaker": "sa", "text": "두 화자가 함께 읽는 문장입니다.", "license": "CC-BY-4.0"},
+            {"prompt_id": "b1", "audio": "b1.wav", "speaker": "sb", "text": "두 화자가 함께 읽는 문장입니다.", "license": "CC-BY-4.0"},
+            {"prompt_id": "b2", "audio": "b2.wav", "speaker": "sb", "text": "B 화자가 따로 읽은 문장입니다.", "license": "CC-BY-4.0"},
+        ]
+        manifest = self._write_manifest(rows)
+        gpt = self.root / "train.list"
+        cosy = self.root / "m.jsonl"
+        split_dir = self.root / "splits"
+        report = self.root / "report.json"
+        res = run_script(
+            BUILD,
+            "--input", manifest,
+            "--gpt-sovits-list", gpt,
+            "--cosyvoice-jsonl", cosy,
+            "--split-dir", split_dir,
+            "--report", report,
+            "--split-unit", "speaker",
+            "--val-ratio", "0.1",
+            "--seed", "42",
+            cwd=self.root,
+        )
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("검증 세트를 만들 수 없다", res.stderr)
+        self.assertIn("--val-ratio 0", res.stderr)
+        self.assertFalse(gpt.exists())
+        self.assertFalse(cosy.exists())
+        self.assertFalse(split_dir.exists())
+        self.assertFalse(report.exists())
+
+    def test_speaker_split_impossible_with_val_ratio_zero_succeeds(self) -> None:
+        rows = [
+            {"prompt_id": "a1", "audio": "a1.wav", "speaker": "sa", "text": "두 화자가 함께 읽는 문장입니다.", "license": "CC-BY-4.0"},
+            {"prompt_id": "b1", "audio": "b1.wav", "speaker": "sb", "text": "두 화자가 함께 읽는 문장입니다.", "license": "CC-BY-4.0"},
+            {"prompt_id": "b2", "audio": "b2.wav", "speaker": "sb", "text": "B 화자가 따로 읽은 문장입니다.", "license": "CC-BY-4.0"},
+        ]
+        manifest = self._write_manifest(rows)
+        cosy = self.root / "m.jsonl"
+        res = run_script(
+            BUILD,
+            "--input", manifest,
+            "--cosyvoice-jsonl", cosy,
+            "--split-unit", "speaker",
+            "--val-ratio", "0",
+            "--seed", "42",
+            cwd=self.root,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("BUILD: OK", res.stdout)
+        got = read_jsonl(cosy)
+        self.assertEqual(len(got), 3)
+        self.assertEqual({r["split"] for r in got}, {"train"})
+
     def test_bom_tsv_input_and_overwrite(self) -> None:
         tsv = self.root / "rec.tsv"
         tsv.write_text(
