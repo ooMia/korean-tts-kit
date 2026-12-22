@@ -13,6 +13,10 @@ ffmpeg 의 lavfi(tone·무음)로 /tmp 아래에 합성 오디오를 만들고, 
   - 지수 표기 무음 시각(silence_start: 6.80272e-05): ffmpeg 6.1.1 로그를 파서에 넣어 분할 경계 검증
   - 분할 여유(--pad-sec, 기본 0.1초): 앞뒤 확장, 파일 범위·인접 구간 경계 클램핑, 0 으로 끄기
   - --lang 과 검증기 --expected-lang 일치: 다른 언어도 기본 ko 와 명시 지정 모두 검증
+  - 길이가 추정값인 원본(.aac, 헤더 없는 VBR .mp3): 마지막 발화가 잘리지 않음
+  - 확장자와 무관한 손실 코덱(.webm·.mp4·mu-law .wav): source_lossy=YES
+  - UTF-8 이 아닌 태그가 든 원본: 중단 없이 분할
+  - --overwrite 뒤 train/ 에 남은 이전 음성: 새 전사문과 짝지어도 REWORK
 
 실행
   python3 voice-spec/scripts/test_tts_voice_spec.py -v
@@ -27,6 +31,7 @@ import json
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -517,6 +522,65 @@ class TtsVoiceSpecTest(unittest.TestCase):
                            "--expected-lang", "  ")
         self.assertEqual(empty.returncode, 2, empty.stdout)
         self.assertIn("--expected-lang", empty.stderr)
+
+    def test_estimated_source_duration_keeps_last_utterance(self) -> None:
+        # .aac(ADTS)와 Xing 헤더가 없는 VBR .mp3 는 ffprobe 길이가 비트레이트로 추정한 값이다.
+        # 그 값으로 자르면 마지막 발화가 오류 없이 잘리거나 사라진다.
+        wav = self.tmp / "raw.wav"
+        make_audio(wav, 44100, [("tone", 4), ("silence", 1)] * 3 + [("tone", 4)])
+        for name, options in (("raw.mp3", ["-c:a", "libmp3lame", "-q:a", "4", "-write_xing", "0"]),
+                              ("raw.aac", ["-c:a", "aac", "-f", "adts"])):
+            with self.subTest(name):
+                raw, ds = self.tmp / name, self.tmp / f"ds_{name}"
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), *options, str(raw)], check=True)
+                prep = run_script(PREPARE, "--input", raw, "--speaker", "s", "--out-dir", ds)
+                self.assertEqual(prep.returncode, 0, prep.stderr)
+                train = sorted((ds / "train").glob("*.wav"))
+                self.assertEqual([p.name for p in train], [f"s_{i:04d}.wav" for i in range(1, 5)])
+                self.assertAlmostEqual(probe(train[-1])["duration"], 4.1, delta=0.1)
+
+    def test_lossy_codec_is_flagged_whatever_the_extension(self) -> None:
+        wav = self.tmp / "raw.wav"
+        make_audio(wav, 48000, [("tone", 4)])
+        for name, options, want in (("a.webm", ["-c:a", "opus", "-strict", "-2"], "YES"),
+                                    ("b.mp4", ["-c:a", "aac"], "YES"),
+                                    ("c.wav", ["-c:a", "pcm_mulaw"], "YES"),
+                                    ("d.wav", ["-c:a", "pcm_s16le"], "NO"),
+                                    ("e.flac", ["-c:a", "flac"], "NO")):
+            with self.subTest(name):
+                raw, ds = self.tmp / name, self.tmp / f"ds_{name}"
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), *options, str(raw)], check=True)
+                prep = run_script(PREPARE, "--input", raw, "--speaker", "s", "--out-dir", ds)
+                self.assertEqual(prep.returncode, 0, prep.stderr)
+                self.assertEqual([row["source_lossy"] for row in read_metadata(ds)], [want])
+
+    def test_source_tag_that_is_not_utf8_does_not_stop_the_run(self) -> None:
+        # ffmpeg 는 태그를 stderr 에 그대로 내보낸다. CP949 로 "녹음" 을 넣은 WAV 를 만든다
+        raw, ds = self.tmp / "raw.wav", self.tmp / "ds"
+        make_audio(raw, 44100, [("tone", 4)], codec="pcm_s16le")
+        title = "녹음".encode("cp949") + b"\0\0"
+        info = b"INFOINAM" + struct.pack("<I", len(title)) + title
+        data = raw.read_bytes() + b"LIST" + struct.pack("<I", len(info)) + info
+        raw.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
+
+        prep = run_script(PREPARE, "--input", raw, "--speaker", "s", "--out-dir", ds)
+
+        self.assertEqual(prep.returncode, 0, prep.stderr)
+        self.assertEqual(len(read_metadata(ds)), 1)
+
+    def test_leftover_audio_after_overwrite_is_not_passed(self) -> None:
+        # 다시 나누면 s_0001 은 14초짜리 review 가 되지만 train/ 에는 이전 4초 파일이 남는다
+        raw, ds = self.tmp / "raw.wav", self.tmp / "ds"
+        make_audio(raw, 44100, [("tone", 4), ("silence", 1), ("tone", 4), ("silence", 1), ("tone", 4)])
+        for extra in ([], ["--overwrite", "--min-silence", "1.5"]):
+            prep = run_script(PREPARE, "--input", raw, "--speaker", "s", "--out-dir", ds, *extra)
+            self.assertEqual(prep.returncode, 0, prep.stderr)
+        self.fill_text(ds, only_train=False)
+
+        got = run_script(VALIDATE, "--data-dir", ds, "--strict")
+
+        self.assertEqual(got.returncode, 1, got.stdout)
+        self.assertRegex(got.stdout, r"\[REWORK\] s_0001\.wav .*분할:review")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@
   4. 채널           : 1 (Mono)
   5. 재생 시간      : --min-dur – --max-dur (기본 3.0–10.0초)
   6. 식별자·대본    : 파일명 ^[a-zA-Z0-9_-]+_[0-9]{4}$ , metadata.csv 행과 id 1:1,
-                      text 공란 아님, lang=--expected-lang(기본 ko), 중복 id 없음
+                      text 공란 아님, lang=--expected-lang(기본 ko), 중복 id 없음, split=train
   7. 손실 압축 원본 : metadata.csv source_lossy 가 YES 가 아님
 
 사용 예
@@ -48,7 +48,7 @@ def probe_wav(path: pathlib.Path) -> dict:
         proc = subprocess.run([
             "ffprobe", "-v", "error", "-print_format", "json",
             "-show_streams", "-show_format", str(path),
-        ], capture_output=True, text=True)
+        ], capture_output=True, encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ToolError(f"ffprobe 를 실행하지 못했다: {exc}") from exc
     if proc.returncode != 0:
@@ -107,6 +107,10 @@ def judge_file(wav: pathlib.Path, info: dict, meta: dict | None, args: argparse.
     if meta is None:
         issues.append("메타누락")
     else:
+        # 다시 나눈 뒤 남은 이전 파일이 새 전사문과 짝지어지는 것을 막는다
+        split = (meta.get("split") or "train").strip()
+        if split != "train":
+            issues.append(f"분할:{split}")
         if not meta.get("text", "").strip():
             issues.append("대본누락")
         if meta.get("lang", "").strip() != args.expected_lang:

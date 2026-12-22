@@ -14,8 +14,8 @@
                파일명은 [화자ID]_[일련번호 4자리].wav (예: speaker_01_0001.wav).
   3. review/ : 무음 기준 분할 결과가 범위 밖인 구간(3.0초 미만 또는 10.0초 초과). 재검토 대상으로 격리한다.
   4. metadata.csv : UTF-8. 열은 id,speaker_id,lang,text,source_lossy,duration_sec,split.
-               text 는 사람이 전사해 채운다. 손실 압축 원본(.mp3·.m4a·.aac·.ogg·.opus·.wma)이면
-               source_lossy=YES 로 기록한다.
+               text 는 사람이 전사해 채운다. 손실 확장자(.mp3·.m4a·.aac·.ogg·.opus·.wma)이거나
+               코덱이 무손실(FLAC·ALAC·PCM)이 아니면 source_lossy=YES 로 기록한다.
   5. 기존 출력 보호 : --out-dir 에 기존 데이터셋(metadata.csv 또는 master/·train/·review/ 안의 파일)이 있으면
                --overwrite 없이는 아무 파일도 쓰지 않고 종료 코드 2 로 멈춘다. 검수한 전사문(text)을
                보존하려면 새 --out-dir 을 쓴다. 분할점이 바뀌면 같은 일련번호가 다른 음성 구간을 가리킬 수
@@ -39,6 +39,8 @@ import subprocess
 import sys
 
 LOSSY_EXTS = {".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wma"}
+LOSSLESS_CODECS = {"flac", "alac"}
+LOSSY_PCM = {"pcm_alaw", "pcm_mulaw"}
 MASTER_CODEC = "pcm_s24le"
 TRAIN_CODEC = "pcm_s16le"
 META_FIELDS = ["id", "speaker_id", "lang", "text", "source_lossy", "duration_sec", "split"]
@@ -56,7 +58,8 @@ class ToolError(RuntimeError):
 
 def run(cmd: list[str]) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True)
+        # ffmpeg 는 원본 태그를 그대로 내보내므로 UTF-8 이 아닌 글자가 섞일 수 있다
+        return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ToolError(f"명령을 실행하지 못했다: {cmd[0]}: {exc}") from exc
 
@@ -248,18 +251,22 @@ def main(argv: list[str] | None = None) -> int:
         for d in (master_dir, train_dir, review_dir):
             d.mkdir(parents=True, exist_ok=True)
 
-        src_lossy = src.suffix.lower() in LOSSY_EXTS
-
         # 1) 원본 정보 조회 — 원본이 48,000Hz 면 마스터도 48,000Hz 유지, 그 외 44,100Hz
-        stream, duration = probe(src)
+        stream, _ = probe(src)
         src_sr = int(stream.get("sample_rate") or 0)
         sr_master = 48000 if src_sr == 48000 else 44100
+        # 목록에 없는 확장자(.mp4·.webm)나 손실 코덱을 담은 .wav 도 잡도록 코덱까지 본다
+        codec = stream.get("codec_name") or ""
+        lossless = codec in LOSSLESS_CODECS or (codec.startswith("pcm_") and codec not in LOSSY_PCM)
+        src_lossy = src.suffix.lower() in LOSSY_EXTS or not lossless
 
         # 2) 마스터 보관본 (24-bit PCM WAV, 노이즈 제거 미적용)
         master = master_dir / f"{args.speaker}_master.wav"
         make_master(src, master, sr_master)
 
         # 3) 무음 기준 분할 계획
+        # 원본 길이는 추정값일 수 있어(.aac, 헤더 없는 VBR .mp3) 마스터에서 다시 잰다
+        _, duration = probe(master)
         silences = detect_silences(master, args.noise_db, args.min_silence, duration)
         cuts = apply_padding(plan_cuts(silences, duration), duration, args.pad_sec)
 

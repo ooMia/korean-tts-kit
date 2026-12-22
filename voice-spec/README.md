@@ -76,10 +76,10 @@ python3 voice-spec/scripts/prepare_and_split.py \
 ```
 
 - 출력: `dataset/master/speaker_01_master.wav`, `dataset/train/`, `dataset/review/`, `dataset/metadata.csv`.
-- 같은 `--out-dir` 에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 파일을 쓰기 전에 종료 코드 2 로 멈춘다. 검수한 전사문을 보존하려면 새 `--out-dir` 을 쓰고, 정말 덮어쓸 때만 `--overwrite` 를 명시한다.
+- 같은 `--out-dir` 에 기존 데이터셋(`metadata.csv` 또는 `master/`·`train/`·`review/` 안의 파일)이 있으면 파일을 쓰기 전에 종료 코드 2 로 멈춘다. 검수한 전사문을 보존하려면 새 `--out-dir` 을 쓰고, 정말 덮어쓸 때만 `--overwrite` 를 명시한다. `--overwrite` 는 줄어든 구간의 이전 WAV를 지우지 않으므로 다시 나눌 때는 새 폴더가 안전하다.
 - 원본이 48,000Hz 면 마스터를 48,000Hz 로 유지하고, 그 외에는 44,100Hz 로 만든다.
 - `silencedetect=noise=-35dB:d=0.45` 로 무음을 찾아 발화 구간을 나누고, 각 경계를 `--pad-sec`(기본 0.1초)만큼 앞뒤로 넓혀 약한 첫 자음·끝음을 보존한다(파일 범위 `[0, 길이]` 와 인접 구간 경계에서 멈춤, `--pad-sec 0` 이면 무음 경계에서 바로 자름). 3.0–10.0초 구간은 `train/`, 범위 밖은 `review/` 로 둔다.
-- `.mp3`·`.m4a`·`.aac`·`.ogg`·`.opus`·`.wma` 같은 손실 압축 원본이면 `metadata.csv` 의 `source_lossy` 가 `YES` 로 기록된다. 마스터는 손실 원본이라도 무압축 PCM WAV 로 보관하며, 노이즈 제거 필터는 적용하지 않는다.
+- `.mp3`·`.m4a`·`.aac`·`.ogg`·`.opus`·`.wma` 이거나 코덱이 손실 압축(`.webm`·`.mp4`·mu-law `.wav` 포함)인 원본이면 `metadata.csv` 의 `source_lossy` 가 `YES` 로 기록된다. 마스터는 손실 원본이라도 무압축 PCM WAV 로 보관하며, 노이즈 제거 필터는 적용하지 않는다.
 - `review/` 로 간 구간은 자동으로 버리지 않는다. 무음 기준을 바꿔 다시 자르거나 병합·폐기할지 사람이 판단한다.
 
 ### 2. 전사(text) 채우기
@@ -132,7 +132,7 @@ SUMMARY: total=2, pass=1, rework=1
 python3 voice-spec/scripts/test_tts_voice_spec.py -v
 ```
 
-합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존, 지수 표기 무음 시각(`6.80272e-05`) 파싱과 맨 앞 3샘플 클릭 입력의 4초 구간 분할, `--pad-sec` 기본값·0 끄기·경계 클램핑, `--lang` 과 `--expected-lang` 일치 검증.
+합성 44.1kHz/48kHz 오디오를 `/tmp` 아래에 만들고 다음을 확인한다: 무손실 정상 통과, 48kHz 원본의 마스터 48kHz 유지, 3초 미만·10초 초과 구간 `review/` 격리, 대본 누락·손실 원본·형식/파일명/길이 위반 REWORK 판정, 기존 검수 전사문이 든 데이터셋의 재실행 거부와 기존 바이트 보존, 지수 표기 무음 시각(`6.80272e-05`) 파싱과 맨 앞 3샘플 클릭 입력의 4초 구간 분할, `--pad-sec` 기본값·0 끄기·경계 클램핑, `--lang` 과 `--expected-lang` 일치 검증, 길이가 추정값인 `.aac`·VBR `.mp3` 의 마지막 발화 보존, 확장자와 무관한 손실 코덱 판정, UTF-8이 아닌 태그가 든 원본, `--overwrite` 뒤 남은 이전 음성 거부.
 
 ### 6. 마스터 보관과 오프사이트 백업
 
