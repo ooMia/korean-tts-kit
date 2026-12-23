@@ -13,7 +13,7 @@
   405 메서드 불일치       413 본문이 너무 큼   502 엔진 장애
 
 사용 예:
-  TTS_CONTROLLER_TOKEN=... python3 controller/app.py --host 127.0.0.1 --port 8000 \\
+  TTS_CONTROLLER_TOKEN=... python3 -m controller.app --host 127.0.0.1 --port 8000 \\
       --gpt-sovits-url http://127.0.0.1:9880 --refs-dir data/refs
 
 종료 코드: 0 정상, 2 사용법·설정 오류
