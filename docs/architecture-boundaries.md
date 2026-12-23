@@ -170,7 +170,7 @@ data/refs/
 `--gpt-sovits-url` 만 바꾸면 된다. 컨트롤러·UI 코드는 바뀌지 않는다.
 
 ```text
-python3 controller/app.py --host 127.0.0.1 --port 8000 \
+python3 -m controller.app --host 127.0.0.1 --port 8000 \
     --gpt-sovits-url http://127.0.0.1:9880 --refs-dir data/refs
 ```
 
