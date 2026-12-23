@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>선형 파이프라인 스튜디오 — 한국어 TTS·VC (로컬)</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --text: #1c2430;
+    --muted: #5d6b7a;
+    --line: #dbe2ea;
+    --accent: #2457d6;
+    --accent-soft: #e8efff;
+    --good: #157347;
+    --good-soft: #e3f5ea;
+    --warn: #9a6700;
+    --warn-soft: #fff5d6;
+    --bad: #b42318;
+    --bad-soft: #fde8e6;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); line-height: 1.55; font-size: 15px; }
+  button, input, select { font: inherit; }
+  code, .mono, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 56px; }
+  header.hero { padding: 6px 2px 14px; }
+  header.hero h1 { margin: 0 0 6px; font-size: 1.55rem; letter-spacing: -0.02em; }
+  header.hero p { margin: 0; color: var(--muted); }
+  .banner {
+    margin: 0 0 14px; padding: 11px 14px; border: 1px solid #c9d8f7;
+    background: var(--accent-soft); border-radius: var(--radius); font-size: 0.88rem;
+  }
+  .banner code { background: rgba(255,255,255,0.75); padding: 1px 5px; border-radius: 5px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 18px; min-width: 0; margin: 0 0 14px;
+  }
+  .card h2 { margin: 0 0 4px; font-size: 1.08rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card .sub { margin: 0 0 10px; color: var(--muted); font-size: 0.88rem; }
+  .step {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px;
+    padding: 0 6px; border-radius: 13px; background: var(--accent); color: #fff; font-size: 0.8rem; font-weight: 700; flex: 0 0 auto;
+  }
+  .step.opt { background: #6b7a90; }
+  .opt-tag { font-size: 0.74rem; font-weight: 700; color: #455263; background: #eef2f6; border: 1px solid #d9e0e8; border-radius: 999px; padding: 2px 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row.between { justify-content: space-between; }
+  .grow { flex: 1 1 auto; min-width: 0; }
+  button {
+    border: 1px solid var(--line); background: #fff; color: var(--text); border-radius: 10px;
+    padding: 9px 13px; cursor: pointer; font-weight: 600;
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  }
+  button:hover:not(:disabled) { background: #f3f6fb; border-color: #c5d0de; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1c46b3; border-color: #1c46b3; }
+  button.ghost { background: transparent; }
+  button.small { padding: 5px 9px; font-size: 0.82rem; border-radius: 8px; }
+  button.active { background: var(--warn-soft); border-color: #f0d58a; color: var(--warn); }
+  input[type="text"], input[type="number"], select {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; color: var(--text);
+    min-width: 0; max-width: 100%;
+  }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus, button:focus-visible, summary:focus-visible {
+    outline: 2px solid #8fb0ff; outline-offset: 1px;
+  }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.86rem; font-weight: 600; color: #344255; cursor: pointer; }
+  label.check input:disabled { cursor: not-allowed; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 11px;
+    font-size: 0.8rem; font-weight: 700; border: 1px solid transparent; white-space: nowrap;
+  }
+  .badge.ok, .badge.gate-done { background: var(--good-soft); color: var(--good); border-color: #b8e2c9; }
+  .badge.warn, .badge.gate-skipped { background: var(--warn-soft); color: var(--warn); border-color: #f0d58a; }
+  .badge.bad { background: var(--bad-soft); color: var(--bad); border-color: #f5b9b3; }
+  .badge.neutral, .badge.gate-unmet { background: #eef2f6; color: #455263; border-color: #d9e0e8; }
+  .badge.gate-ready { background: var(--accent-soft); color: var(--accent); border-color: #c9d8f7; }
+  .hint { color: var(--muted); font-size: 0.84rem; }
+  .hint code, .stage-note code, .sub code { background: #f1f4f9; padding: 1px 5px; border-radius: 5px; font-size: 0.84em; }
+  .stage-note { margin: 8px 0 4px; }
+  .stage-flow {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 2px 14px;
+    font-weight: 800; color: #344255; font-size: 0.95rem;
+  }
+  .stage-flow .sep { color: #93a1b3; }
+  .stage-flow .opt-mini { font-weight: 600; font-size: 0.78rem; color: var(--muted); }
+  details.opt-stage { padding: 0; }
+  details.opt-stage > summary {
+    list-style: none; cursor: pointer; padding: 14px 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-size: 1.03rem; font-weight: 700;
+  }
+  details.opt-stage > summary::-webkit-details-marker { display: none; }
+  details.opt-stage > summary::before { content: "▸"; color: var(--muted); font-size: 0.9rem; }
+  details.opt-stage[open] > summary::before { content: "▾"; }
+  details.opt-stage[open] > summary { border-bottom: 1px solid var(--line); }
+  details.opt-stage .details-body { padding: 14px 18px 18px; }
+  .gate-badge { margin-left: 2px; }
+  .table-wrap { overflow-x: auto; margin-top: 6px; }
+  table.res { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  table.res th, table.res td { border-bottom: 1px solid var(--line); padding: 6px 6px; text-align: left; vertical-align: top; }
+  table.res th { color: var(--muted); font-weight: 700; font-size: 0.74rem; white-space: nowrap; }
+  table.res td { word-break: break-word; }
+  .empty-cell { color: var(--muted); text-align: center !important; padding: 12px !important; }
+  .chip {
+    display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 0.76rem; font-weight: 700;
+    background: #eef2f6; color: #344255; border: 1px solid #d9e0e8; white-space: nowrap;
+  }
+  .chip.role-me { background: #e8efff; color: #1c46b3; border-color: #c9d8f7; }
+  .chip.role-base { background: #eef2f6; color: #455263; }
+  .chip.role-tuned { background: #e3f5ea; color: #157347; border-color: #b8e2c9; }
+  .chip.role-anchor_3k5, .chip.role-anchor_7k { background: #fff5d6; color: #9a6700; border-color: #f0d58a; }
+  .panel { border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 0.86rem; border: 1px solid var(--line); background: #fff; }
+  .panel.error { background: var(--bad-soft); border-color: #f5b9b3; color: #7a1a12; }
+  .panel.warn { background: var(--warn-soft); border-color: #f0d58a; color: #5c4100; }
+  .panel ul { margin: 6px 0 0; padding-left: 18px; }
+  .panel li { margin: 2px 0; }
+  .builder { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: #f7f9fc; }
+  .cmd-preview {
+    margin: 10px 0 6px; padding: 12px; border-radius: 10px; background: #0f172a; color: #e2ecff;
+    font-size: 0.78rem; line-height: 1.5; overflow-x: auto; white-space: pre; border: 1px solid #0f172a;
+  }
+  .bridge-box { margin-top: 12px; padding: 12px; border: 1px dashed var(--line); border-radius: 11px; background: #fbfcfe; }
+  .bridge-box input[type="text"] { flex: 1 1 260px; }
+  .prompt-table { margin-top: 4px; }
+  .inline-link { color: var(--accent); font-weight: 700; text-decoration: none; }
+  .inline-link:hover { text-decoration: underline; }
+  footer { margin-top: 22px; color: var(--muted); font-size: 0.8rem; text-align: center; }
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: #101828; color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-size: 0.88rem; z-index: 50; max-width: min(92vw, 560px); box-shadow: var(--shadow);
+  }
+  .toast[hidden] { display: none; }
+  [hidden] { display: none !important; }
+  @media (max-width: 720px) {
+    .wrap { padding: 14px 10px 40px; }
+    .card, details.opt-stage .details-body { padding: 14px; }
+    details.opt-stage > summary { padding: 12px 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <h1>🧭 선형 파이프라인 스튜디오</h1>
+    <p>한국어 TTS·VC 준비를 <strong>0 → 1 → 2 → 3 → 4 → 5</strong> 순서로 잇는 로컬 허브입니다. 선택 단계 <code>0-1</code>·<code>0-2</code>는 접힌 채로 두고 필요할 때 펼치거나 <strong>Skip</strong> 합니다. 모든 상태는 <code>pipeline_bundle.json</code> 하나로 오가고, 외부 CDN·서버 없이 <code>file://</code>에서 동작합니다.</p>
+  </header>
+
+  <div class="banner">
+    단계는 <strong>0 → 1 → 2 → 3 → 4 → 5</strong> 선형 흐름입니다. 단계마다 <strong>Entry Gate</strong>(준비됨 · 미충족 · 건너뜀 · 완료)와 <strong>Import JSON / Export JSON / Skip</strong>이 있습니다. Machine A에서 <strong>단계 2</strong>를 Export해 Machine B의 <strong>단계 3</strong>으로 Import하면 됩니다. 명령은 <strong>드라이런 미리보기</strong>일 뿐, 이 페이지는 아무것도 실행하지 않습니다.
+  </div>
+
+  <div class="card" id="toolbarCard">
+    <div class="row">
+      <button id="demoBtn" class="primary">데모 번들 불러오기</button>
+      <button id="openBundleBtn">번들 JSON 열기</button>
+      <button id="exportBundleBtn">번들 JSON 내려받기</button>
+      <button id="resetBtn" class="ghost">초기화</button>
+      <input type="file" id="bundleFileInput" accept=".json,application/json" hidden>
+    </div>
+    <div class="row between" style="margin-top:10px">
+      <span id="bundleStats" class="hint">불러온 번들이 없습니다. <strong>데모 번들 불러오기</strong>로 모든 게이트와 Import/Export/Skip을 바로 시험해 보세요.</span>
+      <span id="validationBadge" class="badge neutral">대기</span>
+    </div>
+  </div>
+
+  <div id="errorPanel" class="panel error" hidden>
+    <strong>번들 검증 오류</strong>
+    <ul id="errorList"></ul>
+  </div>
+  <div id="warnPanel" class="panel warn" hidden>
+    <strong>번들 검증 경고</strong>
+    <ul id="warnList"></ul>
+  </div>
+
+  <div class="stage-flow" aria-label="선형 흐름">
+    <span>0</span><span class="sep">→</span><span>1</span><span class="sep">→</span><span>2</span><span class="sep">→</span><span>3</span><span class="sep">→</span><span>4</span><span class="sep">→</span><span>5</span>
+    <span class="opt-mini">(0-1 · 0-2 선택 모듈은 0과 1 사이에 접혀 있음)</span>
+  </div>
+
+  <!-- 0 -->
+  <section class="card stage" id="stage-0" data-stage-card="0">
+    <h2><span class="step">0</span> 대본 준비 <span class="badge gate-badge neutral" data-gate-badge="0">—</span></h2>
+    <p class="sub"><code>pipeline/scripts/prepare_prompts.py</code> 로 녹음할 대본 <code>prompts.jsonl</code>·<code>prompts.tsv</code>를 만듭니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="0">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="0">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="0">Skip</button>
+      <input type="file" class="import-input" data-import-input="0" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint stage-note">예: <code>python pipeline/scripts/prepare_prompts.py --input data/zeroth/train_data_01 --out-dir data/prompts --target-count 50 --seed 42</code></p>
+    <h3>프롬프트</h3>
+    <div class="table-wrap prompt-table" data-prompts="0"></div>
+    <h3>관련 아티팩트</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="0">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 0-1 optional -->
+  <details class="card opt-stage" id="stage-0-1" data-stage-card="0-1">
+    <summary>
+      <span class="step opt">0-1</span> 슬라이싱 · 노이즈 제거 <span class="opt-tag">선택 · UVR5</span>
+      <span class="badge gate-badge neutral" data-gate-badge="0-1">—</span>
+    </summary>
+    <div class="details-body">
+      <p class="sub">긴 녹음을 자르거나 배경 잡음을 줄일 때만 씁니다(예: GPT-SoVITS WebUI의 UVR5 탭). <strong>직접 3–10초씩 녹음했다면 그냥 Skip</strong> 하세요. 0-1은 삭제된 단계가 아니라 접혀 있는 선택 모듈입니다.</p>
+      <div class="row">
+        <button class="small stage-btn" data-action="import" data-stage="0-1">Import JSON</button>
+        <button class="small stage-btn" data-action="export" data-stage="0-1">Export JSON</button>
+        <button class="small stage-btn" data-action="skip" data-stage="0-1">Skip</button>
+        <input type="file" class="import-input" data-import-input="0-1" accept=".json,application/json" hidden>
+      </div>
+      <p class="hint stage-note">직접 녹음 경로(녹음기 → 단계 1)는 이 단계를 <strong>건너뜀</strong>으로 둡니다. UVR5 처리를 했다면 처리된 파일을 이 단계의 아티팩트(<code>source_stage: "0-1"</code>)로 남깁니다.</p>
+      <h3>관련 아티팩트</h3>
+      <div class="table-wrap">
+        <table class="res artifact-table" data-table="0-1">
+          <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+
+  <!-- 0-2 optional -->
+  <details class="card opt-stage" id="stage-0-2" data-stage-card="0-2">
+    <summary>
+      <span class="step opt">0-2</span> ASR 전사 · 교정 <span class="opt-tag">선택 · Whisper</span>
+      <span class="badge gate-badge neutral" data-gate-badge="0-2">—</span>
+    </summary>
+    <div class="details-body">
+      <p class="sub">대본과 다르게 읽은 녹음을 찾을 때만 씁니다. Whisper(<code>faster-whisper</code>)로 받아 적고 오류율이 높은 문장을 다시 녹음합니다. <strong>필요 없다면 Skip</strong> 하세요.</p>
+      <div class="row">
+        <button class="small stage-btn" data-action="import" data-stage="0-2">Import JSON</button>
+        <button class="small stage-btn" data-action="export" data-stage="0-2">Export JSON</button>
+        <button class="small stage-btn" data-action="skip" data-stage="0-2">Skip</button>
+        <input type="file" class="import-input" data-import-input="0-2" accept=".json,application/json" hidden>
+      </div>
+      <p class="hint stage-note">예: <code>python pipeline/scripts/eval_tts.py transcribe --wav-dir data/recordings --sentences data/prompts/prompts.tsv</code> → <code>python pipeline/scripts/eval_tts.py report --system rec=data/recordings --sentences data/prompts/prompts.tsv --worst 10</code>. 전사는 학습 대본으로 쓰지 않고 확인용입니다.</p>
+      <h3>관련 아티팩트</h3>
+      <div class="table-wrap">
+        <table class="res artifact-table" data-table="0-2">
+          <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+
+  <!-- 1 -->
+  <section class="card stage" id="stage-1" data-stage-card="1">
+    <h2><span class="step">1</span> 녹음 · 불량 검증 <span class="badge gate-badge neutral" data-gate-badge="1">—</span></h2>
+    <p class="sub">브라우저 녹음기(독립 탭)로 녹음하고 WAV·<code>recordings.jsonl</code>을 저장합니다. 지금은 <a class="inline-link" href="../recorder/recorder/index.html" target="_blank" rel="noopener">녹음기 열기 (독립 탭)</a>로 연결하며, PR #5에서 한 진입점으로 묶을 예정입니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="1">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="1">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="1">Skip</button>
+      <input type="file" class="import-input" data-import-input="1" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint stage-note">녹음 후 번들에 넣기: <code>python studio/scripts/bundle_cli.py import-recordings --bundle pipeline_bundle.json --recordings data/recordings/recordings.jsonl --media-dir data/recordings --split-ratio 0.1 --seed 42</code></p>
+    <h3>관련 아티팩트</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="1">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="card stage" id="stage-2" data-stage-card="2">
+    <h2><span class="step">2</span> 매니페스트 · 누수 방지 분할 <span class="badge gate-badge neutral" data-gate-badge="2">—</span> <span class="opt-tag">Machine A Export 지점</span></h2>
+    <p class="sub"><code>pipeline/scripts/build_dataset_manifest.py</code> 로 학습 목록과 train/val 분할을 만들고, 같은 <code>group_id</code>가 train과 val에 동시에 들어가지 않는지 검증합니다. <strong>Machine A</strong>는 여기서 <strong>Export JSON</strong>으로 단계 2 결과를 넘깁니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="2">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="2">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="2">Skip</button>
+      <input type="file" class="import-input" data-import-input="2" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint stage-note">CLI: <code>python studio/scripts/bundle_cli.py export-stage --bundle pipeline_bundle.json --stage 2 --out stage2_export.json</code> · 분할은 <code>import-recordings --split-ratio 0.1 --seed 42</code> 또는 <code>add --split train|val</code> 로 지정합니다.</p>
+    <h3>관련 아티팩트 (role=me)</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="2">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="card stage" id="stage-3" data-stage-card="3">
+    <h2><span class="step">3</span> 포맷 · 학습 (1A/1B) <span class="badge gate-badge neutral" data-gate-badge="3">—</span> <span class="opt-tag">Machine B Import 지점</span></h2>
+    <p class="sub">GPT-SoVITS WebUI에서 1A 데이터 포맷팅 → 1B 미세조정을 합니다. <strong>Machine B</strong>는 Machine A의 단계 2 Export를 여기서 <strong>Import JSON</strong>합니다. 아래는 8GB VRAM 안전 기본값(<code>batch_size=1</code>, <code>is_half=true</code>)을 넣은 <strong>드라이런 명령 미리보기</strong>입니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="3">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="3">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="3">Skip</button>
+      <input type="file" class="import-input" data-import-input="3" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint stage-note">CLI: <code>python studio/scripts/bundle_cli.py merge --base machine_b.json --add stage2_export.json</code> → <code>plan-commands --bundle machine_b.json</code></p>
+    <div class="builder">
+      <div class="row">
+        <label class="field">실행 환경
+          <select id="optRuntime">
+            <option value="docker" selected>Docker (GPT-SoVITS-CU128)</option>
+            <option value="windows">Windows 통합 패키지</option>
+          </select>
+        </label>
+        <label class="field">batch_size (8GB 안전 기본값 1)
+          <input type="number" id="optBatch" value="1" min="1" max="8" step="1">
+        </label>
+        <label class="check"><input type="checkbox" id="optIsHalf" checked> is_half=true (fp16)</label>
+        <button class="small" data-copy-plan="3">명령 복사</button>
+      </div>
+      <pre class="cmd-preview" data-cmd-preview="3"></pre>
+      <p class="hint">이 미리보기는 명령 문자열만 만듭니다. 실제 학습은 GPT-SoVITS WebUI(또는 통합 패키지)에서 직접 실행하세요.</p>
+    </div>
+    <h3>관련 아티팩트</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="3">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="card stage" id="stage-4" data-stage-card="4">
+    <h2><span class="step">4</span> 기준선 · 합성 (1C / <code>api_v2.py</code>) <span class="badge gate-badge neutral" data-gate-badge="4">—</span></h2>
+    <p class="sub">GPT-SoVITS <code>api_v2.py</code>를 켜고 <code>pipeline/scripts/eval_tts.py synth</code>로 고정 문장 30개를 합성합니다. 명령은 드라이런 미리보기이며, 선택적인 브리지 상태 확인은 <code>file://</code>에서 기본으로 꺼 둡니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="4">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="4">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="4">Skip</button>
+      <input type="file" class="import-input" data-import-input="4" accept=".json,application/json" hidden>
+    </div>
+    <div class="builder">
+      <div class="row">
+        <button class="small" data-copy-plan="4">명령 복사</button>
+      </div>
+      <pre class="cmd-preview" data-cmd-preview="4"></pre>
+    </div>
+    <div class="bridge-box">
+      <label class="check"><input type="checkbox" id="bridgeEnable"> 브리지 상태 확인 사용 (기본 끔)</label>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="bridgeUrl" value="http://127.0.0.1:8765/health" aria-label="브리지 상태 URL">
+        <button class="small" id="bridgeCheckBtn" disabled>상태 확인</button>
+      </div>
+      <p class="hint" id="bridgeHint" style="margin:6px 0 0"></p>
+      <pre class="cmd-preview" id="bridgeResult" hidden></pre>
+    </div>
+    <h3>관련 아티팩트</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="4">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="card stage" id="stage-5" data-stage-card="5">
+    <h2><span class="step">5</span> 블라인드 평가 <span class="badge gate-badge neutral" data-gate-badge="5">—</span></h2>
+    <p class="sub">MUSHRA(3.5 kHz·7 kHz 앵커)와 블라인드 튜링 AB/2AFC로 사람 녹음(<code>me</code>)과 TTS를 비교합니다. 지금은 <a class="inline-link" href="../eval-ui/index.html" target="_blank" rel="noopener">평가 UI 열기 (독립 탭)</a>로 연결하며, PR #5에서 한 진입점으로 묶을 예정입니다. 앵커 아티팩트는 role <code>anchor_3k5</code>·<code>anchor_7k</code>로 이 단계에 남깁니다.</p>
+    <div class="row">
+      <button class="small stage-btn" data-action="import" data-stage="5">Import JSON</button>
+      <button class="small stage-btn" data-action="export" data-stage="5">Export JSON</button>
+      <button class="small stage-btn" data-action="skip" data-stage="5">Skip</button>
+      <input type="file" class="import-input" data-import-input="5" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint stage-note">평가 세트 준비: <code>python eval-ui/scripts/prepare_eval_set.py --system me=data/eval/me --system base=data/eval/base --system tuned=data/eval/tuned --sentences pipeline/scripts/eval_sentences_ko.tsv --out data/eval/eval_manifest.json --generate-anchors</code></p>
+    <h3>관련 아티팩트</h3>
+    <div class="table-wrap">
+      <table class="res artifact-table" data-table="5">
+        <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="allArtifactsCard">
+    <h2>전체 아티팩트 · 관계</h2>
+    <p class="sub">불러온 번들에 들어 있는 모든 아티팩트입니다. <code>parent_id</code>로 유래(예: 재녹음 take, 합성에 쓴 참조 녹음)를 잇고, <code>group_id</code>로 train/val 누수를 막습니다.</p>
+    <div class="table-wrap">
+      <table class="res artifact-table" id="allTable">
+        <thead><tr><th>stage</th><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>외부 CDN·npm·서버 없음 · 음성·전사문은 저장소에 넣지 않습니다 · <code>studio/index.html</code> 단일 파일</footer>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+/* CORE_START */
+const BUNDLE_FORMAT = "korean-tts-kit-pipeline-bundle";
+const BUNDLE_VERSION = 1;
+const STAGES = ["0", "0-1", "0-2", "1", "2", "3", "4", "5"];
+const ROLES = ["me", "base", "tuned", "anchor_3k5", "anchor_7k"];
+const STATUSES = ["pending", "accepted", "rejected", "verified"];
+const SPLITS = ["train", "val"];
+const USABLE_STATUSES = ["accepted", "verified"];
+const GATE_LABELS = { ready: "준비됨", unmet: "미충족", skipped: "건너뜀", done: "완료" };
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+function isInt(v) { return typeof v === "number" && isFinite(v) && Math.floor(v) === v; }
+function isNumber(v) { return typeof v === "number" && isFinite(v); }
+function nonEmptyString(v) { return typeof v === "string" && v.trim().length > 0; }
+function makeArtifactId(promptId, take, role) { return role + ":" + promptId + ":t" + take; }
+function defaultGroupId(promptId) { return "g-" + promptId; }
+function cloneJson(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+function newEmptyBundle(label, nowIso) {
+  const ts = nowIso || "1970-01-01T00:00:00Z";
+  const stages = {};
+  STAGES.forEach(s => { stages[s] = { skipped: false, completed: false }; });
+  return {
+    format: BUNDLE_FORMAT, version: BUNDLE_VERSION, created_at: ts, updated_at: ts,
+    label: label || "", prompts: [], stages: stages, artifacts: []
+  };
+}
+
+function validateBundle(bundle) {
+  const errors = [];
+  const warnings = [];
+  const err = (code, message, extra) => { errors.push(Object.assign({ code: code, message: message }, extra || {})); };
+  const warn = (code, message, extra) => { warnings.push(Object.assign({ code: code, message: message }, extra || {})); };
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
+    err("invalid_bundle", "번들은 JSON 객체여야 합니다.");
+    return { valid: false, errors: errors, warnings: warnings };
+  }
+  if (bundle.format !== BUNDLE_FORMAT) err("invalid_format", "format 이 " + BUNDLE_FORMAT + " 이어야 합니다: " + JSON.stringify(bundle.format));
+  if (!(isInt(bundle.version) && bundle.version === BUNDLE_VERSION)) err("invalid_version", "version 이 1 이어야 합니다: " + JSON.stringify(bundle.version));
+
+  const prompts = Array.isArray(bundle.prompts) ? bundle.prompts : [];
+  if (bundle.prompts !== undefined && bundle.prompts !== null && !Array.isArray(bundle.prompts)) err("invalid_prompts", "prompts 는 배열이어야 합니다.");
+  const promptIds = {};
+  prompts.forEach((p, i) => {
+    if (!p || typeof p !== "object" || Array.isArray(p)) { err("invalid_prompt", "prompts[" + i + "] 는 객체여야 합니다.", { index: i }); return; }
+    if (!nonEmptyString(p.prompt_id)) { err("invalid_prompt", "prompts[" + i + "].prompt_id 가 비어 있습니다.", { index: i }); return; }
+    if (promptIds[p.prompt_id]) err("duplicate_prompt", "prompt_id 가 중복됩니다: " + p.prompt_id, { prompt_id: p.prompt_id });
+    promptIds[p.prompt_id] = true;
+    ["text", "license", "group_id", "note"].forEach(k => {
+      if (p[k] !== undefined && p[k] !== null && typeof p[k] !== "string") err("invalid_prompt", "prompts[" + i + "]." + k + " 는 문자열이어야 합니다.", { index: i });
+    });
+  });
+
+  const stages = (bundle.stages && typeof bundle.stages === "object" && !Array.isArray(bundle.stages)) ? bundle.stages : {};
+  if (bundle.stages !== undefined && bundle.stages !== null && (typeof bundle.stages !== "object" || Array.isArray(bundle.stages))) err("invalid_stages", "stages 는 객체여야 합니다.");
+  Object.keys(stages).forEach(key => {
+    if (STAGES.indexOf(key) < 0) { err("invalid_stage", "알 수 없는 단계 id 입니다: " + key, { stage: key }); return; }
+    const st = stages[key];
+    if (!st || typeof st !== "object" || Array.isArray(st)) { err("invalid_stage_state", "stages[" + key + "] 는 객체여야 합니다.", { stage: key }); return; }
+    ["skipped", "completed"].forEach(flag => {
+      if (flag in st && typeof st[flag] !== "boolean") err("invalid_stage_state", "stages[" + key + "]." + flag + " 는 true/false 여야 합니다.", { stage: key });
+    });
+  });
+
+  const artifacts = Array.isArray(bundle.artifacts) ? bundle.artifacts : [];
+  if (bundle.artifacts !== undefined && bundle.artifacts !== null && !Array.isArray(bundle.artifacts)) err("invalid_artifacts", "artifacts 는 배열이어야 합니다.");
+  const ids = {};
+  const keys = {};
+  artifacts.forEach((a, i) => {
+    if (!a || typeof a !== "object" || Array.isArray(a)) { err("invalid_artifact", "artifacts[" + i + "] 는 객체여야 합니다.", { index: i }); return; }
+    const label = "artifacts[" + i + "]";
+    if (!nonEmptyString(a.id)) err("missing_field", label + ".id 가 비어 있습니다.", { index: i, field: "id" });
+    else if (/\s/.test(a.id)) err("invalid_id", label + ".id 에 공백이 있습니다: " + a.id, { index: i, id: a.id });
+    else if (ids[a.id] !== undefined) err("duplicate_id", "아티팩트 id 가 중복됩니다: " + a.id, { index: i, id: a.id });
+    else ids[a.id] = i;
+
+    if (!nonEmptyString(a.prompt_id)) err("missing_field", label + ".prompt_id 가 비어 있습니다.", { index: i, field: "prompt_id" });
+    if (!(isInt(a.take) && a.take >= 1)) err("invalid_take", label + ".take 는 1 이상의 정수여야 합니다: " + JSON.stringify(a.take), { index: i });
+    if (ROLES.indexOf(a.role) < 0) err("invalid_role", label + ".role 이 허용 목록 밖입니다: " + JSON.stringify(a.role), { index: i, role: a.role });
+    if (!nonEmptyString(a.speaker_id)) err("missing_field", label + ".speaker_id 가 비어 있습니다.", { index: i, field: "speaker_id" });
+    if (!nonEmptyString(a.group_id)) err("missing_field", label + ".group_id 가 비어 있습니다.", { index: i, field: "group_id" });
+    if (STAGES.indexOf(a.source_stage) < 0) err("invalid_source_stage", label + ".source_stage 가 허용 목록 밖입니다: " + JSON.stringify(a.source_stage), { index: i, source_stage: a.source_stage });
+    if (STATUSES.indexOf(a.status) < 0) err("invalid_status", label + ".status 가 허용 목록 밖입니다: " + JSON.stringify(a.status), { index: i, status: a.status });
+
+    if (a.sha256 !== undefined && a.sha256 !== null && a.sha256 !== "") {
+      if (typeof a.sha256 !== "string" || !SHA256_RE.test(a.sha256)) err("invalid_sha256", label + ".sha256 는 64자리 소문자 hex 여야 합니다.", { index: i });
+    } else if (USABLE_STATUSES.indexOf(a.status) >= 0) {
+      warn("missing_sha256", label + " (" + a.id + ") 에 sha256 이 없습니다(메타데이터 전용).", { index: i, id: a.id });
+    }
+    if (a.split !== undefined && a.split !== null && a.split !== "") {
+      if (SPLITS.indexOf(a.split) < 0) err("invalid_split", label + ".split 은 train/val 이어야 합니다: " + JSON.stringify(a.split), { index: i });
+    }
+    if (a.parent_id !== undefined && a.parent_id !== null && a.parent_id !== "") {
+      if (!nonEmptyString(a.parent_id)) err("invalid_parent", label + ".parent_id 형식이 잘못되었습니다.", { index: i });
+    }
+    ["duration_sec", "sample_rate", "channels"].forEach(k => {
+      if (a[k] !== undefined && a[k] !== null && !isNumber(a[k])) err("invalid_field", label + "." + k + " 는 숫자여야 합니다.", { index: i, field: k });
+    });
+    ["path", "text", "license", "purpose", "note"].forEach(k => {
+      if (a[k] !== undefined && a[k] !== null && typeof a[k] !== "string") err("invalid_field", label + "." + k + " 는 문자열이어야 합니다.", { index: i, field: k });
+    });
+    if (nonEmptyString(a.prompt_id) && isInt(a.take) && ROLES.indexOf(a.role) >= 0) {
+      const key = a.prompt_id + "\u0000" + a.take + "\u0000" + a.role;
+      if (keys[key] !== undefined) err("duplicate_artifact", "(prompt_id, take, role) 이 중복됩니다: " + a.prompt_id + " / take " + a.take + " / " + a.role, { index: i, prompt_id: a.prompt_id, take: a.take, role: a.role });
+      else keys[key] = i;
+    }
+  });
+
+  const idToArt = {};
+  artifacts.forEach(a => { if (a && typeof a === "object" && nonEmptyString(a.id)) idToArt[a.id] = a; });
+  artifacts.forEach((a, i) => {
+    if (!a || typeof a !== "object") return;
+    const parent = a.parent_id;
+    if (!nonEmptyString(parent)) return;
+    if (parent === a.id) err("self_parent", "아티팩트 " + a.id + " 의 parent_id 가 자기 자신입니다.", { index: i, id: a.id });
+    else if (idToArt[parent] === undefined) err("broken_parent", "아티팩트 " + a.id + " 의 parent_id 를 찾을 수 없습니다: " + parent, { index: i, id: a.id, parent_id: parent });
+  });
+  Object.keys(idToArt).forEach(start => {
+    const seen = [];
+    let cur = start;
+    while (cur) {
+      if (seen.indexOf(cur) >= 0) { err("parent_cycle", "parent_id 사슬에 순환이 있습니다: " + seen.concat([cur]).join(" → "), { id: start }); break; }
+      seen.push(cur);
+      const art = idToArt[cur];
+      cur = art && nonEmptyString(art.parent_id) ? art.parent_id : null;
+    }
+  });
+
+  const groupSplits = {};
+  const promptSplits = {};
+  artifacts.forEach(a => {
+    if (!a || typeof a !== "object" || a.status === "rejected") return;
+    if (SPLITS.indexOf(a.split) < 0) return;
+    if (nonEmptyString(a.group_id)) { if (!groupSplits[a.group_id]) groupSplits[a.group_id] = {}; groupSplits[a.group_id][a.split] = true; }
+    if (nonEmptyString(a.prompt_id)) { if (!promptSplits[a.prompt_id]) promptSplits[a.prompt_id] = {}; promptSplits[a.prompt_id][a.split] = true; }
+  });
+  Object.keys(groupSplits).sort().forEach(gid => {
+    if (groupSplits[gid].train && groupSplits[gid].val) err("group_leakage", "group_id " + gid + " 가 train 과 val 에 모두 들어 있습니다.", { group_id: gid });
+  });
+  Object.keys(promptSplits).sort().forEach(pid => {
+    if (promptSplits[pid].train && promptSplits[pid].val) err("prompt_leakage", "prompt_id " + pid + " 가 train 과 val 에 모두 들어 있습니다.", { prompt_id: pid });
+  });
+
+  const promptCount = Object.keys(promptIds).length;
+  if (promptCount > 0) {
+    const referenced = {};
+    artifacts.forEach(a => { if (a && typeof a === "object" && nonEmptyString(a.prompt_id)) referenced[a.prompt_id] = true; });
+    Object.keys(referenced).sort().forEach(pid => {
+      if (!promptIds[pid]) warn("unknown_prompt", "아티팩트의 prompt_id " + pid + " 가 prompts 목록에 없습니다.", { prompt_id: pid });
+    });
+  }
+  return { valid: errors.length === 0, errors: errors, warnings: warnings };
+}
+
+function computeStageGates(bundle, validation) {
+  const gates = {};
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
+    STAGES.forEach(s => { gates[s] = { gate: "unmet", label: GATE_LABELS.unmet, skipped: false, done: false, entry: false }; });
+    return gates;
+  }
+  const val = (validation && typeof validation.valid === "boolean") ? validation : validateBundle(bundle);
+  const prompts = Array.isArray(bundle.prompts) ? bundle.prompts : [];
+  const arts = Array.isArray(bundle.artifacts) ? bundle.artifacts.filter(a => a && typeof a === "object") : [];
+  const states = (bundle.stages && typeof bundle.stages === "object" && !Array.isArray(bundle.stages)) ? bundle.stages : {};
+  const skipped = s => !!(states[s] && typeof states[s] === "object" && states[s].skipped);
+  const flagged = s => !!(states[s] && typeof states[s] === "object" && states[s].completed);
+  const usable = arts.filter(a => USABLE_STATUSES.indexOf(a.status) >= 0);
+  const hasSource = s => arts.some(a => a.source_stage === s);
+  const done = {
+    "0": prompts.length > 0 || hasSource("0"),
+    "0-1": hasSource("0-1"),
+    "0-2": hasSource("0-2"),
+    "1": usable.some(a => a.role === "me" && a.source_stage === "1"),
+    "2": !!val.valid && usable.some(a => a.role === "me" && SPLITS.indexOf(a.split) >= 0),
+    "3": hasSource("3"),
+    "4": usable.some(a => (a.role === "base" || a.role === "tuned") && a.source_stage === "4"),
+    "5": hasSource("5")
+  };
+  STAGES.forEach(s => { done[s] = !!(done[s] || flagged(s)); });
+  const passed = s => !!(done[s] || skipped(s));
+  const entry = {
+    "0": true, "0-1": passed("0"), "0-2": passed("0"), "1": passed("0"),
+    "2": passed("1"), "3": passed("2"), "4": passed("3"), "5": passed("4")
+  };
+  STAGES.forEach(s => {
+    let gate;
+    if (skipped(s)) gate = "skipped";
+    else if (done[s]) gate = "done";
+    else if (entry[s]) gate = "ready";
+    else gate = "unmet";
+    gates[s] = { gate: gate, label: GATE_LABELS[gate], skipped: skipped(s), done: done[s], entry: !!entry[s] };
+  });
+  return gates;
+}
+
+function buildStageExport(bundle, stage, nowIso) {
+  if (STAGES.indexOf(stage) < 0) throw new Error("알 수 없는 단계 id: " + stage);
+  const idx = STAGES.indexOf(stage);
+  const out = cloneJson(bundle);
+  out.format = BUNDLE_FORMAT;
+  out.version = BUNDLE_VERSION;
+  out.artifacts = (Array.isArray(bundle.artifacts) ? bundle.artifacts : [])
+    .filter(a => a && STAGES.indexOf(a.source_stage) >= 0 && STAGES.indexOf(a.source_stage) <= idx)
+    .map(a => cloneJson(a));
+  out.prompts = cloneJson(Array.isArray(bundle.prompts) ? bundle.prompts : []);
+  out.stages = cloneJson(bundle.stages || {});
+  const ts = nowIso || new Date().toISOString();
+  out.updated_at = ts;
+  out.export = { stage: stage, exported_at: ts, source_updated_at: bundle.updated_at || null };
+  return out;
+}
+
+function mergeBundles(baseBundle, incoming) {
+  const incomingVal = validateBundle(incoming);
+  if (!incomingVal.valid) {
+    return { ok: false, errors: incomingVal.errors, warnings: [], bundle: cloneJson(baseBundle || {}), added: 0, skipped: 0 };
+  }
+  const errors = [];
+  const merged = cloneJson(baseBundle && typeof baseBundle === "object" && !Array.isArray(baseBundle) ? baseBundle : newEmptyBundle("", new Date().toISOString()));
+  merged.format = BUNDLE_FORMAT; merged.version = BUNDLE_VERSION;
+  if (!Array.isArray(merged.prompts)) merged.prompts = [];
+  if (!Array.isArray(merged.artifacts)) merged.artifacts = [];
+  if (!merged.stages || typeof merged.stages !== "object" || Array.isArray(merged.stages)) merged.stages = {};
+  const promptMap = {};
+  merged.prompts.forEach(p => { if (p && typeof p === "object") promptMap[p.prompt_id] = p; });
+  (Array.isArray(incoming.prompts) ? incoming.prompts : []).forEach(p => {
+    if (!p || typeof p !== "object") return;
+    if (promptMap[p.prompt_id] !== undefined) {
+      if (JSON.stringify(promptMap[p.prompt_id]) !== JSON.stringify(p)) errors.push({ code: "prompt_conflict", message: "prompt_id " + p.prompt_id + " 의 내용이 서로 다릅니다.", prompt_id: p.prompt_id });
+    } else {
+      merged.prompts.push(cloneJson(p)); promptMap[p.prompt_id] = p;
+    }
+  });
+  const byKey = {};
+  const byId = {};
+  const keyOf = a => a.prompt_id + "\u0000" + a.take + "\u0000" + a.role;
+  merged.artifacts.forEach(a => {
+    if (!a || typeof a !== "object") return;
+    if (nonEmptyString(a.id)) byId[a.id] = a;
+    if (nonEmptyString(a.prompt_id) && isInt(a.take) && ROLES.indexOf(a.role) >= 0) byKey[keyOf(a)] = a;
+  });
+  let added = 0;
+  let skippedCount = 0;
+  (Array.isArray(incoming.artifacts) ? incoming.artifacts : []).forEach(a => {
+    if (!a || typeof a !== "object") { errors.push({ code: "invalid_artifact", message: "병합할 아티팩트가 객체가 아닙니다." }); return; }
+    const key = keyOf(a);
+    if (byKey[key] !== undefined) {
+      if (JSON.stringify(byKey[key]) === JSON.stringify(a)) skippedCount++;
+      else errors.push({ code: "artifact_conflict", message: "같은 (prompt_id, take, role) 아티팩트가 다른 내용입니다: " + a.prompt_id + "/" + a.take + "/" + a.role, prompt_id: a.prompt_id, take: a.take, role: a.role });
+      return;
+    }
+    if (byId[a.id] !== undefined) { errors.push({ code: "id_conflict", message: "아티팩트 id " + a.id + " 가 이미 다른 아티팩트에 쓰입니다.", id: a.id }); return; }
+    merged.artifacts.push(cloneJson(a)); byKey[key] = a; if (nonEmptyString(a.id)) byId[a.id] = a; added++;
+  });
+  const incStages = incoming.stages && typeof incoming.stages === "object" && !Array.isArray(incoming.stages) ? incoming.stages : {};
+  Object.keys(incStages).forEach(s => {
+    if (STAGES.indexOf(s) < 0) return;
+    const st = incStages[s];
+    if (!st || typeof st !== "object") return;
+    const cur = merged.stages[s] && typeof merged.stages[s] === "object" ? merged.stages[s] : { skipped: false, completed: false };
+    cur.skipped = !!(cur.skipped || st.skipped);
+    cur.completed = !!(cur.completed || st.completed);
+    merged.stages[s] = cur;
+  });
+  if (errors.length) return { ok: false, errors: errors, warnings: [], bundle: merged, added: added, skipped: skippedCount };
+  STAGES.forEach(s => { if (!merged.stages[s] || typeof merged.stages[s] !== "object") merged.stages[s] = { skipped: false, completed: false }; });
+  merged.updated_at = new Date().toISOString();
+  delete merged.export;
+  const val = validateBundle(merged);
+  if (!val.valid) return { ok: false, errors: val.errors, warnings: val.warnings, bundle: merged, added: added, skipped: skippedCount };
+  return { ok: true, errors: [], warnings: val.warnings, bundle: merged, added: added, skipped: skippedCount };
+}
+
+function buildCommandPlan(bundle, options) {
+  const o = options || {};
+  const runtime = o.runtime === "windows" ? "windows" : "docker";
+  const container = o.container || "GPT-SoVITS-CU128";
+  const batch = Math.max(1, parseInt(o.batchSize, 10) || 1);
+  const isHalf = o.isHalf !== false;
+  const half = isHalf ? "true" : "false";
+  const listPath = o.list || "data/manifests/gpt_sovits.list";
+  const apiPort = parseInt(o.apiPort, 10) || 9880;
+  const proj = "/workspace/GPT-SoVITS/korean-tts-kit";
+  let webuiCmd, apiCmd, buildCmd, synthCmd, transcribeCmd, reportCmd;
+  if (runtime === "docker") {
+    webuiCmd = "docker exec -it " + container + " python webui.py ko_KR";
+    apiCmd = "docker exec -it " + container + " python api_v2.py -a 0.0.0.0 -p " + apiPort;
+    buildCmd = "docker exec -it " + container + " python " + proj + "/pipeline/scripts/build_dataset_manifest.py --input " + proj + "/data/recordings/recordings.jsonl --gpt-sovits-list " + proj + "/" + listPath + " --cosyvoice-jsonl " + proj + "/data/manifests/cosyvoice_all.jsonl --split-dir " + proj + "/data/manifests/splits --val-ratio 0.1 --seed 42 --report " + proj + "/data/manifests/build_report.json";
+    synthCmd = "docker exec -it " + container + " python " + proj + "/pipeline/scripts/eval_tts.py synth --ref-audio " + proj + "/data/eval/ref.wav --ref-text \"참조 음성에서 말한 문장\" --out-dir " + proj + "/data/eval/base --sovits-weights GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --gpt-weights GPT_SoVITS/pretrained_models/s1v3.ckpt";
+    transcribeCmd = "docker exec -it " + container + " python " + proj + "/pipeline/scripts/eval_tts.py transcribe --wav-dir " + proj + "/data/eval/base";
+    reportCmd = "docker exec -it " + container + " python " + proj + "/pipeline/scripts/eval_tts.py report --system me=" + proj + "/data/eval/me --system base=" + proj + "/data/eval/base";
+  } else {
+    webuiCmd = "runtime\\python.exe webui.py ko_KR";
+    apiCmd = "runtime\\python.exe api_v2.py -a 127.0.0.1 -p " + apiPort;
+    buildCmd = "python pipeline/scripts/build_dataset_manifest.py --input data/recordings/recordings.jsonl --gpt-sovits-list " + listPath + " --cosyvoice-jsonl data/manifests/cosyvoice_all.jsonl --split-dir data/manifests/splits --val-ratio 0.1 --seed 42 --report data/manifests/build_report.json";
+    synthCmd = "python pipeline/scripts/eval_tts.py synth --ref-audio data/eval/ref.wav --ref-text \"참조 음성에서 말한 문장\" --out-dir data/eval/base --sovits-weights GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --gpt-weights GPT_SoVITS/pretrained_models/s1v3.ckpt";
+    transcribeCmd = "python pipeline/scripts/eval_tts.py transcribe --wav-dir data/eval/base";
+    reportCmd = "python pipeline/scripts/eval_tts.py report --system me=data/eval/me --system base=data/eval/base";
+  }
+  const val = validateBundle(bundle || {});
+  const gates = computeStageGates(bundle || {}, val);
+  const stages = [
+    {
+      stage: "3", title: "포맷 · 학습 (1A/1B)",
+      params: { runtime: runtime, container: runtime === "docker" ? container : null, list: listPath, batch_size: batch, is_half: isHalf, method: "SoVITS LoRA(v3/v4) 또는 v2Pro/v2ProPlus" },
+      commands: [
+        { id: "2-pre", title: "선행(CPU): 학습 목록 만들기", lines: [buildCmd], notes: ["단계 2 매니페스트·분할 결과로 gpt_sovits.list(wav|speaker|ko|text)를 만든다.", "이미 목록이 있으면 건너뛴다."] },
+        { id: "1A", title: "1A 데이터 포맷팅 (WebUI)", lines: [webuiCmd], notes: ["브라우저에서 http://127.0.0.1:9874 → 1-GPT-SoVITS-TTS → 1A 데이터 포맷팅", "목록: " + listPath, "1A 종료 후 5-wav32k 파일 수가 목록 줄 수와 같은지 확인한다."] },
+        { id: "1B", title: "1B 미세조정 (WebUI · 8GB 안전 기본값)", lines: [webuiCmd], notes: ["8GB 안전 기본값: batch_size=" + batch + " (batch=" + batch + "), is_half=" + half, "SoVITS LoRA(v3/v4) 또는 v2Pro/v2ProPlus — v3 LoRA 는 공식 최소 8GB, v2Pro 계열은 추론 VRAM 이 낮다.", "OOM 이면 batch_size=1 을 유지하고 epochs·해상도를 낮춘다. DPO 는 1차에서 끈다."] }
+      ]
+    },
+    {
+      stage: "4", title: "기준선 · 합성 (1C / api_v2.py)",
+      params: { runtime: runtime, api_port: apiPort, api_url: "http://127.0.0.1:" + apiPort },
+      commands: [
+        { id: "api_v2", title: "API 서버 켜기 (다른 창에서 유지)", lines: [apiCmd], notes: ["Docker 는 -a 0.0.0.0 이어야 Windows 쪽에서 http://127.0.0.1:9880 으로 붙는다.", "Windows 통합 패키지는 -a 127.0.0.1 로 켠다."] },
+        { id: "1C", title: "기준선 합성 (eval_tts.py synth)", lines: [synthCmd], notes: ["참조 음성은 3–10초 PCM WAV 하나. 본인이나 동의한 사람의 목소리만 쓴다.", "Docker 는 스크립트와 서버가 같은 파일 시스템을 봐야 하므로 컨테이너 안에서 실행한다."] },
+        { id: "보고서", title: "받아쓰기·비교표 (CPU)", lines: [transcribeCmd, reportCmd], notes: ["transcribe 는 faster-whisper 가 필요하다. 기본 device=cpu 로 합성 서버 VRAM 과 다투지 않는다."] }
+      ]
+    }
+  ];
+  return { dry_run: true, note: "DRY-RUN: 어떤 GPU 작업도 실행하지 않았습니다. 명령을 복사해 직접 실행하세요.", valid: val.valid, errors: val.errors, warnings: val.warnings, stage_gates: gates, stages: stages };
+}
+
+function renderCommandPlanText(plan) {
+  const lines = ["# " + plan.note, "# 번들 검증: " + (plan.valid ? "OK" : "오류 " + plan.errors.length + "건")];
+  plan.errors.forEach(e => lines.push("# 오류 [" + e.code + "] " + e.message));
+  plan.stages.forEach(st => {
+    lines.push("");
+    lines.push("## 단계 " + st.stage + " — " + st.title);
+    const p = st.params || {};
+    if ("batch_size" in p) lines.push("# 설정: runtime=" + p.runtime + ", batch_size=" + p.batch_size + ", is_half=" + String(p.is_half).toLowerCase());
+    st.commands.forEach(cmd => {
+      lines.push("");
+      lines.push("### " + cmd.id + ". " + cmd.title);
+      (cmd.notes || []).forEach(n => lines.push("# " + n));
+      (cmd.lines || []).forEach(l => lines.push(l));
+    });
+  });
+  return lines.join("\n") + "\n";
+}
+
+function createDemoBundle(nowIso) {
+  const ts = nowIso || "2026-12-23T00:00:00Z";
+  const bundle = newEmptyBundle("데모 번들", ts);
+  bundle.prompts = [
+    { prompt_id: "p0001", text: "안녕하세요, 오늘은 조용한 방에서 목소리를 녹음해 보겠습니다.", license: "CC-BY-4.0", group_id: "g-p0001" },
+    { prompt_id: "p0002", text: "봄바람이 부는 오후에 공원을 천천히 걸었습니다.", license: "CC-BY-4.0", group_id: "g-p0002" },
+    { prompt_id: "p0003", text: "커피 향이 퍼지는 작은 카페에서 책을 읽었어요.", license: "CC-BY-4.0", group_id: "g-p0003" }
+  ];
+  const sha63 = "a1b2c3d4e5f60718293a4b5c6d7e8f90".repeat(4).slice(0, 63);
+  bundle.artifacts = [
+    { id: "me:p0001:t1", prompt_id: "p0001", take: 1, role: "me", speaker_id: "speaker1", group_id: "g-p0001", source_stage: "1", sha256: sha63 + "0", parent_id: null, status: "rejected", split: null, path: "data/recordings/read_p0001_take01.wav", note: "클리핑으로 불량" },
+    { id: "me:p0001:t2", prompt_id: "p0001", take: 2, role: "me", speaker_id: "speaker1", group_id: "g-p0001", source_stage: "1", sha256: sha63 + "1", parent_id: "me:p0001:t1", status: "accepted", split: "train", path: "data/recordings/read_p0001_take02.wav" },
+    { id: "me:p0002:t1", prompt_id: "p0002", take: 1, role: "me", speaker_id: "speaker1", group_id: "g-p0002", source_stage: "1", sha256: sha63 + "2", parent_id: null, status: "accepted", split: "val", path: "data/recordings/read_p0002_take01.wav" },
+    { id: "me:p0003:t1", prompt_id: "p0003", take: 1, role: "me", speaker_id: "speaker1", group_id: "g-p0003", source_stage: "1", sha256: sha63 + "3", parent_id: null, status: "accepted", split: "train", path: "data/recordings/read_p0003_take01.wav" }
+  ];
+  bundle.stages["0-1"].skipped = true;
+  bundle.stages["0-2"].skipped = true;
+  return bundle;
+}
+
+function shortSha(sha) {
+  if (typeof sha !== "string" || !sha) return "—";
+  return sha.length > 12 ? sha.slice(0, 12) + "…" : sha;
+}
+/* CORE_END */
+
+(function () {
+  "use strict";
+
+  const state = { bundle: null, source: "" };
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+  function showToast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => { el.hidden = true; }, 2800);
+  }
+
+  function downloadJson(filename, obj) {
+    const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function statusClass(status) {
+    if (status === "accepted" || status === "verified") return "ok";
+    if (status === "rejected") return "bad";
+    return "neutral";
+  }
+
+  function tableRows(rows, emptyMessage) {
+    if (!rows.length) return '<tr><td colspan="9" class="empty-cell">' + esc(emptyMessage) + "</td></tr>";
+    return rows.map(a => {
+      const sha = a.sha256 ? '<span class="mono" title="' + esc(a.sha256) + '">' + esc(shortSha(a.sha256)) + "</span>" : "—";
+      const parent = a.parent_id ? '<span class="mono">' + esc(a.parent_id) + "</span>" : "—";
+      const split = a.split ? '<span class="chip">' + esc(a.split) + "</span>" : "—";
+      return "<tr>" +
+        "<td>" + esc(a.prompt_id) + "</td>" +
+        "<td>" + esc(a.take) + "</td>" +
+        '<td><span class="chip role-' + esc(a.role) + '">' + esc(a.role) + "</span></td>" +
+        "<td>" + esc(a.speaker_id) + "</td>" +
+        "<td>" + esc(a.group_id) + "</td>" +
+        "<td>" + parent + "</td>" +
+        '<td><span class="badge ' + statusClass(a.status) + '">' + esc(a.status) + "</span></td>" +
+        "<td>" + split + "</td>" +
+        "<td>" + sha + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function allRows(rows) {
+    if (!rows.length) return '<tr><td colspan="10" class="empty-cell">불러온 아티팩트가 없습니다.</td></tr>';
+    return rows.map(a => {
+      const sha = a.sha256 ? '<span class="mono" title="' + esc(a.sha256) + '">' + esc(shortSha(a.sha256)) + "</span>" : "—";
+      return "<tr>" +
+        "<td>" + esc(a.source_stage) + "</td>" +
+        "<td>" + esc(a.prompt_id) + "</td>" +
+        "<td>" + esc(a.take) + "</td>" +
+        '<td><span class="chip role-' + esc(a.role) + '">' + esc(a.role) + "</span></td>" +
+        "<td>" + esc(a.speaker_id) + "</td>" +
+        "<td>" + esc(a.group_id) + "</td>" +
+        "<td>" + (a.parent_id ? '<span class="mono">' + esc(a.parent_id) + "</span>" : "—") + "</td>" +
+        '<td><span class="badge ' + statusClass(a.status) + '">' + esc(a.status) + "</span></td>" +
+        "<td>" + (a.split ? '<span class="chip">' + esc(a.split) + "</span>" : "—") + "</td>" +
+        "<td>" + sha + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function stageArtifacts(bundle, stage) {
+    const arts = Array.isArray(bundle.artifacts) ? bundle.artifacts : [];
+    if (stage === "2") return arts.filter(a => a && a.role === "me");
+    return arts.filter(a => a && a.source_stage === stage);
+  }
+
+  function renderPrompts(bundle) {
+    const box = document.querySelector('[data-prompts="0"]');
+    if (!box) return;
+    const prompts = Array.isArray(bundle.prompts) ? bundle.prompts : [];
+    if (!prompts.length) {
+      box.innerHTML = '<p class="hint">불러온 프롬프트가 없습니다. <code>prepare_prompts.py</code> 결과를 번들에 넣거나 <code>import-recordings</code> 로 가져오세요.</p>';
+      return;
+    }
+    box.innerHTML = '<table class="res"><thead><tr><th>prompt_id</th><th>group_id</th><th>license</th><th>text</th></tr></thead><tbody>' +
+      prompts.map(p => "<tr><td>" + esc(p.prompt_id) + "</td><td>" + esc(p.group_id || "—") + "</td><td>" + esc(p.license || "—") + "</td><td>" + esc(p.text || "") + "</td></tr>").join("") +
+      "</tbody></table>";
+  }
+
+  function renderPlan() {
+    const options = {
+      runtime: $("optRuntime").value,
+      batchSize: parseInt($("optBatch").value, 10) || 1,
+      isHalf: $("optIsHalf").checked
+    };
+    const plan = buildCommandPlan(state.bundle || {}, options);
+    document.querySelectorAll("[data-cmd-preview]").forEach(el => {
+      const idx = el.getAttribute("data-cmd-preview") === "3" ? 0 : 1;
+      const part = Object.assign({}, plan, { stages: [plan.stages[idx]] });
+      el.textContent = renderCommandPlanText(part);
+    });
+  }
+
+  function renderAll() {
+    const bundle = state.bundle;
+    const validation = bundle ? validateBundle(bundle) : { valid: false, errors: [], warnings: [] };
+    const gates = bundle ? computeStageGates(bundle, validation) : null;
+
+    const stats = $("bundleStats");
+    const badge = $("validationBadge");
+    if (!bundle) {
+      stats.textContent = "불러온 번들이 없습니다. 데모 번들 불러오기로 모든 게이트와 Import/Export/Skip을 바로 시험해 보세요.";
+      badge.textContent = "대기";
+      badge.className = "badge neutral";
+    } else {
+      const arts = Array.isArray(bundle.artifacts) ? bundle.artifacts : [];
+      const prompts = Array.isArray(bundle.prompts) ? bundle.prompts : [];
+      const doneCount = STAGES.filter(s => gates[s].gate === "done").length;
+      stats.textContent = "출처: " + (state.source || "메모리") + " · 프롬프트 " + prompts.length + "개 · 아티팩트 " + arts.length + "개 · 완료 " + doneCount + "/" + STAGES.length + "단계";
+      if (validation.valid) {
+        badge.textContent = "검증 OK" + (validation.warnings.length ? " (경고 " + validation.warnings.length + ")" : "");
+        badge.className = "badge ok";
+      } else {
+        badge.textContent = "오류 " + validation.errors.length + "건";
+        badge.className = "badge bad";
+      }
+    }
+
+    const errorPanel = $("errorPanel");
+    const errorList = $("errorList");
+    if (bundle && validation.errors.length) {
+      errorPanel.hidden = false;
+      errorList.innerHTML = validation.errors.map(e => "<li><code>" + esc(e.code) + "</code> " + esc(e.message) + "</li>").join("");
+    } else {
+      errorPanel.hidden = true;
+      errorList.innerHTML = "";
+    }
+    const warnPanel = $("warnPanel");
+    const warnList = $("warnList");
+    if (bundle && validation.warnings.length) {
+      warnPanel.hidden = false;
+      warnList.innerHTML = validation.warnings.map(w => "<li><code>" + esc(w.code) + "</code> " + esc(w.message) + "</li>").join("");
+    } else {
+      warnPanel.hidden = true;
+      warnList.innerHTML = "";
+    }
+
+    STAGES.forEach(stage => {
+      const gateBadge = document.querySelector('[data-gate-badge="' + stage + '"]');
+      if (gateBadge) {
+        if (gates) {
+          const g = gates[stage];
+          gateBadge.textContent = g.label;
+          gateBadge.className = "badge gate-badge gate-" + g.gate;
+        } else {
+          gateBadge.textContent = "—";
+          gateBadge.className = "badge gate-badge neutral";
+        }
+      }
+      const skipBtn = document.querySelector('[data-action="skip"][data-stage="' + stage + '"]');
+      if (skipBtn) {
+        const isSkipped = !!(gates && gates[stage].skipped);
+        skipBtn.textContent = isSkipped ? "해제" : "Skip";
+        skipBtn.classList.toggle("active", isSkipped);
+        skipBtn.disabled = !bundle;
+      }
+      document.querySelectorAll('[data-action="import"][data-stage="' + stage + '"], [data-action="export"][data-stage="' + stage + '"]').forEach(btn => { btn.disabled = !bundle; });
+      const tbody = document.querySelector('[data-table="' + stage + '"] tbody');
+      if (tbody) {
+        if (bundle) tbody.innerHTML = tableRows(stageArtifacts(bundle, stage), stage === "2" ? "role=me 아티팩트가 없습니다." : "이 단계에 연결된 아티팩트가 없습니다.");
+        else tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">데모 번들이나 pipeline_bundle.json 을 불러오세요.</td></tr>';
+      }
+    });
+
+    const allTbody = document.querySelector("#allTable tbody");
+    if (allTbody) allTbody.innerHTML = allRows(bundle && Array.isArray(bundle.artifacts) ? bundle.artifacts : []);
+
+    renderPrompts(bundle || { prompts: [] });
+    renderPlan();
+  }
+
+  function setBundle(bundle, source, toastMsg) {
+    state.bundle = bundle;
+    state.source = source;
+    renderAll();
+    if (bundle) {
+      const v = validateBundle(bundle);
+      if (!v.valid) showToast("번들 오류 " + v.errors.length + "건 — 오류 패널을 확인하세요.");
+      else if (toastMsg) showToast(toastMsg);
+    }
+  }
+
+  function readJsonFile(file, cb) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        cb(JSON.parse(String(reader.result)));
+      } catch (err) {
+        showToast("JSON 을 읽을 수 없습니다: " + err.message);
+      }
+    };
+    reader.onerror = () => showToast("파일을 읽을 수 없습니다.");
+    reader.readAsText(file, "utf-8");
+  }
+
+  $("demoBtn").addEventListener("click", () => {
+    setBundle(createDemoBundle(new Date().toISOString()), "데모 번들", "데모 번들을 불러왔습니다 — 0-1/0-2 를 펼쳐 Skip 을 시험해 보세요.");
+  });
+
+  $("openBundleBtn").addEventListener("click", () => $("bundleFileInput").click());
+  $("bundleFileInput").addEventListener("change", () => {
+    const input = $("bundleFileInput");
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    readJsonFile(file, data => {
+      if (!data || typeof data !== "object" || Array.isArray(data)) { showToast("번들 JSON 객체가 아닙니다."); return; }
+      setBundle(data, file.name, "번들을 열었습니다: " + file.name);
+    });
+  });
+
+  $("exportBundleBtn").addEventListener("click", () => {
+    if (!state.bundle) { showToast("먼저 번들을 불러오세요."); return; }
+    downloadJson("pipeline_bundle.json", state.bundle);
+    showToast("pipeline_bundle.json 내려받기");
+  });
+
+  $("resetBtn").addEventListener("click", () => {
+    state.bundle = null;
+    state.source = "";
+    renderAll();
+    showToast("초기화했습니다.");
+  });
+
+  document.addEventListener("click", ev => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("[data-action]") : null;
+    if (!btn) return;
+    const action = btn.getAttribute("data-action");
+    const stage = btn.getAttribute("data-stage");
+    if (!state.bundle) { showToast("먼저 번들을 불러오세요."); return; }
+    if (action === "skip") {
+      if (!state.bundle.stages || typeof state.bundle.stages !== "object") state.bundle.stages = {};
+      if (!state.bundle.stages[stage] || typeof state.bundle.stages[stage] !== "object") state.bundle.stages[stage] = { skipped: false, completed: false };
+      state.bundle.stages[stage].skipped = !state.bundle.stages[stage].skipped;
+      state.bundle.updated_at = new Date().toISOString();
+      renderAll();
+      showToast(stage + " 단계: " + (state.bundle.stages[stage].skipped ? "건너뜀" : "건너뜀 해제"));
+    } else if (action === "import") {
+      const input = document.querySelector('[data-import-input="' + stage + '"]');
+      if (input) input.click();
+    } else if (action === "export") {
+      const exported = buildStageExport(state.bundle, stage, new Date().toISOString());
+      downloadJson("pipeline_bundle_stage_" + stage + ".json", exported);
+      showToast("단계 " + stage + " 번들 Export: pipeline_bundle_stage_" + stage + ".json");
+    }
+  });
+
+  document.querySelectorAll("[data-import-input]").forEach(input => {
+    input.addEventListener("change", () => {
+      const stage = input.getAttribute("data-import-input");
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      readJsonFile(file, incoming => {
+        if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) { showToast("번들 JSON 객체가 아닙니다."); return; }
+        const base = state.bundle || newEmptyBundle("", new Date().toISOString());
+        const res = mergeBundles(base, incoming);
+        state.bundle = res.bundle;
+        state.source = file.name;
+        renderAll();
+        if (!res.ok) {
+          const codes = res.errors.map(e => e.code).filter((v, i, arr) => arr.indexOf(v) === i).join(", ");
+          showToast("Import 실패: " + (codes || "오류"));
+          return;
+        }
+        const exp = incoming.export && incoming.export.stage ? " (내보낸 단계 " + incoming.export.stage + ")" : "";
+        showToast(stage + " 단계로 Import: 추가 " + res.added + "개, 동일 " + res.skipped + "개" + exp);
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-copy-plan]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const stage = btn.getAttribute("data-copy-plan");
+      const pre = document.querySelector('[data-cmd-preview="' + stage + '"]');
+      const text = pre ? pre.textContent : "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast("명령 미리보기를 복사했습니다.")).catch(() => showToast("복사가 막혔습니다. 미리보기에서 직접 선택하세요."));
+      } else {
+        showToast("클립보드를 쓸 수 없습니다. 미리보기에서 직접 선택하세요.");
+      }
+    });
+  });
+
+  ["optRuntime", "optBatch", "optIsHalf"].forEach(id => {
+    const el = $(id);
+    if (el) { el.addEventListener("input", renderPlan); el.addEventListener("change", renderPlan); }
+  });
+
+  function initBridgeUi() {
+    const enable = $("bridgeEnable");
+    const url = $("bridgeUrl");
+    const btn = $("bridgeCheckBtn");
+    const hint = $("bridgeHint");
+    const out = $("bridgeResult");
+    const isFile = location.protocol === "file:";
+    if (isFile) {
+      enable.checked = false;
+      enable.disabled = true;
+      hint.textContent = "file://에서는 꺼 둡니다. 로컬 HTTP(localhost)로 열었을 때만 브리지 상태 확인을 켤 수 있습니다.";
+    } else {
+      hint.textContent = "선택 사항입니다. bridge.py 를 켰을 때만 체크하세요. 기본은 꺼짐입니다.";
+    }
+    function sync() {
+      const u = url.value.trim();
+      const okUrl = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/.test(u);
+      btn.disabled = !(enable.checked && !enable.disabled && okUrl);
+    }
+    enable.addEventListener("change", sync);
+    url.addEventListener("input", sync);
+    sync();
+    btn.addEventListener("click", () => {
+      checkBridge().catch(err => {
+        out.hidden = false;
+        out.textContent = "연결 실패: " + (err && err.message ? err.message : String(err));
+      });
+    });
+  }
+
+  async function checkBridge() {
+    const out = $("bridgeResult");
+    if (location.protocol === "file:") { showToast("file://에서는 브리지 상태 확인을 끕니다."); return; }
+    const url = $("bridgeUrl").value.trim();
+    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/.test(url)) { showToast("로컬(localhost / 127.0.0.1) HTTP 주소만 확인합니다."); return; }
+    out.hidden = false;
+    out.textContent = "확인 중…";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const text = await res.text();
+      out.textContent = "HTTP " + res.status + "\n" + text.slice(0, 2000);
+    } catch (err) {
+      out.textContent = "연결 실패: " + (err && err.message ? err.message : String(err));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  initBridgeUi();
+  renderAll();
+})();
+</script>
+</body>
+</html>
