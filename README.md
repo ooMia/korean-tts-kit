@@ -17,6 +17,7 @@
 | --- | --- |
 | [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
 | [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
+| [`eval-ui/`](eval-ui/README.md) | 블라인드 튜링(2AFC)·MUSHRA 주관 평가 UI와 평가 세트 매니페스트 준비 스크립트 |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 

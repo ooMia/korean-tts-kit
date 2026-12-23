@@ -1,0 +1,2096 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>블라인드 튜링 · MUSHRA 평가 스튜디오 (로컬)</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --text: #1c2430;
+    --muted: #5d6b7a;
+    --line: #dbe2ea;
+    --accent: #2457d6;
+    --accent-soft: #e8efff;
+    --good: #157347;
+    --good-soft: #e3f5ea;
+    --warn: #9a6700;
+    --warn-soft: #fff5d6;
+    --bad: #b42318;
+    --bad-soft: #fde8e6;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    font-size: 15px;
+  }
+  button, input, select, audio { font: inherit; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  header.hero { padding: 6px 2px 16px; }
+  header.hero h1 { margin: 0 0 6px; font-size: 1.55rem; letter-spacing: -0.02em; }
+  header.hero p { margin: 0; color: var(--muted); }
+  .banner {
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border: 1px solid #c9d8f7;
+    background: var(--accent-soft);
+    border-radius: var(--radius);
+    font-size: 0.9rem;
+  }
+  .banner code { background: rgba(255,255,255,0.7); padding: 1px 5px; border-radius: 5px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  @media (max-width: 940px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 18px;
+    min-width: 0;
+  }
+  .card h2 { margin: 0 0 4px; font-size: 1.08rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card .step {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 0.82rem; font-weight: 700; flex: 0 0 auto;
+  }
+  .card .sub { margin: 0 0 12px; color: var(--muted); font-size: 0.88rem; }
+  h3 { font-size: 0.92rem; margin: 10px 0 6px; color: #344255; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row.between { justify-content: space-between; }
+  .grow { flex: 1 1 auto; min-width: 0; }
+  button {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--text);
+    border-radius: 10px;
+    padding: 9px 13px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  }
+  button:hover:not(:disabled) { background: #f3f6fb; border-color: #c5d0de; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1c46b3; border-color: #1c46b3; }
+  button.ghost { background: transparent; }
+  button.small { padding: 5px 9px; font-size: 0.82rem; border-radius: 8px; }
+  input[type="text"], input[type="number"], select {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; color: var(--text);
+    min-width: 0; max-width: 100%;
+  }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus, button:focus-visible {
+    outline: 2px solid #8fb0ff; outline-offset: 1px;
+  }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.86rem; font-weight: 600; color: #344255; cursor: pointer; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    border-radius: 999px; padding: 4px 11px; font-size: 0.82rem; font-weight: 700;
+    border: 1px solid transparent; white-space: nowrap;
+  }
+  .badge.gate-pass, .badge.ok { background: var(--good-soft); color: var(--good); border-color: #b8e2c9; }
+  .badge.gate-warn, .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: #f0d58a; }
+  .badge.gate-fail, .badge.bad { background: var(--bad-soft); color: var(--bad); border-color: #f5b9b3; }
+  .badge.neutral { background: #eef2f6; color: #455263; border-color: #d9e0e8; }
+  .hint { color: var(--muted); font-size: 0.84rem; }
+  .hint.error { color: var(--bad); }
+  .progress { height: 8px; border-radius: 999px; background: #e7ecf3; overflow: hidden; margin: 10px 0 4px; }
+  .progress > div { height: 100%; width: 0%; background: var(--accent); transition: width 0.12s linear; }
+  .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+  @media (max-width: 640px) { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stat { background: #f7f9fc; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .stat .k { font-size: 0.74rem; color: var(--muted); font-weight: 600; }
+  .stat .v { font-size: 0.95rem; font-weight: 700; margin-top: 1px; word-break: break-word; }
+  ul.hints { margin: 8px 0 0; padding-left: 18px; font-size: 0.88rem; display: flex; flex-direction: column; gap: 4px; }
+  .prompt-box {
+    background: #f7f9fc; border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; margin: 10px 0;
+  }
+  .prompt-box .meta { display: flex; justify-content: space-between; gap: 8px; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; flex-wrap: wrap; }
+  .prompt-box .text { font-size: 1.09rem; font-weight: 600; line-height: 1.5; }
+  .synthetic-warning {
+    border: 1px solid #f0d58a; background: var(--warn-soft); color: #5c4100;
+    border-radius: 10px; padding: 9px 11px; font-size: 0.86rem; font-weight: 600;
+    margin: 8px 0;
+  }
+  .setup-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; margin-top: 10px; }
+  @media (max-width: 860px) { .setup-grid { grid-template-columns: minmax(0, 1fr); } }
+  .mode-btn { flex: 1 1 220px; padding: 11px 13px; }
+  .mode-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .mode-btn.active:hover:not(:disabled) { background: #1c46b3; border-color: #1c46b3; }
+  .stim-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .stim-row {
+    border: 1px solid var(--line); border-radius: 11px; padding: 10px 11px; background: #fbfcfe;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .stim-row.playing { border-color: var(--accent); background: var(--accent-soft); }
+  .stim-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .slot {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; border-radius: 8px;
+    background: #0f172a; color: #e2ecff; font-weight: 700; font-size: 0.85rem;
+  }
+  .stim-time { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8rem; color: var(--muted); }
+  .stim-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .cqs-ticks { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); margin-top: -2px; }
+  .score-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .score-value { font-weight: 800; min-width: 2.2em; text-align: right; }
+  .ab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+  .ab-btn { padding: 18px 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .ab-btn .ab-label { font-size: 1.6rem; font-weight: 800; }
+  .ab-btn .ab-sub { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+  .ab-btn.playing { background: var(--accent-soft); border-color: var(--accent); }
+  .answer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 520px) { .answer-grid { grid-template-columns: minmax(0, 1fr); } }
+  .answer-grid button.selected { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .feedback { margin-top: 10px; padding: 9px 11px; border-radius: 10px; font-size: 0.88rem; font-weight: 600; border: 1px solid var(--line); background: #f7f9fc; }
+  .feedback.ok { background: var(--good-soft); color: var(--good); border-color: #b8e2c9; }
+  .feedback.bad { background: var(--bad-soft); color: var(--bad); border-color: #f5b9b3; }
+  .feedback.neutral { background: #eef2f6; color: #455263; }
+  table.res { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 8px; }
+  table.res th, table.res td { border-bottom: 1px solid var(--line); padding: 6px 6px; text-align: left; vertical-align: top; }
+  table.res th { color: var(--muted); font-weight: 700; font-size: 0.76rem; }
+  .subhead { margin: 12px 0 2px; font-size: 0.92rem; font-weight: 700; }
+  .help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 760px) { .help-grid { grid-template-columns: minmax(0, 1fr); } }
+  [hidden] { display: none !important; }
+  footer { margin-top: 22px; color: var(--muted); font-size: 0.8rem; text-align: center; }
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: #101828; color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-size: 0.88rem; z-index: 50; max-width: min(92vw, 560px); box-shadow: var(--shadow);
+  }
+  .toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <h1>🎧 블라인드 튜링 · MUSHRA 평가 스튜디오</h1>
+    <p>사람 녹음(<code>me</code>)과 TTS 음성을 <strong>이름을 숨기고 무작위로</strong> 비교하는 주관 평가 도구입니다. ITU-R BS.1534-3 MUSHRA(3.5 kHz·7 kHz 앵커)와 블라인드 튜링 2AFC, 동일 열화 비교를 한 파일에서 로컬로 실행합니다.</p>
+  </header>
+
+  <div class="banner">
+    <strong>로컬 전용:</strong> 불러온 음성과 평가 결과는 <strong>이 브라우저 안에서만</strong> 처리하며 서버·네트워크로 보내지 않습니다. 외부 CDN·npm·백엔드가 필요 없습니다.
+    <code>file://</code>로 열어도 동작하고, 파일 선택이 어려우면 리포 루트에서 <code>python3 -m http.server 8000</code>(Windows: <code>py -m http.server 8000</code>)을 실행한 뒤 <code>localhost:8000/eval-ui/</code>를 여세요.
+  </div>
+
+  <section class="card" aria-labelledby="setupTitle">
+    <h2 id="setupTitle"><span class="step">1</span>세션 설정 · 모드 선택</h2>
+    <div class="row">
+      <button id="modeMushraBtn" type="button" class="mode-btn active" aria-pressed="true">모드 1 · MUSHRA (ITU-R BS.1534-3)</button>
+      <button id="modeTuringBtn" type="button" class="mode-btn" aria-pressed="false">모드 2 · 블라인드 튜링 (2AFC)</button>
+    </div>
+    <p class="hint" id="modeDesc"></p>
+
+    <div class="setup-grid">
+      <div>
+        <h3>평가 자극 불러오기</h3>
+        <div class="row">
+          <input id="wavFileInput" type="file" accept=".wav,audio/wav" multiple hidden>
+          <button id="wavFileBtn" type="button">WAV 파일 여러 개 선택</button>
+          <input id="wavDirInput" type="file" webkitdirectory hidden>
+          <button id="wavDirBtn" type="button">WAV 폴더 선택</button>
+          <input id="manifestInput" type="file" accept=".json,application/json" hidden>
+          <button id="manifestBtn" type="button">매니페스트 JSON 불러오기 (선택)</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button id="demoBtn" type="button" class="primary">데모 신호로 바로 체험</button>
+          <span class="hint">데모는 코드로 합성한 참고음입니다(사람 목소리 아님).</span>
+        </div>
+        <p class="hint" id="loadStatus">아직 평가 자극이 없습니다. <code>me/ base/ tuned/</code> 폴더를 선택하거나 데모로 시작하세요.</p>
+        <p class="hint" id="autoInfo"></p>
+      </div>
+      <div>
+        <h3>청취 조건</h3>
+        <label class="field">동일 열화 비교 (모든 자극에 똑같이 적용)
+          <select id="degradationSelect">
+            <option value="none" selected>끄기</option>
+            <option value="phone35">전화급 3.5 kHz 저역통과</option>
+            <option value="wide70">광대역 7 kHz 저역통과</option>
+            <option value="noise18">약한 노이즈 (SNR ~18 dB)</option>
+          </select>
+        </label>
+        <label class="check" style="margin-top:8px"><input id="gainMatchCheck" type="checkbox" checked> RMS 음량 맞추기 (음량 차이로 인한 편향 방지)</label>
+        <div class="row" style="margin-top:8px">
+          <label class="field">무작위 시드 <input id="seedInput" type="number" value="42" min="0" step="1" style="width:90px"></label>
+          <label class="field">숨김 참조 최소점수 <input id="hiddenRefMinInput" type="number" value="90" min="0" max="100" style="width:96px"></label>
+          <label class="field">3.5 kHz 앵커 최대점수 <input id="anchorMaxInput" type="number" value="10" min="0" max="100" style="width:110px"></label>
+        </div>
+        <p class="hint">신뢰도 기준(기본값): 한 문장에서 <strong>숨김 참조 ≥ 90점</strong>, <strong>3.5 kHz 앵커 ≤ 10점</strong>이면 그 문장을 신뢰할 수 있다고 봅니다. 점수는 0–100 연속 척도(나쁨/미흡/보통/좋음/우수)입니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid" style="margin-top:16px">
+    <section class="card" aria-labelledby="sentenceTitle">
+      <h2 id="sentenceTitle"><span class="step">2</span>문장</h2>
+      <p class="sub" id="sentenceSub">평가 자극을 불러오면 문장이 표시됩니다.</p>
+      <div class="prompt-box">
+        <div class="meta"><span id="sentenceCounter">문장 - / -</span><span id="sentenceCategory"></span></div>
+        <div class="text" id="sentenceText">아직 평가할 문장이 없습니다.</div>
+      </div>
+      <div class="synthetic-warning" id="demoWarning" hidden>⚠️ 지금은 <strong>데모 신호</strong>(코드로 합성한 참고음)입니다. 실제 사람 목소리가 아닌 UI 시험용 신호입니다.</div>
+      <div class="progress" aria-hidden="true"><div id="sentenceProgressFill"></div></div>
+      <div class="row between">
+        <button id="prevSentenceBtn" type="button" class="small" disabled>← 이전 문장</button>
+        <button id="nextSentenceBtn" type="button" class="primary">다음 문장 →</button>
+      </div>
+      <p class="hint" id="navHint"></p>
+    </section>
+
+    <section class="card" aria-labelledby="mushraTitle" id="mushraCard">
+      <h2 id="mushraTitle"><span class="step">3</span>MUSHRA 채점 <span class="badge neutral">모드 1</span></h2>
+      <p class="sub">숨김 참조·앵커·TTS 자극의 이름을 숨기고 <strong>문장마다 순서를 무작위화</strong>합니다. 재생 중 다른 자극을 누르면 같은 지점에서 바로 바뀝니다.</p>
+      <div class="row">
+        <label class="check"><input id="anchorLowCheck" type="checkbox" checked> 3.5 kHz 앵커 포함 (자동 저역통과)</label>
+        <label class="check"><input id="anchorMidCheck" type="checkbox" checked> 7 kHz 앵커 포함</label>
+        <label class="check"><input id="allowUnplayedCheck" type="checkbox"> 미청취 자극이 있어도 넘어가기</label>
+      </div>
+      <div id="mushraStimuli" class="stim-list"><p class="hint">평가 자극을 불러오면 무작위 순서의 자극 목록이 나타납니다.</p></div>
+      <p class="hint" id="mushraHint"></p>
+    </section>
+
+    <section class="card" aria-labelledby="turingTitle" id="turingCard" hidden>
+      <h2 id="turingTitle"><span class="step">3</span>블라인드 튜링 (2AFC) <span class="badge neutral">모드 2</span></h2>
+      <p class="sub">같은 문장의 <strong>사람 음성 vs TTS</strong> 두 개를 무작위 순서(A/B)로 들려주고, 어느 쪽이 사람 음성인지 고릅니다. 정확도 50%면 구분 불가, 60% 이하면 튜링급입니다.</p>
+      <div class="row">
+        <label class="field">비교 TTS 시스템
+          <select id="turingSystemSelect"></select>
+        </label>
+      </div>
+      <div class="ab-grid">
+        <button id="playABtn" type="button" class="ab-btn"><span class="ab-label">A</span><span class="ab-sub" data-time-key="turingA">0.0 / 0.0 s</span></button>
+        <button id="playBBtn" type="button" class="ab-btn"><span class="ab-label">B</span><span class="ab-sub" data-time-key="turingB">0.0 / 0.0 s</span></button>
+      </div>
+      <div class="answer-grid">
+        <button id="answerABtn" type="button">A가 사람 음성</button>
+        <button id="answerBBtn" type="button">B가 사람 음성</button>
+        <button id="answerUndecidedBtn" type="button" class="ghost">구분 불가</button>
+      </div>
+      <div id="turingFeedback" class="feedback" hidden></div>
+      <p class="hint" style="margin-top:10px">단축키: <code>1</code> A 재생 · <code>2</code> B 재생 · <code>A</code>/<code>B</code>/<code>U</code> 선택 · <code>Space</code> 일시정지 · <code>Enter</code> 다음 문장</p>
+    </section>
+
+    <section class="card" aria-labelledby="resultTitle" id="resultCard">
+      <h2 id="resultTitle"><span class="step">4</span>결과 요약 · 내보내기</h2>
+      <div id="resultStats" class="stat-grid"></div>
+      <div id="resultBody"><p class="hint">아직 제출한 평가 결과가 없습니다.</p></div>
+      <div class="row" style="margin-top:12px">
+        <button id="exportJsonBtn" type="button">결과 JSON 내보내기</button>
+        <button id="exportCsvBtn" type="button">결과 CSV 내보내기</button>
+        <span class="hint" id="exportHint">파일은 이 컴퓨터에만 저장됩니다. 네트워크로 전송하지 않습니다.</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="helpTitle" style="margin-top:16px">
+    <h2 id="helpTitle"><span class="step">?</span>단축키 · 읽는 법</h2>
+    <div class="help-grid">
+      <ul class="hints">
+        <li><code>1</code>–<code>6</code> 자극 재생/전환 (튜링: 1=A, 2=B)</li>
+        <li><code>Space</code> 재생/일시정지 (현재 자극)</li>
+        <li><code>Enter</code> 현재 문장 저장하고 다음 문장</li>
+        <li>튜링: <code>A</code> / <code>B</code> / <code>U</code>(구분 불가)</li>
+      </ul>
+      <ul class="hints">
+        <li>MUSHRA 점수: 0–100 연속 척도, <strong>우수(80–100)·좋음(60–80)·보통(40–60)·미흡(20–40)·나쁨(0–20)</strong></li>
+        <li>숨김 참조가 90점 미만이거나 3.5 kHz 앵커가 10점을 넘으면 그 문장은 <strong>신뢰도 주의</strong>로 표시됩니다(기준 조정 가능).</li>
+        <li>동일 열화 토글은 마이크·방 차이를 줄이고 <strong>운율·억양·리듬</strong>을 비교할 때 씁니다. MUSHRA 표준 조건에서는 끄세요.</li>
+        <li>여러 명이 평가하면 JSON을 모아 평균·신뢰도 통과율을 계산하세요(ITU-R BS.1534-3는 경험 있는 청취자 10–20명을 권장).</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>단일 HTML · 외부 요청 0건 · 결과는 브라우저 메모리에만 있다가 내보내기로 저장됩니다.</footer>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/* CORE_START */
+const EVAL_LIMITS = Object.freeze({
+  maxDurationSec: 12.0,
+  hiddenRefMinScore: 90,
+  anchorMaxScore: 10,
+  cqsMin: 0,
+  cqsMax: 100,
+  cqsDefault: 50,
+  maxMushraStimuli: 6,
+  maxTtsSystems: 3,
+  noiseSnrDb: 18,
+  loudnessTargetRms: 0.1,
+  filterStages: 12,
+  lowAnchorHz: 3500,
+  midAnchorHz: 7000,
+  turingMaxAccuracy: 60
+});
+
+const CQS_LABELS = Object.freeze([
+  { key: 'excellent', label: '우수', min: 80 },
+  { key: 'good', label: '좋음', min: 60 },
+  { key: 'fair', label: '보통', min: 40 },
+  { key: 'poor', label: '미흡', min: 20 },
+  { key: 'bad', label: '나쁨', min: 0 }
+]);
+
+const DEGRADATIONS = Object.freeze({
+  none: Object.freeze({ id: 'none', label: '끄기', cutoffHz: null, snrDb: null }),
+  phone35: Object.freeze({ id: 'phone35', label: '전화급 3.5 kHz 저역통과', cutoffHz: 3500, snrDb: null }),
+  wide70: Object.freeze({ id: 'wide70', label: '광대역 7 kHz 저역통과', cutoffHz: 7000, snrDb: null }),
+  noise18: Object.freeze({ id: 'noise18', label: '약한 노이즈 (SNR ~18 dB)', cutoffHz: null, snrDb: 18 })
+});
+
+function clamp(value, lo, hi) {
+  const v = Number(value);
+  if (!Number.isFinite(v)) return lo;
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function roundTo(value, digits) {
+  const f = Math.pow(10, digits);
+  const v = Number(value);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v * f) / f;
+}
+
+/** MUSHRA CQS(Continuous Quality Scale) 라벨. 경계값은 높은 쪽 구간에 속한다(80 → 우수). */
+function cqsLabel(score) {
+  const v = Number(score);
+  if (!Number.isFinite(v)) return '';
+  for (let i = 0; i < CQS_LABELS.length; i++) {
+    if (v >= CQS_LABELS[i].min) return CQS_LABELS[i].label;
+  }
+  return '나쁨';
+}
+
+/** 동일 열화 프리셋 → 필터/노이즈 설정. */
+function degradationSpec(kind) {
+  const s = DEGRADATIONS[kind] || DEGRADATIONS.none;
+  return { id: s.id, label: s.label, cutoffHz: s.cutoffHz, snrDb: s.snrDb };
+}
+
+function anchorCutoffHz(kind) {
+  const k = String(kind == null ? '' : kind).toLowerCase();
+  if (k === 'low' || k === 'anchor_low' || k === 'anchor_3p5k' || k.indexOf('3p5') >= 0 || k.indexOf('3.5') >= 0) return EVAL_LIMITS.lowAnchorHz;
+  if (k === 'mid' || k === 'anchor_mid' || k === 'anchor_7k' || k.indexOf('_7k') >= 0) return EVAL_LIMITS.midAnchorHz;
+  return null;
+}
+
+/** 2N차 Butterworth 저역통과를 biquad N단으로 구현할 때의 Q 값. */
+function butterworthQs(stages) {
+  const n = Math.max(1, Math.floor(Number(stages) || EVAL_LIMITS.filterStages));
+  const qs = [];
+  for (let k = 1; k <= n; k++) qs.push(1 / (2 * Math.cos(((2 * k - 1) * Math.PI) / (4 * n))));
+  return qs;
+}
+
+function hashStringSeed(value) {
+  const s = String(value == null ? '' : value);
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = Number(seed) >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 시드가 같으면 항상 같은 순서(결정적 Fisher–Yates). 원본 배열은 바꾸지 않는다. */
+function shuffleWithSeed(items, seed) {
+  const arr = (items || []).slice();
+  const rand = mulberry32(seed);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function pathTokens(filePath) {
+  const noExt = String(filePath == null ? '' : filePath).replace(/\.[A-Za-z0-9]+$/, '');
+  return noExt.normalize('NFC').split(/[\/\\_.\s]+/).filter(Boolean);
+}
+
+/** 파일 이름/경로에서 문장 번호(s01 등)를 찾는다. 알려진 번호가 있으면 그중 긴 것을 고른다. */
+function extractSentenceId(filePath, knownIds) {
+  const tokens = pathTokens(filePath);
+  const ids = Array.isArray(knownIds) && knownIds.length ? knownIds.map(String) : null;
+  if (ids) {
+    const hits = tokens.filter(function (t) { return ids.indexOf(t) >= 0; });
+    if (!hits.length) return null;
+    hits.sort(function (a, b) { return b.length - a.length; });
+    return hits[0];
+  }
+  const guess = tokens.filter(function (t) { return /^[A-Za-z]{1,4}\d{1,3}$/.test(t); });
+  if (!guess.length) return null;
+  guess.sort(function (a, b) { return b.length - a.length; });
+  return guess[0];
+}
+
+/** 파일 경로에서 시스템 id(me/base/tuned/anchor_3p5k…)를 찾는다. 폴더 이름 → 파일 토큰 순. */
+function extractSystemId(filePath, knownIds) {
+  const raw = String(filePath == null ? '' : filePath).replace(/\\/g, '/');
+  const segWithoutExt = raw.replace(/\.[A-Za-z0-9]+$/, '');
+  const segments = segWithoutExt.split('/').filter(Boolean);
+  const ids = Array.isArray(knownIds) ? knownIds.map(String) : [];
+  if (ids.length) {
+    for (let i = segments.length - 2; i >= 0; i--) {
+      const seg = segments[i].normalize('NFC');
+      if (ids.indexOf(seg) >= 0) return seg;
+    }
+    const tokens = pathTokens(filePath);
+    for (let i = 0; i < tokens.length; i++) {
+      if (ids.indexOf(tokens[i]) >= 0) return tokens[i];
+    }
+    return null;
+  }
+  if (segments.length >= 2) return segments[segments.length - 2].normalize('NFC');
+  const tokens = pathTokens(filePath);
+  const sid = extractSentenceId(filePath, null);
+  const rest = tokens.filter(function (t) { return t !== sid; });
+  return rest.length ? rest[0] : 'me';
+}
+
+function matchStimulusFile(filePath, knownSentenceIds, knownSystemIds) {
+  const sentenceId = extractSentenceId(filePath, knownSentenceIds);
+  if (!sentenceId) return null;
+  const systemId = extractSystemId(filePath, knownSystemIds);
+  if (!systemId) return null;
+  return { sentenceId: sentenceId, systemId: systemId };
+}
+
+/**
+ * MUSHRA 자극 목록: 숨김 참조(사람) + 3.5 kHz 앵커 + 7 kHz 앵커 + TTS 시스템(최대 3개).
+ * 미리 만든 앵커 파일이 있으면 anchorSystemIds 로 넘긴다(그때는 filterHz 를 쓰지 않는다).
+ */
+function buildMushraStimuli(options) {
+  const opts = options || {};
+  const refId = opts.referenceId || 'me';
+  const lowCut = opts.lowFilterHz || EVAL_LIMITS.lowAnchorHz;
+  const midCut = opts.midFilterHz || EVAL_LIMITS.midAnchorHz;
+  const anchorIds = opts.anchorSystemIds || {};
+  const items = [];
+  items.push({ key: 'hidden_ref', role: 'hidden_ref', anchorKind: null, systemId: refId, filterHz: null });
+  if (opts.includeLowAnchor) {
+    items.push({
+      key: 'anchor_low', role: 'anchor', anchorKind: 'low',
+      systemId: anchorIds.low || refId,
+      filterHz: anchorIds.low ? null : lowCut
+    });
+  }
+  if (opts.includeMidAnchor) {
+    items.push({
+      key: 'anchor_mid', role: 'anchor', anchorKind: 'mid',
+      systemId: anchorIds.mid || refId,
+      filterHz: anchorIds.mid ? null : midCut
+    });
+  }
+  const tts = (opts.ttsSystemIds || []).slice(0, EVAL_LIMITS.maxTtsSystems);
+  tts.forEach(function (sid) {
+    items.push({ key: 'sys:' + sid, role: 'system', anchorKind: null, systemId: sid, filterHz: null });
+  });
+  const seed = hashStringSeed(String(opts.seed == null ? 0 : opts.seed) + '|' + String(opts.sentenceId || ''));
+  const ordered = shuffleWithSeed(items, seed);
+  ordered.forEach(function (it, i) { it.slot = i + 1; });
+  return ordered;
+}
+
+/** 한 문장의 제출 행에서 역할별 점수를 뽑는다: 숨김 참조, 3.5 kHz 앵커, 7 kHz 앵커, TTS 시스템. */
+function roleScoresFromRow(row) {
+  const out = { systems: {} };
+  const stimuli = (row && row.stimuli) || [];
+  const scores = (row && row.scores) || {};
+  stimuli.forEach(function (st) {
+    const key = st.key;
+    const v = scores[key];
+    const role = st.role;
+    const ak = st.anchor_kind != null ? st.anchor_kind : st.anchorKind;
+    const fh = st.filter_hz != null ? st.filter_hz : st.filterHz;
+    if (role === 'hidden_ref') out.hidden_ref = v;
+    else if (role === 'anchor' && (ak === 'low' || fh === EVAL_LIMITS.lowAnchorHz || anchorCutoffHz(st.system_id || st.systemId) === EVAL_LIMITS.lowAnchorHz)) out.anchor_low = v;
+    else if (role === 'anchor') out.anchor_mid = v;
+    else if (role === 'system') out.systems[st.system_id || st.systemId] = v;
+  });
+  return out;
+}
+
+/**
+ * 청취자 신뢰도 판정(ITU-R BS.1534-3 사후 스크리닝의 단순화):
+ * 숨김 참조 ≥ hiddenRefMin(기본 90), 3.5 kHz 앵커 ≤ anchorMax(기본 10)면 통과.
+ * 3.5 kHz 앵커가 없으면 anchorOk = null 로 두고 숨김 참조만 본다.
+ */
+function checkCredibility(roleScores, thresholds) {
+  const t = thresholds || {};
+  const hiddenMin = Number.isFinite(Number(t.hiddenRefMin)) ? Number(t.hiddenRefMin) : EVAL_LIMITS.hiddenRefMinScore;
+  const anchorMax = Number.isFinite(Number(t.anchorMax)) ? Number(t.anchorMax) : EVAL_LIMITS.anchorMaxScore;
+  const scores = roleScores || {};
+  const reasons = [];
+  const notes = [];
+  let hiddenRefOk = true;
+  if (scores.hidden_ref === undefined || scores.hidden_ref === null) {
+    hiddenRefOk = false;
+    reasons.push('숨김 참조 점수 없음');
+  } else if (Number(scores.hidden_ref) < hiddenMin) {
+    hiddenRefOk = false;
+    reasons.push('숨김 참조 ' + scores.hidden_ref + '점 < 기준 ' + hiddenMin + '점');
+  }
+  let anchorOk = null;
+  if (scores.anchor_low !== undefined && scores.anchor_low !== null) {
+    anchorOk = Number(scores.anchor_low) <= anchorMax;
+    if (!anchorOk) reasons.push('3.5 kHz 앵커 ' + scores.anchor_low + '점 > 기준 ' + anchorMax + '점');
+  } else {
+    notes.push('3.5 kHz 앵커 미사용(앵커 판정 생략)');
+  }
+  return {
+    hiddenRefOk: hiddenRefOk,
+    anchorOk: anchorOk,
+    pass: hiddenRefOk && anchorOk !== false,
+    reasons: reasons,
+    notes: notes,
+    hiddenRefMin: hiddenMin,
+    anchorMax: anchorMax
+  };
+}
+
+/** MUSHRA 제출 행 전체 요약: 시스템별 평균과 문장별 신뢰도. */
+function summarizeMushra(rows, thresholds) {
+  const list = Array.isArray(rows) ? rows : [];
+  const perSystemMap = {};
+  const credRows = [];
+  let refSum = 0;
+  let refN = 0;
+  let lowSum = 0;
+  let lowN = 0;
+  list.forEach(function (row) {
+    const rs = roleScoresFromRow(row);
+    const cred = checkCredibility(rs, thresholds);
+    credRows.push({
+      sentenceId: row.sentence_id || row.sentenceId || '',
+      pass: cred.pass,
+      hiddenRefOk: cred.hiddenRefOk,
+      anchorOk: cred.anchorOk,
+      hiddenRef: rs.hidden_ref,
+      anchorLow: rs.anchor_low,
+      reasons: cred.reasons,
+      notes: cred.notes
+    });
+    Object.keys(rs.systems || {}).forEach(function (sid) {
+      const v = Number(rs.systems[sid]);
+      if (!Number.isFinite(v)) return;
+      if (!perSystemMap[sid]) perSystemMap[sid] = { systemId: sid, sum: 0, n: 0 };
+      perSystemMap[sid].sum += v;
+      perSystemMap[sid].n += 1;
+    });
+    if (rs.hidden_ref !== undefined && rs.hidden_ref !== null && Number.isFinite(Number(rs.hidden_ref))) {
+      refSum += Number(rs.hidden_ref);
+      refN += 1;
+    }
+    if (rs.anchor_low !== undefined && rs.anchor_low !== null && Number.isFinite(Number(rs.anchor_low))) {
+      lowSum += Number(rs.anchor_low);
+      lowN += 1;
+    }
+  });
+  const perSystem = Object.keys(perSystemMap).map(function (sid) {
+    const e = perSystemMap[sid];
+    return { systemId: sid, mean: roundTo(e.sum / e.n, 1), n: e.n };
+  }).sort(function (a, b) { return b.mean - a.mean; });
+  const passCount = credRows.filter(function (r) { return r.pass; }).length;
+  return {
+    perSystem: perSystem,
+    hiddenRefMean: refN ? roundTo(refSum / refN, 1) : null,
+    anchorLowMean: lowN ? roundTo(lowSum / lowN, 1) : null,
+    credibility: {
+      passCount: passCount,
+      total: credRows.length,
+      passRate: credRows.length ? roundTo(passCount / credRows.length, 3) : null,
+      rows: credRows
+    }
+  };
+}
+
+/**
+ * 블라인드 튜링 2AFC 요약. 정확도 = 정답 / (정답+오답). 50%면 구분 불가.
+ * '구분 불가'는 결정 응답에서 빼고, 보정 정확도에서는 0.5(찍기)로 센다.
+ */
+function summarizeTuring(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  let correct = 0;
+  let incorrect = 0;
+  let undecided = 0;
+  list.forEach(function (r) {
+    if (r.correct === true) correct += 1;
+    else if (r.correct === false) incorrect += 1;
+    else undecided += 1;
+  });
+  const decided = correct + incorrect;
+  const accuracy = decided ? roundTo((correct / decided) * 100, 1) : null;
+  const adjustedAccuracy = list.length ? roundTo(((correct + undecided * 0.5) / list.length) * 100, 1) : null;
+  return {
+    total: list.length,
+    correct: correct,
+    incorrect: incorrect,
+    undecided: undecided,
+    decided: decided,
+    accuracy: accuracy,
+    adjustedAccuracy: adjustedAccuracy,
+    turingGrade: accuracy !== null && accuracy <= 60
+  };
+}
+
+function csvEscape(value) {
+  const s = value === undefined || value === null ? '' : String(value);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function buildCsv(header, rows) {
+  const lines = [header.map(csvEscape).join(',')];
+  (rows || []).forEach(function (r) { lines.push(r.map(csvEscape).join(',')); });
+  return lines.join('\n') + '\n';
+}
+
+function buildExportPayload(input) {
+  const src = input || {};
+  const rows = src.mushraRows || [];
+  const turingRows = src.turingRows || [];
+  const thresholds = src.thresholds || {};
+  return {
+    tool: 'korean-tts-kit eval-ui',
+    version: 1,
+    exported_at: src.exportedAt || null,
+    demo: !!src.demo,
+    session: src.session || {},
+    thresholds: {
+      hidden_ref_min: Number.isFinite(Number(thresholds.hiddenRefMin)) ? Number(thresholds.hiddenRefMin) : EVAL_LIMITS.hiddenRefMinScore,
+      anchor_3p5k_max: Number.isFinite(Number(thresholds.anchorMax)) ? Number(thresholds.anchorMax) : EVAL_LIMITS.anchorMaxScore
+    },
+    mushra: { rows: rows, summary: summarizeMushra(rows, thresholds) },
+    turing: { rows: turingRows, summary: summarizeTuring(turingRows) }
+  };
+}
+
+function buildResultCsv(payload) {
+  const header = ['mode', 'sentence_id', 'item', 'role', 'score_0_100', 'answer', 'human_side', 'correct', 'degradation', 'gain_match', 'demo', 'seed'];
+  const rows = [];
+  const mRows = (payload && payload.mushra && payload.mushra.rows) || [];
+  const tRows = (payload && payload.turing && payload.turing.rows) || [];
+  mRows.forEach(function (row) {
+    (row.stimuli || []).forEach(function (st) {
+      const role = st.role === 'system'
+        ? 'system:' + (st.system_id || st.systemId)
+        : (st.role === 'anchor' ? 'anchor:' + (st.anchor_kind || st.anchorKind || '') : st.role);
+      rows.push([
+        'mushra', row.sentence_id, st.key, role,
+        row.scores ? row.scores[st.key] : '', '', '', '',
+        row.degradation, row.gain_match, row.demo, row.seed
+      ]);
+    });
+  });
+  tRows.forEach(function (row) {
+    const humanSide = row.human_side || (row.a === 'me' ? 'A' : (row.b === 'me' ? 'B' : ''));
+    rows.push([
+      'turing', row.sentence_id, row.tts_system_id, 'tts_vs_human', '',
+      row.answer || '', humanSide,
+      row.correct === true ? 'true' : (row.correct === false ? 'false' : ''),
+      row.degradation, row.gain_match, row.demo, row.seed
+    ]);
+  });
+  return buildCsv(header, rows);
+}
+
+function matchLoudnessGain(rms, target) {
+  const r = Number(rms);
+  const t = Number(target);
+  if (!Number.isFinite(r) || r <= 1e-6 || !Number.isFinite(t) || t <= 0) return 1;
+  return clamp(t / r, 0.05, 20);
+}
+/* CORE_END */
+
+(function () {
+  'use strict';
+
+  function $(id) { return document.getElementById(id); }
+
+  var DEMO_SENTENCES = [
+    { id: 'd01', category: '데모', text: '안녕하세요. 오늘은 사람 목소리와 합성 음성을 비교합니다.' },
+    { id: 'd02', category: '데모', text: '이 문장은 데모용으로 코드에서 합성한 참고 신호입니다.' },
+    { id: 'd03', category: '데모', text: '3.5킬로헤르츠 앵커와 7킬로헤르츠 앵커의 차이를 들어 보세요.' },
+    { id: 'd04', category: '데모', text: '동일 열화를 켜면 마이크와 방의 차이가 줄고 운율이 드러납니다.' },
+    { id: 'd05', category: '데모', text: '평가가 끝나면 JSON이나 CSV로 결과를 내보낼 수 있습니다.' }
+  ];
+
+  var state = {
+    mode: 'mushra',
+    demo: false,
+    manifest: null,
+    sentences: [],
+    systems: {},
+    decodedFiles: [],
+    buffers: {},
+    sentenceIndex: 0,
+    seed: 42,
+    degradation: 'none',
+    gainMatch: true,
+    thresholds: { hiddenRefMin: 90, anchorMax: 10 },
+    anchors: { low: true, mid: true },
+    allowUnplayed: false,
+    mushra: { trials: {}, results: [] },
+    turing: { systemChoice: 'auto', trials: {}, results: [] },
+    completed: { mushra: false, turing: false }
+  };
+
+  var audio = {
+    ctx: null,
+    noiseBuffer: null,
+    currentKey: null,
+    currentFilterHz: null,
+    source: null,
+    noiseSource: null,
+    nodes: [],
+    startCtxTime: 0,
+    startOffset: 0,
+    duration: 0,
+    isPlaying: false,
+    pausedAt: 0,
+    rafId: null,
+    lastPlayedKey: null,
+    lastPlayedFilterHz: null
+  };
+
+  var toastTimer = null;
+
+  function showToast(message) {
+    var el = $('toast');
+    el.textContent = message;
+    el.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 3600);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function bufferKey(sentenceId, systemId) { return sentenceId + '::' + systemId; }
+  function mushraKey(sentenceId, stimKey) { return 'm|' + sentenceId + '|' + stimKey; }
+  function turingKey(sentenceId, side) { return 't|' + sentenceId + '|' + side; }
+
+  function currentSentence() {
+    return state.sentences.length ? state.sentences[state.sentenceIndex] : null;
+  }
+
+  function systemIds() { return Object.keys(state.systems); }
+
+  function referenceSystemId() {
+    var ids = systemIds();
+    for (var i = 0; i < ids.length; i++) {
+      if (state.systems[ids[i]].role === 'reference') return ids[i];
+    }
+    return ids.indexOf('me') >= 0 ? 'me' : (ids[0] || 'me');
+  }
+
+  function ttsSystemIds() {
+    return systemIds().filter(function (id) { return state.systems[id].role === 'tts'; });
+  }
+
+  function anchorSystemIds() {
+    var out = { low: null, mid: null };
+    systemIds().forEach(function (id) {
+      var sys = state.systems[id];
+      if (sys.role !== 'anchor') return;
+      if (sys.filterHz === EVAL_LIMITS.lowAnchorHz && !out.low) out.low = id;
+      else if (sys.filterHz === EVAL_LIMITS.midAnchorHz && !out.mid) out.mid = id;
+    });
+    return out;
+  }
+
+  function systemLabel(id) {
+    if (id === 'me' && (!state.systems[id] || state.systems[id].role === 'reference')) return '사람 음성 (me)';
+    return state.systems[id] ? (state.systems[id].label || id) : id;
+  }
+
+  function availableForSentence(sid, sysId) {
+    return !!state.buffers[bufferKey(sid, sysId)];
+  }
+
+  function hasEvalData() {
+    return state.sentences.length > 0 && Object.keys(state.buffers).length > 0;
+  }
+
+  // ---------------------------------------------------------------- audio ---
+
+  function ensureAudio() {
+    if (!audio.ctx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      audio.ctx = new AC();
+    }
+    if (audio.ctx.state === 'suspended' && audio.ctx.resume) {
+      audio.ctx.resume().catch(function () {});
+    }
+    if (!audio.noiseBuffer) audio.noiseBuffer = makeNoiseBuffer(audio.ctx);
+    return audio.ctx;
+  }
+
+  function makeNoiseBuffer(ctx) {
+    var len = Math.round(ctx.sampleRate * 2);
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var data = buf.getChannelData(0);
+    var rng = mulberry32(987654321);
+    var scale = Math.sqrt(3); // uniform[-1,1] RMS = 1/sqrt(3) → RMS 1
+    for (var i = 0; i < len; i++) data[i] = (rng() * 2 - 1) * scale;
+    return buf;
+  }
+
+  function computeBufferRms(buffer) {
+    var sum = 0;
+    var count = 0;
+    for (var ch = 0; ch < buffer.numberOfChannels; ch++) {
+      var data = buffer.getChannelData(ch);
+      for (var i = 0; i < data.length; i++) {
+        var v = data[i];
+        sum += v * v;
+      }
+      count += data.length;
+    }
+    return count ? Math.sqrt(sum / count) : 0;
+  }
+
+  /** 2N차 Butterworth 저역통과(기본 24차 = biquad 12단). 3.5 kHz는 4 kHz에서 약 -29 dB, 4.5 kHz에서 약 -55 dB. */
+  function createLowpassChain(ctx, cutoffHz) {
+    var qs = butterworthQs(EVAL_LIMITS.filterStages);
+    var freq = Math.min(cutoffHz, ctx.sampleRate * 0.45);
+    var nodes = [];
+    var input = null;
+    var prev = null;
+    qs.forEach(function (q, i) {
+      var f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = freq;
+      f.Q.value = q;
+      nodes.push(f);
+      if (i === 0) input = f;
+      else prev.connect(f);
+      prev = f;
+    });
+    return { input: input, output: prev, nodes: nodes };
+  }
+
+  function playbackPosition() {
+    if (!audio.isPlaying || !audio.ctx) return audio.pausedAt;
+    return clamp(audio.startOffset + (audio.ctx.currentTime - audio.startCtxTime), 0, audio.duration);
+  }
+
+  function teardownAudioNodes() {
+    if (audio.source) {
+      audio.source.onended = null;
+      try { audio.source.stop(); } catch (e) { /* already stopped */ }
+      try { audio.source.disconnect(); } catch (e) { /* ignore */ }
+      audio.source = null;
+    }
+    if (audio.noiseSource) {
+      try { audio.noiseSource.stop(); } catch (e) { /* ignore */ }
+      try { audio.noiseSource.disconnect(); } catch (e) { /* ignore */ }
+      audio.noiseSource = null;
+    }
+    audio.nodes.forEach(function (n) { try { n.disconnect(); } catch (e) { /* ignore */ } });
+    audio.nodes = [];
+  }
+
+  function stopPlaybackAt(position) {
+    teardownAudioNodes();
+    audio.isPlaying = false;
+    audio.pausedAt = clamp(position == null ? 0 : position, 0, audio.duration || 0);
+    if (audio.rafId) { cancelAnimationFrame(audio.rafId); audio.rafId = null; }
+    updatePlaybackUI();
+  }
+
+  function startPlayback(key, filterHz, startAt) {
+    var target = resolveKey(key);
+    if (!target) return;
+    var info = state.buffers[bufferKey(target.sentenceId, target.systemId)];
+    if (!info) { showToast('이 자극의 오디오를 찾을 수 없습니다.'); return; }
+    var ctx = ensureAudio();
+    teardownAudioNodes();
+    var buffer = info.buffer;
+    var duration = buffer.duration;
+    var start = Number(startAt);
+    if (!Number.isFinite(start) || start < 0) start = 0;
+    if (start >= duration - 0.02) start = 0;
+
+    var src = ctx.createBufferSource();
+    src.buffer = buffer;
+    var gainVal = state.gainMatch ? matchLoudnessGain(info.rms, EVAL_LIMITS.loudnessTargetRms) : 1;
+    var effectiveRms = state.gainMatch ? EVAL_LIMITS.loudnessTargetRms : info.rms;
+    var gainNode = ctx.createGain();
+    gainNode.gain.value = gainVal;
+    src.connect(gainNode);
+    var last = gainNode;
+    var nodes = [gainNode];
+
+    if (filterHz) {
+      var anchorChain = createLowpassChain(ctx, filterHz);
+      last.connect(anchorChain.input);
+      last = anchorChain.output;
+      anchorChain.nodes.forEach(function (n) { nodes.push(n); });
+    }
+    var deg = degradationSpec(state.degradation);
+    if (deg.cutoffHz) {
+      var degChain = createLowpassChain(ctx, deg.cutoffHz);
+      last.connect(degChain.input);
+      last = degChain.output;
+      degChain.nodes.forEach(function (n) { nodes.push(n); });
+    }
+    last.connect(ctx.destination);
+    nodes.push(last);
+
+    var noise = null;
+    if (deg.snrDb) {
+      noise = ctx.createBufferSource();
+      noise.buffer = audio.noiseBuffer;
+      noise.loop = true;
+      var noiseGain = ctx.createGain();
+      var snrLin = Math.pow(10, deg.snrDb / 20);
+      noiseGain.gain.value = Math.max(effectiveRms, 0.0001) / snrLin;
+      noise.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      nodes.push(noiseGain);
+    }
+
+    audio.currentKey = key;
+    audio.currentFilterHz = filterHz || null;
+    audio.source = src;
+    audio.noiseSource = noise;
+    audio.nodes = nodes;
+    audio.duration = duration;
+    audio.startOffset = start;
+    audio.startCtxTime = ctx.currentTime;
+    audio.isPlaying = true;
+    audio.pausedAt = start;
+    audio.lastPlayedKey = key;
+    audio.lastPlayedFilterHz = filterHz || null;
+
+    src.onended = function () {
+      if (audio.source !== src) return;
+      stopPlaybackAt(duration);
+    };
+    if (noise) noise.start(0);
+    src.start(0, start);
+    startTicker();
+    updatePlaybackUI();
+  }
+
+  function startTicker() {
+    if (audio.rafId) cancelAnimationFrame(audio.rafId);
+    var tick = function () {
+      updatePlaybackUI();
+      if (audio.isPlaying) audio.rafId = requestAnimationFrame(tick);
+      else audio.rafId = null;
+    };
+    audio.rafId = requestAnimationFrame(tick);
+  }
+
+  function resolveKey(key) {
+    var parts = String(key || '').split('|');
+    if (parts[0] === 'm') {
+      var sid = parts[1];
+      var stimKey = parts.slice(2).join('|');
+      var trial = state.mushra.trials[sid];
+      if (!trial) return null;
+      var st = trial.stimuli.find(function (s) { return s.key === stimKey; });
+      if (!st) return null;
+      return { kind: 'mushra', sentenceId: sid, systemId: st.systemId, filterHz: st.filterHz || null, stimKey: stimKey };
+    }
+    if (parts[0] === 't') {
+      var tsid = parts[1];
+      var side = parts[2];
+      var tt = state.turing.trials[tsid];
+      if (!tt || (side !== 'A' && side !== 'B')) return null;
+      return { kind: 'turing', sentenceId: tsid, systemId: tt.sides[side], filterHz: null, side: side };
+    }
+    return null;
+  }
+
+  function timeInfoForKey(key) {
+    var t = resolveKey(key);
+    if (!t) return null;
+    var info = state.buffers[bufferKey(t.sentenceId, t.systemId)];
+    return info ? { duration: info.duration } : null;
+  }
+
+  function markPlayed(target) {
+    if (target.kind === 'mushra') {
+      var trial = state.mushra.trials[target.sentenceId];
+      if (trial) trial.played[target.stimKey] = true;
+      var key = mushraKey(target.sentenceId, target.stimKey);
+      var badge = document.querySelector('[data-played-key="' + key + '"]');
+      if (badge) {
+        badge.textContent = '청취함';
+        badge.className = 'badge gate-pass';
+      }
+    } else {
+      var tt = state.turing.trials[target.sentenceId];
+      if (tt) tt.played[target.side] = true;
+    }
+  }
+
+  function togglePlaybackByKey(key) {
+    var target = resolveKey(key);
+    if (!target) return;
+    var info = state.buffers[bufferKey(target.sentenceId, target.systemId)];
+    if (!info) { showToast('이 자극의 오디오를 찾을 수 없습니다.'); return; }
+    markPlayed(target);
+    if (audio.currentKey === key) {
+      if (audio.isPlaying) {
+        stopPlaybackAt(playbackPosition());
+      } else {
+        var resumeAt = audio.pausedAt >= audio.duration - 0.02 ? 0 : audio.pausedAt;
+        startPlayback(key, target.filterHz, resumeAt);
+      }
+      return;
+    }
+    var switchAt = (audio.isPlaying && audio.currentKey) ? playbackPosition() : 0;
+    startPlayback(key, target.filterHz, switchAt);
+  }
+
+  function updatePlaybackUI() {
+    var cur = audio.currentKey;
+    var pos = playbackPosition();
+    var turingSid = currentSentence() ? currentSentence().id : null;
+    document.querySelectorAll('[data-time-key]').forEach(function (node) {
+      var k = node.getAttribute('data-time-key');
+      var realKey = k === 'turingA' ? turingKey(turingSid, 'A') : (k === 'turingB' ? turingKey(turingSid, 'B') : k);
+      var info = timeInfoForKey(realKey);
+      if (!info) { node.textContent = '0.0 / 0.0 s'; return; }
+      var p = (realKey === cur && audio.isPlaying) ? pos : (realKey === cur ? audio.pausedAt : 0);
+      node.textContent = p.toFixed(1) + ' / ' + info.duration.toFixed(1) + ' s';
+    });
+    document.querySelectorAll('[data-play-key]').forEach(function (btn) {
+      var k = btn.getAttribute('data-play-key');
+      var active = (k === cur && audio.isPlaying);
+      btn.classList.toggle('playing', active);
+      if (btn.getAttribute('data-play-kind') === 'mushra') {
+        if (active) btn.textContent = '⏸ 일시정지';
+        else if (k === cur && audio.pausedAt > 0.01 && audio.pausedAt < audio.duration - 0.02) btn.textContent = '▶ 이어 듣기';
+        else btn.textContent = '▶ 듣기';
+      }
+    });
+    document.querySelectorAll('[data-row-key]').forEach(function (row) {
+      row.classList.toggle('playing', row.getAttribute('data-row-key') === cur && audio.isPlaying);
+    });
+  }
+
+  // ------------------------------------------------------ catalog / loads ---
+
+  function resetMushraRun(clearResults) {
+    state.mushra.trials = {};
+    if (clearResults) state.mushra.results = [];
+    state.completed.mushra = false;
+  }
+
+  function resetTuringRun(clearResults) {
+    state.turing.trials = {};
+    if (clearResults) state.turing.results = [];
+    state.completed.turing = false;
+  }
+
+  function resetAllRuns(clearResults) {
+    resetMushraRun(clearResults);
+    resetTuringRun(clearResults);
+  }
+
+  function inferCatalogFromFiles(decoded) {
+    var ids = [];
+    var sysIds = [];
+    decoded.forEach(function (item) {
+      var sid = extractSentenceId(item.rel, null);
+      if (sid && ids.indexOf(sid) < 0) ids.push(sid);
+      var raw = item.rel.replace(/\\/g, '/');
+      var segs = raw.replace(/\.[A-Za-z0-9]+$/, '').split('/').filter(Boolean);
+      var sys = null;
+      if (segs.length >= 2) sys = segs[segs.length - 2].normalize('NFC');
+      if (!sys) {
+        var tokens = pathTokens(item.rel).filter(function (t) { return t !== sid; });
+        sys = tokens.length ? tokens[0] : 'me';
+      }
+      if (sys && sysIds.indexOf(sys) < 0) sysIds.push(sys);
+    });
+    ids.sort();
+    sysIds.sort();
+    state.sentences = ids.map(function (id) { return { id: id, category: '', text: '' }; });
+    state.systems = {};
+    sysIds.forEach(function (id) {
+      var isAnchor = /^anchor/i.test(id);
+      var fh = anchorCutoffHz(id);
+      state.systems[id] = {
+        id: id,
+        role: isAnchor ? 'anchor' : (id === 'me' ? 'reference' : 'tts'),
+        label: id,
+        filterHz: isAnchor ? (fh || null) : null
+      };
+    });
+  }
+
+  function applyManifest(obj) {
+    if (!obj || typeof obj !== 'object') throw new Error('JSON 최상위가 객체가 아닙니다.');
+    if (obj.format && obj.format !== 'korean-tts-kit-eval-manifest') {
+      showToast('알 수 없는 매니페스트 형식입니다: ' + obj.format);
+    }
+    state.manifest = obj;
+    var sentences = Array.isArray(obj.sentences) ? obj.sentences : [];
+    state.sentences = sentences.map(function (s) {
+      return { id: String(s.id || ''), category: s.category || '', text: s.text || '' };
+    }).filter(function (s) { return !!s.id; });
+    state.systems = {};
+    var sysList = Array.isArray(obj.systems) ? obj.systems : [];
+    sysList.forEach(function (s) {
+      if (!s || !s.id) return;
+      var id = String(s.id);
+      var role = s.role || (id === 'me' ? 'reference' : 'tts');
+      var fh = s.filter_hz != null ? Number(s.filter_hz) : anchorCutoffHz(id);
+      if (role === 'anchor' || (fh && (/anchor/i.test(id) || s.role === 'anchor'))) role = 'anchor';
+      state.systems[id] = { id: id, role: role, label: s.label || id, filterHz: role === 'anchor' ? (fh || null) : null };
+    });
+    if (obj.seed != null && Number.isFinite(Number(obj.seed))) {
+      state.seed = Number(obj.seed);
+      $('seedInput').value = String(state.seed);
+    }
+    state.demo = false;
+  }
+
+  function regroupBuffers() {
+    state.buffers = {};
+    var sentenceIds = state.sentences.map(function (s) { return s.id; });
+    var sysIds = systemIds();
+    var matched = 0;
+    var unmatched = [];
+    state.decodedFiles.forEach(function (item) {
+      var m = matchStimulusFile(item.rel, sentenceIds.length ? sentenceIds : null, sysIds.length ? sysIds : null);
+      if (!m) { unmatched.push(item.rel); return; }
+      if (!state.systems[m.systemId]) {
+        state.systems[m.systemId] = { id: m.systemId, role: m.systemId === 'me' ? 'reference' : 'tts', label: m.systemId, filterHz: null };
+      }
+      state.buffers[bufferKey(m.sentenceId, m.systemId)] = {
+        buffer: item.buffer,
+        rms: item.rms,
+        duration: item.buffer.duration,
+        file: item.rel
+      };
+      matched += 1;
+    });
+    if (!state.sentences.length) {
+      var foundIds = [];
+      Object.keys(state.buffers).forEach(function (k) {
+        var sid = k.split('::')[0];
+        if (foundIds.indexOf(sid) < 0) foundIds.push(sid);
+      });
+      foundIds.sort();
+      state.sentences = foundIds.map(function (id) { return { id: id, category: '', text: '' }; });
+    }
+    return { matched: matched, unmatched: unmatched };
+  }
+
+  function refreshLoadStatus(extra) {
+    var n = state.sentences.length;
+    var sysList = systemIds();
+    if (!n) {
+      $('loadStatus').textContent = '아직 평가 자극이 없습니다. me/ base/ tuned/ 폴더를 선택하거나 데모로 시작하세요.';
+      $('autoInfo').textContent = '';
+      return;
+    }
+    var loaded = Object.keys(state.buffers).length;
+    var msg;
+    if (state.demo) {
+      msg = '데모 문장 ' + n + '개 · 데모 신호 ' + loaded + '개 (시스템 ' + sysList.join(', ') + ')';
+    } else {
+      msg = '문장 ' + n + '개 · 시스템 ' + (sysList.join(', ') || '없음') + ' · 불러온 자극 ' + loaded + '개';
+      var tts = ttsSystemIds();
+      var withRef = 0;
+      state.sentences.forEach(function (s) {
+        if (availableForSentence(s.id, referenceSystemId())) withRef += 1;
+      });
+      if (!loaded) msg += ' · 매니페스트만 불러왔습니다 — WAV 파일/폴더를 이어서 선택하세요';
+      else if (!tts.length) msg += ' · ⚠️ TTS 시스템이 없습니다';
+      else if (!withRef) msg += ' · ⚠️ 참조(사람) 자극 ' + referenceSystemId() + '가 없습니다 — 참조 폴더의 WAV를 함께 불러오세요';
+    }
+    if (extra) msg += ' · ' + extra;
+    $('loadStatus').textContent = msg;
+  }
+
+  async function decodeWavFiles(fileList) {
+    var files = Array.prototype.slice.call(fileList || []).filter(function (f) {
+      return /\.wav$/i.test(f.name) || /wav/i.test(f.type || '');
+    });
+    if (!files.length) { showToast('WAV 파일이 선택되지 않았습니다.'); return; }
+    var ctx = ensureAudio();
+    $('loadStatus').textContent = 'WAV 디코딩 중… (' + files.length + '개)';
+    var decoded = [];
+    var failed = [];
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      try {
+        var arr = await file.arrayBuffer();
+        var buffer = await ctx.decodeAudioData(arr);
+        decoded.push({
+          rel: file.webkitRelativePath || file.name,
+          buffer: buffer,
+          rms: computeBufferRms(buffer)
+        });
+      } catch (e) {
+        failed.push(file.name);
+      }
+    }
+    if (!decoded.length) {
+      $('loadStatus').textContent = 'WAV 를 하나도 읽지 못했습니다 (' + failed.length + '개 실패). 16-bit PCM WAV인지 확인하세요.';
+      showToast('WAV 디코딩에 실패했습니다.');
+      return;
+    }
+    state.demo = false;
+    state.decodedFiles = decoded;
+    if (!state.manifest) inferCatalogFromFiles(decoded);
+    var reg = regroupBuffers();
+    resetAllRuns(true);
+    state.sentenceIndex = 0;
+    renderAll();
+    var extra = '매칭 ' + reg.matched + '개';
+    if (failed.length) extra += ' · 디코딩 실패 ' + failed.length + '개';
+    if (reg.unmatched.length) extra += ' · 무시한 파일 ' + reg.unmatched.length + '개';
+    refreshLoadStatus(extra);
+    var info = '';
+    if (failed.length) info += '디코딩 실패: ' + failed.slice(0, 3).join(', ') + (failed.length > 3 ? ' 외' : '') + '. ';
+    if (reg.unmatched.length) info += '문장 번호를 찾지 못해 무시한 파일: ' + reg.unmatched.slice(0, 3).join(', ') + (reg.unmatched.length > 3 ? ' 외' : '') + '.';
+    $('autoInfo').textContent = info.trim();
+    showToast('평가 자극 ' + reg.matched + '개를 불러왔습니다.');
+  }
+
+  async function loadManifestFromFile(file) {
+    try {
+      var text = await file.text();
+      var obj = JSON.parse(text);
+      applyManifest(obj);
+      var reg = { matched: 0, unmatched: [] };
+      if (state.decodedFiles.length) {
+        reg = regroupBuffers();
+      } else {
+        state.buffers = {};
+      }
+      resetAllRuns(true);
+      state.sentenceIndex = 0;
+      renderAll();
+      var extra = state.decodedFiles.length ? ('매칭 ' + reg.matched + '개' + (reg.unmatched.length ? ' · 무시 ' + reg.unmatched.length + '개' : '')) : '';
+      refreshLoadStatus(extra);
+      showToast('매니페스트를 불러왔습니다: 문장 ' + state.sentences.length + '개 · 시스템 ' + systemIds().length + '개');
+    } catch (e) {
+      showToast('매니페스트를 읽지 못했습니다: ' + e.message);
+    }
+  }
+
+  // -------------------------------------------------------- demo signals ---
+
+  function synthesizeDemoVoice(ctx, sentenceId, variant, sentenceIndex) {
+    var sr = 24000;
+    var rng = mulberry32(hashStringSeed('demo|' + sentenceId + '|' + variant));
+    var duration = 2.1 + (sentenceIndex % 3) * 0.26;
+    var n = Math.round(duration * sr);
+    var out = new Float32Array(n);
+    var baseF0 = 148 + (sentenceIndex % 5) * 9;
+    var cfg;
+    if (variant === 'me') {
+      cfg = { f0: baseF0, formants: [700, 1220, 2600], vib: 0.010, vibRate: 5.3, sib: 0.24, tilt: 1.0 };
+    } else if (variant === 'tuned') {
+      cfg = { f0: baseF0 * 1.01, formants: [640, 1160, 2450], vib: 0.005, vibRate: 5.0, sib: 0.12, tilt: 0.86 };
+    } else {
+      cfg = { f0: baseF0 * 0.98, formants: [520, 1020, 2300], vib: 0.0, vibRate: 4.0, sib: 0.035, tilt: 0.62 };
+    }
+    var syllables = 5;
+    var sylDur = duration / syllables;
+    var harmonics = 18;
+    var tick = 2 * Math.PI;
+    var ph = 0;
+    for (var i = 0; i < n; i++) {
+      var t = i / sr;
+      var syl = Math.min(syllables - 1, Math.floor(t / sylDur));
+      var local = t - syl * sylDur;
+      var u = local / sylDur;
+      var attack = Math.min(1, local / 0.02);
+      var release = Math.min(1, (sylDur - local) / 0.035);
+      var env = Math.max(0, Math.min(attack, release));
+      if (env <= 0) continue;
+      var pitch = cfg.f0 * (1 + 0.09 * Math.sin(Math.PI * u) - 0.04 * u + cfg.vib * Math.sin(tick * cfg.vibRate * t));
+      ph += (tick * pitch) / sr;
+      var s = 0;
+      for (var k = 1; k <= harmonics; k++) {
+        var fk = k * pitch;
+        if (fk > sr * 0.45) break;
+        var w = Math.exp(-Math.pow((fk - cfg.formants[0]) / 190, 2)) * 2.6
+          + Math.exp(-Math.pow((fk - cfg.formants[1]) / 240, 2)) * 2.0
+          + Math.exp(-Math.pow((fk - cfg.formants[2]) / 320, 2)) * 1.4
+          + 0.35;
+        w *= Math.pow(k, -1.05) * Math.pow(cfg.tilt, k - 1);
+        s += w * Math.sin(k * ph + (k % 2 ? 0.15 : 0));
+      }
+      if (syl % 2 === 0 && local < 0.08) {
+        var burstEnv = Math.sin(Math.PI * Math.min(1, local / 0.08));
+        var white = rng() * 2 - 1;
+        s += cfg.sib * burstEnv * 6 * white * Math.sin(Math.PI * u);
+      }
+      out[i] = s * env;
+    }
+    var peak = 0;
+    for (var j = 0; j < n; j++) {
+      var a = Math.abs(out[j]);
+      if (a > peak) peak = a;
+    }
+    var scale = peak > 1e-6 ? 0.85 / peak : 1;
+    var buffer = ctx.createBuffer(1, n, sr);
+    var data = buffer.getChannelData(0);
+    for (var m = 0; m < n; m++) data[m] = out[m] * scale;
+    return buffer;
+  }
+
+  function loadDemoMode() {
+    var ctx = ensureAudio();
+    state.demo = true;
+    state.manifest = null;
+    state.decodedFiles = [];
+    state.sentences = DEMO_SENTENCES.map(function (s) { return { id: s.id, category: s.category, text: s.text }; });
+    state.systems = {
+      me: { id: 'me', role: 'reference', label: '사람 음성 (me · 데모 합성 참고음)', filterHz: null },
+      base: { id: 'base', role: 'tts', label: 'base (데모 합성 참고음)', filterHz: null },
+      tuned: { id: 'tuned', role: 'tts', label: 'tuned (데모 합성 참고음)', filterHz: null }
+    };
+    state.buffers = {};
+    state.sentences.forEach(function (s, si) {
+      ['me', 'base', 'tuned'].forEach(function (variant) {
+        var buffer = synthesizeDemoVoice(ctx, s.id, variant, si);
+        state.buffers[bufferKey(s.id, variant)] = { buffer: buffer, rms: computeBufferRms(buffer), duration: buffer.duration, file: 'demo/' + variant + '/' + s.id + '.wav' };
+      });
+    });
+    resetAllRuns(true);
+    state.sentenceIndex = 0;
+    renderAll();
+    refreshLoadStatus();
+    showToast('데모 신호를 불러왔습니다 (사람 목소리가 아닌 합성 참고음).');
+  }
+
+  // --------------------------------------------------------- MUSHRA trial ---
+
+  function mushraConfigKey(sid) {
+    var tts = ttsSystemIds().filter(function (id) { return availableForSentence(sid, id); });
+    var anchors = anchorSystemIds();
+    var preLow = anchors.low && availableForSentence(sid, anchors.low) ? anchors.low : null;
+    var preMid = anchors.mid && availableForSentence(sid, anchors.mid) ? anchors.mid : null;
+    return JSON.stringify([state.seed, referenceSystemId(), tts, state.anchors.low, state.anchors.mid, preLow, preMid]);
+  }
+
+  function ensureMushraTrial(sid) {
+    var key = mushraConfigKey(sid);
+    var trial = state.mushra.trials[sid];
+    if (trial && trial.configKey === key) return trial;
+    var refId = referenceSystemId();
+    var tts = ttsSystemIds().filter(function (id) { return availableForSentence(sid, id); });
+    var anchors = anchorSystemIds();
+    var preLow = anchors.low && availableForSentence(sid, anchors.low) ? anchors.low : null;
+    var preMid = anchors.mid && availableForSentence(sid, anchors.mid) ? anchors.mid : null;
+    var stimuli = buildMushraStimuli({
+      referenceId: refId,
+      ttsSystemIds: tts,
+      includeLowAnchor: state.anchors.low && availableForSentence(sid, refId),
+      includeMidAnchor: state.anchors.mid && availableForSentence(sid, refId),
+      anchorSystemIds: { low: preLow, mid: preMid },
+      seed: state.seed,
+      sentenceId: sid
+    });
+    trial = { configKey: key, stimuli: stimuli, scores: {}, moved: {}, played: {}, submitted: false };
+    state.mushra.trials[sid] = trial;
+    return trial;
+  }
+
+  function renderMushraCard() {
+    var container = $('mushraStimuli');
+    var hint = $('mushraHint');
+    var s = currentSentence();
+    var allowBox = $('allowUnplayedCheck');
+    if (allowBox) allowBox.checked = state.allowUnplayed;
+    if (!s || !hasEvalData()) {
+      container.innerHTML = '<p class="hint">평가 자극을 불러오면 무작위 순서의 자극 목록이 나타납니다.</p>';
+      hint.textContent = '';
+      return;
+    }
+    if (!availableForSentence(s.id, referenceSystemId())) {
+      container.innerHTML = '<p class="hint">이 문장에 참조(사람) 자극이 없어 MUSHRA를 구성할 수 없습니다. ' + escapeHtml(referenceSystemId()) + ' 폴더의 WAV를 함께 불러오세요.</p>';
+      hint.textContent = '';
+      return;
+    }
+    var trial = ensureMushraTrial(s.id);
+    if (!trial.stimuli.length) {
+      container.innerHTML = '<p class="hint">이 문장에 채점할 자극이 없습니다.</p>';
+      return;
+    }
+    var rows = trial.stimuli.map(function (st, i) {
+      var key = mushraKey(s.id, st.key);
+      var score = trial.scores[st.key] != null ? trial.scores[st.key] : EVAL_LIMITS.cqsDefault;
+      var played = !!trial.played[st.key];
+      return '<div class="stim-row" data-row-key="' + escapeHtml(key) + '">'
+        + '<div class="stim-head">'
+        + '<span class="slot">' + (i + 1) + '</span>'
+        + '<strong>자극 ' + (i + 1) + '</strong>'
+        + '<button type="button" class="small" data-play-key="' + escapeHtml(key) + '" data-play-kind="mushra">▶ 듣기</button>'
+        + '<span class="stim-time" data-time-key="' + escapeHtml(key) + '">0.0 / 0.0 s</span>'
+        + '<span class="badge ' + (played ? 'gate-pass' : 'neutral') + '" data-played-key="' + escapeHtml(key) + '">' + (played ? '청취함' : '미청취') + '</span>'
+        + '</div>'
+        + '<input type="range" min="0" max="100" step="1" value="' + score + '" data-score-key="' + escapeHtml(key) + '" aria-label="자극 ' + (i + 1) + ' 점수">'
+        + '<div class="cqs-ticks"><span>0 나쁨</span><span>20 미흡</span><span>40 보통</span><span>60 좋음</span><span>80 우수</span><span>100</span></div>'
+        + '<div class="score-line"><span class="hint">점수</span><span class="score-value" data-scoreval-key="' + escapeHtml(key) + '">' + score + '</span>'
+        + '<span class="badge neutral" data-cqs-key="' + escapeHtml(key) + '">' + escapeHtml(cqsLabel(score)) + '</span></div>'
+        + '</div>';
+    }).join('');
+    container.innerHTML = rows;
+    var unplayed = trial.stimuli.filter(function (st) { return !trial.played[st.key]; }).length;
+    if (unplayed > 0) {
+      hint.textContent = '아직 듣지 않은 자극 ' + unplayed + '개가 있습니다. 각 자극을 듣고 점수를 조정한 뒤 다음 문장으로 넘어가세요.';
+    } else {
+      hint.textContent = '모든 자극을 들었습니다. 점수를 확인하고 다음 문장으로 넘어가세요.';
+    }
+    updatePlaybackUI();
+  }
+
+  function onScoreInput(ev) {
+    var input = ev.target;
+    if (!input || !input.getAttribute || !input.getAttribute('data-score-key')) return;
+    var key = input.getAttribute('data-score-key');
+    var target = resolveKey(key);
+    if (!target || target.kind !== 'mushra') return;
+    var trial = state.mushra.trials[target.sentenceId];
+    if (!trial) return;
+    var v = clamp(Math.round(Number(input.value)), EVAL_LIMITS.cqsMin, EVAL_LIMITS.cqsMax);
+    trial.scores[target.stimKey] = v;
+    trial.moved[target.stimKey] = true;
+    var valEl = document.querySelector('[data-scoreval-key="' + key + '"]');
+    if (valEl) valEl.textContent = String(v);
+    var cqsEl = document.querySelector('[data-cqs-key="' + key + '"]');
+    if (cqsEl) cqsEl.textContent = cqsLabel(v);
+  }
+
+  function submitMushraCurrent() {
+    var s = currentSentence();
+    if (!s) return false;
+    var trial = ensureMushraTrial(s.id);
+    if (!trial || !trial.stimuli.length) {
+      showToast('이 문장에는 저장할 MUSHRA 자극이 없습니다.');
+      return false;
+    }
+    var unplayed = trial.stimuli.filter(function (st) { return !trial.played[st.key]; });
+    if (unplayed.length && !state.allowUnplayed) {
+      showToast('아직 듣지 않은 자극 ' + unplayed.length + '개가 있습니다. 다 듣거나 "미청취 자극이 있어도 넘어가기"를 켜세요.');
+      return false;
+    }
+    trial.stimuli.forEach(function (st) {
+      if (trial.scores[st.key] == null) trial.scores[st.key] = EVAL_LIMITS.cqsDefault;
+    });
+    var row = {
+      mode: 'mushra',
+      sentence_id: s.id,
+      text: s.text || '',
+      category: s.category || '',
+      seed: state.seed,
+      degradation: state.degradation,
+      gain_match: state.gainMatch,
+      demo: state.demo,
+      timestamp: new Date().toISOString(),
+      stimuli: trial.stimuli.map(function (st) {
+        return {
+          slot: st.slot, key: st.key, role: st.role, anchor_kind: st.anchorKind || null,
+          system_id: st.systemId, filter_hz: st.filterHz || null
+        };
+      }),
+      scores: Object.assign({}, trial.scores),
+      played: Object.assign({}, trial.played),
+      moved: Object.assign({}, trial.moved)
+    };
+    upsertRow(state.mushra.results, row);
+    trial.submitted = true;
+    return true;
+  }
+
+  function upsertRow(list, row) {
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].sentence_id === row.sentence_id) { idx = i; break; }
+    }
+    if (idx >= 0) list[idx] = row;
+    else list.push(row);
+    var order = state.sentences.map(function (s) { return s.id; });
+    list.sort(function (a, b) { return order.indexOf(a.sentence_id) - order.indexOf(b.sentence_id); });
+  }
+
+  // --------------------------------------------------------- Turing trial ---
+
+  function resolveTuringSystem(sid) {
+    var tts = ttsSystemIds().filter(function (id) { return availableForSentence(sid, id); });
+    if (!tts.length) return null;
+    if (state.turing.systemChoice === 'auto') {
+      var idx = state.sentences.findIndex(function (s) { return s.id === sid; });
+      return tts[(idx < 0 ? 0 : idx) % tts.length];
+    }
+    return tts.indexOf(state.turing.systemChoice) >= 0 ? state.turing.systemChoice : tts[0];
+  }
+
+  function ensureTuringTrial(sid) {
+    var ttsId = resolveTuringSystem(sid);
+    if (!ttsId) return null;
+    var configKey = JSON.stringify([state.seed, ttsId]);
+    var trial = state.turing.trials[sid];
+    if (trial && trial.configKey === configKey) return trial;
+    var order = shuffleWithSeed(['me', 'tts'], hashStringSeed(state.seed + '|turing|' + sid));
+    var sides = {
+      A: order[0] === 'me' ? 'me' : ttsId,
+      B: order[1] === 'me' ? 'me' : ttsId
+    };
+    trial = {
+      configKey: configKey,
+      systemId: ttsId,
+      sides: sides,
+      humanSide: order[0] === 'me' ? 'A' : 'B',
+      answer: null,
+      correct: null,
+      played: { A: false, B: false },
+      submitted: false,
+      timestamp: null
+    };
+    state.turing.trials[sid] = trial;
+    return trial;
+  }
+
+  function renderTuringCard() {
+    var select = $('turingSystemSelect');
+    var tts = ttsSystemIds();
+    if (state.turing.systemChoice !== 'auto' && tts.indexOf(state.turing.systemChoice) < 0) {
+      state.turing.systemChoice = 'auto';
+    }
+    var opts = ['<option value="auto">문장마다 번갈아 (라운드로빈)</option>'];
+    tts.forEach(function (id) {
+      opts.push('<option value="' + escapeHtml(id) + '">' + escapeHtml(systemLabel(id)) + '</option>');
+    });
+    select.innerHTML = opts.join('');
+    select.value = state.turing.systemChoice;
+
+    var fb = $('turingFeedback');
+    var answerIds = ['answerABtn', 'answerBBtn', 'answerUndecidedBtn'];
+    var s = currentSentence();
+    if (!s || !hasEvalData()) {
+      fb.hidden = true;
+      answerIds.forEach(function (id) { $(id).disabled = true; $(id).classList.remove('selected'); });
+      $('playABtn').disabled = true;
+      $('playBBtn').disabled = true;
+      return;
+    }
+    var trial = ensureTuringTrial(s.id);
+    if (!trial) {
+      fb.hidden = true;
+      answerIds.forEach(function (id) { $(id).disabled = true; $(id).classList.remove('selected'); });
+      $('playABtn').disabled = true;
+      $('playBBtn').disabled = true;
+      return;
+    }
+    $('playABtn').disabled = false;
+    $('playBBtn').disabled = false;
+    $('playABtn').setAttribute('data-play-key', turingKey(s.id, 'A'));
+    $('playBBtn').setAttribute('data-play-key', turingKey(s.id, 'B'));
+    answerIds.forEach(function (id) { $(id).disabled = !!trial.answer; });
+    $('answerABtn').classList.toggle('selected', trial.answer === 'A');
+    $('answerBBtn').classList.toggle('selected', trial.answer === 'B');
+    $('answerUndecidedBtn').classList.toggle('selected', trial.answer === 'indistinguishable');
+    if (trial.answer) {
+      fb.hidden = false;
+      if (trial.answer === 'indistinguishable') {
+        fb.className = 'feedback neutral';
+        fb.textContent = '구분 불가로 기록했습니다. 정답은 ' + trial.humanSide + '쪽 사람 음성이었습니다. (비교 TTS: ' + systemLabel(trial.systemId) + ')';
+      } else if (trial.correct) {
+        fb.className = 'feedback ok';
+        fb.textContent = '정답입니다! ' + trial.humanSide + '가 사람 음성이었습니다. (비교 TTS: ' + systemLabel(trial.systemId) + ')';
+      } else {
+        fb.className = 'feedback bad';
+        fb.textContent = '오답입니다. 정답은 ' + trial.humanSide + '였고, 고른 쪽은 TTS(' + systemLabel(trial.systemId) + ')였습니다.';
+      }
+    } else {
+      fb.hidden = true;
+    }
+    updatePlaybackUI();
+  }
+
+  function answerTuring(choice) {
+    var s = currentSentence();
+    if (!s) return;
+    var trial = state.turing.trials[s.id] || ensureTuringTrial(s.id);
+    if (!trial || trial.answer) return;
+    trial.answer = choice;
+    trial.correct = choice === 'indistinguishable' ? null : (choice === trial.humanSide);
+    trial.timestamp = new Date().toISOString();
+    submitTuringCurrent();
+    renderTuringCard();
+    renderResults();
+  }
+
+  function submitTuringCurrent() {
+    var s = currentSentence();
+    if (!s) return;
+    var trial = state.turing.trials[s.id];
+    if (!trial || !trial.answer) return;
+    var row = {
+      sentence_id: s.id,
+      tts_system_id: trial.systemId,
+      a: trial.sides.A,
+      b: trial.sides.B,
+      human_side: trial.humanSide,
+      answer: trial.answer,
+      correct: trial.correct,
+      played: { A: !!trial.played.A, B: !!trial.played.B },
+      degradation: state.degradation,
+      gain_match: state.gainMatch,
+      demo: state.demo,
+      seed: state.seed,
+      timestamp: trial.timestamp
+    };
+    upsertRow(state.turing.results, row);
+    trial.submitted = true;
+  }
+
+  // ------------------------------------------------------------- rendering ---
+
+  function renderMode() {
+    var isMushra = state.mode === 'mushra';
+    var mb = $('modeMushraBtn');
+    var tb = $('modeTuringBtn');
+    mb.classList.toggle('active', isMushra);
+    tb.classList.toggle('active', !isMushra);
+    mb.setAttribute('aria-pressed', isMushra ? 'true' : 'false');
+    tb.setAttribute('aria-pressed', isMushra ? 'false' : 'true');
+    $('mushraCard').hidden = !isMushra;
+    $('turingCard').hidden = isMushra;
+    $('modeDesc').textContent = isMushra
+      ? '모드 1 · MUSHRA: 숨김 참조(사람) + 3.5 kHz·7 kHz 앵커 + TTS 자극을 0–100으로 채점합니다. 자극 이름은 숨기고 문장마다 순서를 무작위화합니다.'
+      : '모드 2 · 블라인드 튜링(2AFC): 같은 문장의 사람 음성과 TTS를 A/B 무작위 순서로 들려주고 어느 쪽이 사람 음성인지 고릅니다. 정확도 50%면 구분 불가, 60% 이하면 튜링급입니다.';
+  }
+
+  function renderSentence() {
+    var n = state.sentences.length;
+    var s = currentSentence();
+    $('demoWarning').hidden = !state.demo;
+    if (!s) {
+      $('sentenceCounter').textContent = '문장 - / -';
+      $('sentenceCategory').textContent = '';
+      $('sentenceText').textContent = '아직 평가할 문장이 없습니다.';
+      $('sentenceProgressFill').style.width = '0%';
+      $('prevSentenceBtn').disabled = true;
+      $('nextSentenceBtn').disabled = true;
+      $('nextSentenceBtn').textContent = '다음 문장 →';
+      $('navHint').textContent = '';
+      $('sentenceSub').textContent = '평가 자극을 불러오면 문장이 표시됩니다.';
+      return;
+    }
+    $('sentenceCounter').textContent = '문장 ' + (state.sentenceIndex + 1) + ' / ' + n;
+    $('sentenceCategory').textContent = s.category ? ('범주: ' + s.category) : '';
+    $('sentenceText').textContent = s.text || '(문장 텍스트 없음 — 매니페스트 sentences[].text 또는 eval_sentences_ko.tsv 를 포함하세요)';
+    $('sentenceProgressFill').style.width = ((state.sentenceIndex + 1) / n * 100).toFixed(1) + '%';
+    $('prevSentenceBtn').disabled = state.sentenceIndex <= 0;
+    $('nextSentenceBtn').disabled = false;
+    var last = state.sentenceIndex === n - 1;
+    var done = state.completed[state.mode];
+    $('nextSentenceBtn').textContent = last ? (done ? '평가 완료 ✓ (다시 저장)' : '평가 완료 ✓') : '다음 문장 →';
+    $('sentenceSub').textContent = state.mode === 'mushra'
+      ? '이 문장의 자극을 모두 듣고 점수를 매긴 뒤 다음 문장으로 넘어갑니다.'
+      : 'A와 B를 번갈아 듣고 어느 쪽이 사람 음성인지 고른 뒤 다음 문장으로 넘어갑니다.';
+    var hint = '';
+    if (state.mode === 'mushra') {
+      var trial = state.mushra.trials[s.id];
+      if (trial) {
+        var unplayed = trial.stimuli.filter(function (st) { return !trial.played[st.key]; }).length;
+        if (unplayed > 0) hint = '이 문장에서 아직 듣지 않은 자극이 ' + unplayed + '개 있습니다.';
+      }
+    } else {
+      var tt = state.turing.trials[s.id];
+      if (tt && !tt.answer) hint = '아직 응답하지 않았습니다. A/B를 듣고 선택하세요.';
+    }
+    $('navHint').textContent = hint;
+  }
+
+  function renderResults() {
+    var mRows = state.mushra.results;
+    var tRows = state.turing.results;
+    var tiles = [];
+    var parts = [];
+
+    if (mRows.length) {
+      var ms = summarizeMushra(mRows, state.thresholds);
+      var cred = ms.credibility;
+      tiles.push({ k: 'MUSHRA 문장', v: cred.total + '개' });
+      tiles.push({ k: '신뢰도 통과', v: cred.passCount + ' / ' + cred.total });
+      tiles.push({ k: '숨김 참조 평균', v: ms.hiddenRefMean == null ? '—' : ms.hiddenRefMean + '점' });
+      tiles.push({ k: '3.5 kHz 앵커 평균', v: ms.anchorLowMean == null ? '—' : ms.anchorLowMean + '점' });
+      var credAll = cred.total && cred.passCount === cred.total;
+      var credClass = credAll ? 'gate-pass' : (cred.passCount ? 'gate-warn' : 'gate-fail');
+      var credText = credAll ? '신뢰 가능' : (cred.passCount ? '일부 주의' : '신뢰도 주의');
+      var h = '<div class="subhead">MUSHRA 요약</div>';
+      h += '<div class="row"><span class="badge ' + credClass + '">' + credText + '</span>'
+        + '<span class="hint">숨김 참조 ≥ ' + state.thresholds.hiddenRefMin + ' · 3.5 kHz 앵커 ≤ ' + state.thresholds.anchorMax + '</span></div>';
+      h += '<table class="res"><thead><tr><th>조건</th><th>평균 점수</th><th>문장 수</th></tr></thead><tbody>';
+      if (ms.perSystem.length) {
+        ms.perSystem.forEach(function (sys) {
+          h += '<tr><td>' + escapeHtml(systemLabel(sys.systemId)) + '</td><td>' + sys.mean + '</td><td>' + sys.n + '</td></tr>';
+        });
+      } else {
+        h += '<tr><td colspan="3">-</td></tr>';
+      }
+      h += '</tbody></table>';
+      var fails = cred.rows.filter(function (r) { return !r.pass; });
+      if (fails.length) {
+        h += '<p class="hint" style="margin-top:8px"><strong>신뢰도 주의 문장:</strong> '
+          + fails.map(function (r) { return escapeHtml(r.sentenceId) + ' (' + escapeHtml(r.reasons.join('; ')) + ')'; }).join(' · ') + '</p>';
+      }
+      var usedDeg = {};
+      mRows.forEach(function (r) { usedDeg[r.degradation || 'none'] = true; });
+      if (Object.keys(usedDeg).length > 1) {
+        h += '<p class="hint" style="margin-top:6px;color:var(--warn)"><strong>주의:</strong> 세션 중 동일 열화 조건이 바뀌어 조건이 다른 행이 섞여 있습니다. 조건별로 나눠 보고하세요.</p>';
+      }
+      parts.push(h);
+    }
+
+    if (tRows.length) {
+      var ts = summarizeTuring(tRows);
+      tiles.push({ k: '2AFC 정확도', v: ts.accuracy == null ? '—' : ts.accuracy + '%' });
+      tiles.push({ k: '정답 / 오답', v: ts.correct + ' / ' + ts.incorrect });
+      tiles.push({ k: '구분 불가', v: ts.undecided + '개' });
+      tiles.push({ k: '보정 정확도', v: ts.adjustedAccuracy == null ? '—' : ts.adjustedAccuracy + '%' });
+      var h2 = '<div class="subhead">블라인드 튜링(2AFC) 요약</div>';
+      var gradeBadge;
+      if (ts.accuracy == null) gradeBadge = '<span class="badge neutral">결정 응답 없음</span>';
+      else if (ts.accuracy <= EVAL_LIMITS.turingMaxAccuracy) gradeBadge = '<span class="badge gate-pass">튜링급 (≤60%)</span>';
+      else if (ts.accuracy <= 75) gradeBadge = '<span class="badge gate-warn">구분 가능성 있음</span>';
+      else gradeBadge = '<span class="badge gate-fail">사람 음성을 쉽게 구분</span>';
+      h2 += '<div class="row">' + gradeBadge + '<span class="hint">50% = 구분 불가(찍기와 같음) · 정확도는 A/B를 고른 응답만으로 계산</span></div>';
+      h2 += '<table class="res"><thead><tr><th>문장</th><th>TTS</th><th>사람 쪽</th><th>응답</th><th>결과</th></tr></thead><tbody>';
+      tRows.forEach(function (r) {
+        var res = r.correct === true ? '정답' : (r.correct === false ? '오답' : '구분 불가');
+        h2 += '<tr><td>' + escapeHtml(r.sentence_id) + '</td><td>' + escapeHtml(systemLabel(r.tts_system_id)) + '</td><td>'
+          + escapeHtml(r.human_side || '') + '</td><td>' + escapeHtml(r.answer === 'indistinguishable' ? '구분 불가' : (r.answer || '')) + '</td><td>' + res + '</td></tr>';
+      });
+      h2 += '</tbody></table>';
+      parts.push(h2);
+    }
+
+    $('resultStats').innerHTML = tiles.map(function (t) {
+      return '<div class="stat"><div class="k">' + escapeHtml(t.k) + '</div><div class="v">' + escapeHtml(String(t.v)) + '</div></div>';
+    }).join('');
+    $('resultBody').innerHTML = parts.length ? parts.join('') : '<p class="hint">아직 제출한 평가 결과가 없습니다.</p>';
+  }
+
+  function renderAll() {
+    renderMode();
+    renderSentence();
+    renderMushraCard();
+    renderTuringCard();
+    renderResults();
+    updatePlaybackUI();
+    refreshLoadStatus();
+  }
+
+  // ---------------------------------------------------------- navigation ---
+
+  function goNext() {
+    if (audio.isPlaying) stopPlaybackAt(playbackPosition());
+    var s = currentSentence();
+    if (!s) { showToast('먼저 평가 자극을 불러오세요.'); return; }
+    if (state.mode === 'mushra') {
+      if (!submitMushraCurrent()) return;
+    } else {
+      var trial = ensureTuringTrial(s.id);
+      if (!trial) { showToast('이 문장에 비교할 TTS 자극이 없습니다.'); return; }
+      if (!trial.answer) { showToast('A가 사람 음성인지, B가 사람 음성인지, 구분 불가인지 선택하세요.'); return; }
+      if (!trial.submitted) submitTuringCurrent();
+    }
+    if (state.sentenceIndex < state.sentences.length - 1) {
+      state.sentenceIndex += 1;
+      stopPlaybackAt(0);
+      renderAll();
+    } else {
+      state.completed[state.mode] = true;
+      renderAll();
+      showToast('평가 완료 — 결과 요약을 확인하고 JSON/CSV로 내보내세요.');
+    }
+  }
+
+  function goPrev() {
+    stopPlaybackAt(0);
+    if (state.sentenceIndex > 0) state.sentenceIndex -= 1;
+    renderAll();
+  }
+
+  function spaceToggle() {
+    if (audio.currentKey) {
+      togglePlaybackByKey(audio.currentKey);
+    } else if (audio.lastPlayedKey) {
+      togglePlaybackByKey(audio.lastPlayedKey);
+    }
+  }
+
+  function playSlot(n) {
+    var s = currentSentence();
+    if (!s) return;
+    if (state.mode === 'mushra') {
+      var trial = state.mushra.trials[s.id];
+      if (!trial || !trial.stimuli[n - 1]) return;
+      togglePlaybackByKey(mushraKey(s.id, trial.stimuli[n - 1].key));
+    } else {
+      var tt = state.turing.trials[s.id];
+      if (!tt) return;
+      if (n === 1) togglePlaybackByKey(turingKey(s.id, 'A'));
+      if (n === 2) togglePlaybackByKey(turingKey(s.id, 'B'));
+    }
+  }
+
+  // -------------------------------------------------------------- export ---
+
+  function timestampForFile() {
+    var d = new Date();
+    function pad(v) { return String(v).padStart(2, '0'); }
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+
+  function buildPayload() {
+    return buildExportPayload({
+      exportedAt: new Date().toISOString(),
+      demo: state.demo,
+      session: {
+        mode: state.mode,
+        seed: state.seed,
+        degradation: state.degradation,
+        gain_match: state.gainMatch,
+        anchors: { low_3p5k: state.anchors.low, mid_7k: state.anchors.mid },
+        sentence_count: state.sentences.length,
+        systems: systemIds(),
+        completed: { mushra: state.completed.mushra, turing: state.completed.turing }
+      },
+      thresholds: state.thresholds,
+      mushraRows: state.mushra.results.slice(),
+      turingRows: state.turing.results.slice()
+    });
+  }
+
+  function triggerDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function exportJson() {
+    var payload = buildPayload();
+    var blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
+    triggerDownload(blob, 'eval_results_' + timestampForFile() + '.json');
+    showToast('JSON 결과를 내보냈습니다 (브라우저 다운로드).');
+  }
+
+  function exportCsv() {
+    var payload = buildPayload();
+    var blob = new Blob(['\ufeff' + buildResultCsv(payload)], { type: 'text/csv;charset=utf-8' });
+    triggerDownload(blob, 'eval_results_' + timestampForFile() + '.csv');
+    showToast('CSV 결과를 내보냈습니다 (브라우저 다운로드).');
+  }
+
+  // --------------------------------------------------------------- events ---
+
+  function firstUnfinishedSentenceIndex(mode) {
+    var results = mode === 'mushra' ? state.mushra.results : state.turing.results;
+    var done = {};
+    results.forEach(function (r) { done[r.sentence_id] = true; });
+    for (var i = 0; i < state.sentences.length; i++) {
+      if (!done[state.sentences[i].id]) return i;
+    }
+    return 0;
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    stopPlaybackAt(0);
+    state.mode = mode;
+    state.sentenceIndex = firstUnfinishedSentenceIndex(mode);
+    renderAll();
+  }
+
+  function restartLivePlayback() {
+    if (!audio.isPlaying || !audio.currentKey) return;
+    var key = audio.currentKey;
+    var pos = playbackPosition();
+    var target = resolveKey(key);
+    if (!target) return;
+    stopPlaybackAt(pos);
+    startPlayback(key, target.filterHz, pos);
+  }
+
+  function onSeedChange() {
+    var v = Math.floor(Number($('seedInput').value));
+    if (!Number.isFinite(v) || v < 0) v = 0;
+    $('seedInput').value = String(v);
+    if (v === state.seed) return;
+    state.seed = v;
+    resetAllRuns(true);
+    if (audio.currentKey) stopPlaybackAt(0);
+    renderAll();
+    showToast('무작위 시드를 ' + v + '로 바꿔 진행 중인 평가를 초기화했습니다.');
+  }
+
+  function onThresholdsChange() {
+    var h = clamp(Math.round(Number($('hiddenRefMinInput').value)), 0, 100);
+    var a = clamp(Math.round(Number($('anchorMaxInput').value)), 0, 100);
+    $('hiddenRefMinInput').value = String(h);
+    $('anchorMaxInput').value = String(a);
+    state.thresholds.hiddenRefMin = h;
+    state.thresholds.anchorMax = a;
+    renderResults();
+  }
+
+  function onAnchorToggle() {
+    var low = $('anchorLowCheck').checked;
+    var mid = $('anchorMidCheck').checked;
+    if (low === state.anchors.low && mid === state.anchors.mid) return;
+    state.anchors.low = low;
+    state.anchors.mid = mid;
+    resetMushraRun(true);
+    if (audio.currentKey && String(audio.currentKey).indexOf('m|') === 0) stopPlaybackAt(0);
+    renderAll();
+    showToast('앵커 설정이 바뀌어 MUSHRA 진행을 초기화했습니다.');
+  }
+
+  function onDegradationChange() {
+    state.degradation = $('degradationSelect').value;
+    restartLivePlayback();
+    renderAll();
+    showToast('동일 열화: ' + degradationSpec(state.degradation).label);
+  }
+
+  function onGainMatchChange() {
+    state.gainMatch = $('gainMatchCheck').checked;
+    restartLivePlayback();
+    updatePlaybackUI();
+  }
+
+  function onTuringSystemChange() {
+    state.turing.systemChoice = $('turingSystemSelect').value;
+    resetTuringRun(true);
+    if (audio.currentKey && String(audio.currentKey).indexOf('t|') === 0) stopPlaybackAt(0);
+    renderAll();
+    showToast('비교 TTS 시스템을 바꿔 튜링 기록을 초기화했습니다.');
+  }
+
+  function init() {
+    $('modeMushraBtn').addEventListener('click', function () { setMode('mushra'); });
+    $('modeTuringBtn').addEventListener('click', function () { setMode('turing'); });
+
+    $('wavFileBtn').addEventListener('click', function () { $('wavFileInput').click(); });
+    $('wavFileInput').addEventListener('change', function (ev) {
+      var files = ev.target.files;
+      decodeWavFiles(files).then(function () { ev.target.value = ''; });
+    });
+    $('wavDirBtn').addEventListener('click', function () { $('wavDirInput').click(); });
+    $('wavDirInput').addEventListener('change', function (ev) {
+      var files = ev.target.files;
+      decodeWavFiles(files).then(function () { ev.target.value = ''; });
+    });
+    $('manifestBtn').addEventListener('click', function () { $('manifestInput').click(); });
+    $('manifestInput').addEventListener('change', function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      if (f) loadManifestFromFile(f).then(function () { ev.target.value = ''; });
+    });
+    $('demoBtn').addEventListener('click', loadDemoMode);
+
+    $('degradationSelect').addEventListener('change', onDegradationChange);
+    $('gainMatchCheck').addEventListener('change', onGainMatchChange);
+    $('seedInput').addEventListener('change', onSeedChange);
+    $('hiddenRefMinInput').addEventListener('change', onThresholdsChange);
+    $('anchorMaxInput').addEventListener('change', onThresholdsChange);
+    $('anchorLowCheck').addEventListener('change', onAnchorToggle);
+    $('anchorMidCheck').addEventListener('change', onAnchorToggle);
+    $('allowUnplayedCheck').addEventListener('change', function () { state.allowUnplayed = $('allowUnplayedCheck').checked; });
+    $('turingSystemSelect').addEventListener('change', onTuringSystemChange);
+
+    $('prevSentenceBtn').addEventListener('click', goPrev);
+    $('nextSentenceBtn').addEventListener('click', goNext);
+
+    $('mushraStimuli').addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-play-key]');
+      if (!btn) return;
+      togglePlaybackByKey(btn.getAttribute('data-play-key'));
+    });
+    $('mushraStimuli').addEventListener('input', onScoreInput);
+    $('mushraStimuli').addEventListener('change', onScoreInput);
+
+    $('playABtn').addEventListener('click', function () {
+      var k = $('playABtn').getAttribute('data-play-key');
+      if (k) togglePlaybackByKey(k);
+    });
+    $('playBBtn').addEventListener('click', function () {
+      var k = $('playBBtn').getAttribute('data-play-key');
+      if (k) togglePlaybackByKey(k);
+    });
+    $('answerABtn').addEventListener('click', function () { answerTuring('A'); });
+    $('answerBBtn').addEventListener('click', function () { answerTuring('B'); });
+    $('answerUndecidedBtn').addEventListener('click', function () { answerTuring('indistinguishable'); });
+
+    $('exportJsonBtn').addEventListener('click', exportJson);
+    $('exportCsvBtn').addEventListener('click', exportCsv);
+
+    document.addEventListener('keydown', function (ev) {
+      var t = ev.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === ' ') { ev.preventDefault(); spaceToggle(); return; }
+      if (ev.key === 'Enter') { ev.preventDefault(); goNext(); return; }
+      if (/^[1-6]$/.test(ev.key)) { ev.preventDefault(); playSlot(Number(ev.key)); return; }
+      if (state.mode === 'turing') {
+        var k = ev.key.toLowerCase();
+        if (k === 'a') { ev.preventDefault(); answerTuring('A'); }
+        else if (k === 'b') { ev.preventDefault(); answerTuring('B'); }
+        else if (k === 'u') { ev.preventDefault(); answerTuring('indistinguishable'); }
+      }
+    });
+
+    $('anchorLowCheck').checked = state.anchors.low;
+    $('anchorMidCheck').checked = state.anchors.mid;
+    $('gainMatchCheck').checked = state.gainMatch;
+    $('degradationSelect').value = state.degradation;
+    renderAll();
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

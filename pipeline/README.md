@@ -48,6 +48,7 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 ## 3. 다른 폴더와의 관계
 
 - [`recorder/`](../recorder/README.md): 대본 파일을 읽어 녹음하고 `recordings.jsonl` 을 만든다. ③ 녹음 단계에서 쓴다.
+- [`eval-ui/`](../eval-ui/README.md): `me`/`base`/`tuned` WAV 를 문장 번호로 묶어 평가 매니페스트를 만들고, 브라우저 단일 HTML 로 블라인드 튜링(2AFC)과 MUSHRA(3.5 kHz·7 kHz 앵커, 동일 열화 토글)로 직접 들어 비교한다. ①·④의 주관 평가를 맡는다.
 - [`voice-spec/`](../voice-spec/README.md): 이미 있는 긴 녹음을 3–10초로 자르고 형식을 검사한다. 녹음기를 쓰지 않을 때의 대안이다.
 - [`research/`](../research/README.md): 이 문서의 수치와 판단이 나온 실험과 재현 명령이 있다.
 
@@ -98,6 +99,8 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 | [`scripts/test_pipeline.py`](scripts/test_pipeline.py) | `unittest`: 정규화·중복 제거·결정적 샘플링·덮어쓰기 방지·매핑/길이/라이선스 검출·라이선스 게이트·누수 0건·Windows 경로·BOM/UTF-8 |
 | [`notebooks/colab_t4_quickstart.md`](notebooks/colab_t4_quickstart.md) | Colab T4(15GB)에서 Fun-CosyVoice3를 돌리는 단계별 셀 런북(실제 GPU 미검증 명시) |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `data/`, `*.wav`, `*.flac`, `*.pt`, `*.ckpt`, `*.npy` |
+
+주관 평가(블라인드 튜링·MUSHRA) 도구와 평가 세트 준비 스크립트는 [`eval-ui/`](../eval-ui/README.md) 에 있다.
 
 ## 6. 빠른 시작
 
