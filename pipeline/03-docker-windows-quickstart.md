@@ -44,7 +44,7 @@ git status --short
 
 ## 2. 컨테이너 띄우기 (`GPT-SoVITS-CU128`)
 
-GPT-SoVITS 저장소의 `docker-compose.yaml` 에는 서비스가 네 개 있다(2026-12-23 `main`): `GPT-SoVITS-CU126`, `GPT-SoVITS-CU126-Lite`, `GPT-SoVITS-CU128`, `GPT-SoVITS-CU128-Lite`. 공식 README 기준으로 `Lite` 는 ASR·UVR5 모델을 이미지에 넣지 않은 판이고, Full 은 들어 있다. 이 PC(RTX 4060 Laptop, Ada)에서는 Full 인 `GPT-SoVITS-CU128` 을 쓴다.
+GPT-SoVITS 저장소의 `docker-compose.yaml` 에는 서비스가 네 개 있다(2026-12-23 `main`): `GPT-SoVITS-CU126`, `GPT-SoVITS-CU126-Lite`, `GPT-SoVITS-CU128`, `GPT-SoVITS-CU128-Lite`. 공식 README 기준으로 `Lite` 는 ASR·UVR5 모델을 이미지에 넣지 않은 판이고, Full 은 들어 있다. 이 PC(RTX 4060 Laptop, Ada)에서는 Full 인 `GPT-SoVITS-CU128` 을 쓴다. Lite 이미지와의 크기 비교·전환 기준은 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) 3절에 있다.
 
 ```powershell
 # GPT-SoVITS 폴더에서 (docker-compose.yaml 이 있는 곳)

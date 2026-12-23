@@ -19,7 +19,8 @@
 | [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
 | [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
 | [`eval-ui/`](eval-ui/README.md) | 블라인드 튜링(2AFC)·MUSHRA 주관 평가 UI와 평가 세트 매니페스트 준비 스크립트 |
-| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지 |
+| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, JSON Schema 동적 옵션 콘솔(`engine-console.html`) |
+| [`engines/`](docs/architecture-boundaries.md) · [`controller/`](docs/architecture-boundaries.md) | 3계층 경계: 서드파티 TTS 래퍼(`engines/`), JSON Schema 동적 옵션 계약, 얇은 HTTP 컨트롤러(`controller/`). 설계는 [`docs/architecture-boundaries.md`](docs/architecture-boundaries.md) |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 | [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |
@@ -36,9 +37,10 @@ python -m unittest discover -s recorder/scripts -p "test_*.py"
 python voice-spec/scripts/test_tts_voice_spec.py
 python research/replay.py
 python -m unittest discover -s scripts -p "test_*.py"
+python -m unittest discover -s engines -p "test_*.py"
 ```
 
-세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다. 다섯 번째는 GPT-SoVITS 컨테이너 안에서 돌린다. Windows에서 바로 돌려 보지는 않았다.
+세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다. 다섯 번째는 GPT-SoVITS 컨테이너 안에서 돌린다. 여섯 번째(3계층 경계)는 표준 라이브러리만 있으면 된다. Windows에서 바로 돌려 보지는 않았다.
 
 ## 지킬 것
 
