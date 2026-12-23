@@ -41,7 +41,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 
 먼저 갖출 것:
 
-- [03 모듈](../pipeline/03-docker-windows-quickstart.md)대로 떠 있는 `GPT-SoVITS-CU128` 컨테이너
+- [03 모듈](../pipeline/03-docker-windows-quickstart.md)대로 떠 있는 `GPT-SoVITS-CU128-Lite` 컨테이너
 - `data/eval/ref.wav`(3–10초)와, 그 음성에서 말한 문장을 적은 `data/eval/ref.txt`
 - [평가 문장 30개](../pipeline/scripts/eval_sentences_ko.tsv)를 직접 읽어 `data/eval/me/` 에 둔 녹음. [기준선을 잴 때](../pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다) 만든 것을 그대로 쓴다
 
@@ -50,7 +50,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 1. 토큰을 만든다.
 
    ```powershell
-   docker exec GPT-SoVITS-CU128 python -c "import secrets; print(secrets.token_urlsafe(32))"
+   docker exec GPT-SoVITS-CU128-Lite python -c "import secrets; print(secrets.token_urlsafe(32))"
    ```
 
 2. 메모장으로 `korean-tts-kit\data\canary.env` 를 만들고 UTF-8로 저장한다. `data/` 는 git에 올라가지 않는다.
@@ -62,7 +62,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 3. 컨테이너에 들어가 사전학습 모델을 첫 prod로 등록한다. 마지막 명령은 켤 준비가 됐는지만 확인한다.
 
    ```powershell
-   docker exec -it --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128 bash
+   docker exec -it --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128-Lite bash
    ```
 
    ```bash
@@ -74,7 +74,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 4. 새 창에서 게이트웨이를 켠다. 끌 때는 Ctrl+C를 누른다.
 
    ```powershell
-   docker exec -it --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128 python korean-tts-kit/scripts/tts_gateway.py --host 0.0.0.0
+   docker exec -it --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128-Lite python korean-tts-kit/scripts/tts_gateway.py --host 0.0.0.0
    ```
 
 5. 다른 창에서 확인한다. 모델을 올리는 동안 `/healthz` 는 503으로 답한다.
@@ -89,7 +89,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 막히기 쉬운 곳:
 
 - **9880 포트는 하나다.** [03 모듈 4.3절](../pipeline/03-docker-windows-quickstart.md#43-api-서버-eval_ttspy-synth-용)의 `api_v2.py` 와 게이트웨이가 같은 포트를 쓰므로 함께 켤 수 없다. 게이트웨이는 자기가 쓸 `api_v2.py` 를 컨테이너 안의 9881, 9882 포트에 직접 켠다.
-- **창을 닫아도 게이트웨이가 남아 있을 수 있다.** 다시 켤 때 이미 켜져 있다고 나오면 `docker restart GPT-SoVITS-CU128` 을 실행한다.
+- **창을 닫아도 게이트웨이가 남아 있을 수 있다.** 다시 켤 때 이미 켜져 있다고 나오면 `docker restart GPT-SoVITS-CU128-Lite` 를 실행한다.
 - **GPU 메모리를 누가 쓰고 있다고 나오면** WebUI처럼 GPU를 쓰는 프로그램을 끈다. Windows가 평소에 쓰는 양이 원래 많으면 `gpu.max_idle_mib`(1500)를 올린다.
 - **받아쓰기 도구가 없다고 나오면** 컨테이너 안에서 `pip install faster-whisper` 를 실행한다. 받아쓰기 모델은 처음 평가할 때 한 번 내려받는다.
 
@@ -108,7 +108,7 @@ python scripts/retrain_job.py --pause-gateway
 저절로 하게 할 때는 Windows 작업 스케줄러에 등록한다. 매일 새벽 3시에 확인하고, 새 스냅샷이 있으면서 **지난 학습(처음이면 첫 스냅샷) 뒤로 7일이 지났거나 새 녹음이 50개 이상일 때만** 학습한다.
 
 ```powershell
-$run = 'exec GPT-SoVITS-CU128 bash -c "cd korean-tts-kit && (python scripts/intake.py && python scripts/retrain_job.py --if-due --pause-gateway) >> data/schedule.log 2>&1"'
+$run = 'exec GPT-SoVITS-CU128-Lite bash -c "cd korean-tts-kit && (python scripts/intake.py && python scripts/retrain_job.py --if-due --pause-gateway) >> data/schedule.log 2>&1"'
 Register-ScheduledTask -TaskName korean-tts-kit-retrain -Action (New-ScheduledTaskAction -Execute docker -Argument $run) -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun)
 ```
 
@@ -154,7 +154,7 @@ python scripts/promote.py promote <model_id>
 **되돌리기.** Windows에서 한 줄이다.
 
 ```powershell
-docker exec --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128 python korean-tts-kit/scripts/promote.py rollback
+docker exec --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128-Lite python korean-tts-kit/scripts/promote.py rollback
 ```
 
 - 카나리가 나가 있으면 카나리를 내리고, 없으면 직전 prod로 되돌린다. 둘 다 되돌리려면 두 번 실행한다. 이때 두 번째는 직전 prod를 엔진에 올리는 시간만큼 더 걸린다.
@@ -330,4 +330,4 @@ foreach ($seconds in 90, 110, 130) { curl.exe -s -o NUL -w "%{http_code} %{time_
 - **컨테이너의 도구.** 사본의 설치 파일에는 `ffmpeg` 와 `faster-whisper` 가 들어 있지만 실제 이미지에서 보지는 않았다.
 - **Windows에서만 되는 것.** 작업 스케줄러 등록, 절전에서 깨우기, Docker 공유 폴더에서 파일을 옮기고 이름을 바꾸는 동작.
 - **실제 Worker, KV, 터널.** 라우터는 Node.js에서 실제 `worker.js` 로, KV는 가짜 서버로 시험했다.
-- **남는 구멍 하나.** `retrain_job.py` 를 `kill -9` 로 끝내면 학습 프로세스가 GPU를 쥔 채 남을 수 있다. 그동안 게이트웨이는 GPU를 누가 쓰고 있다고 말하며 기다린다. `docker restart GPT-SoVITS-CU128` 로 푼다.
+- **남는 구멍 하나.** `retrain_job.py` 를 `kill -9` 로 끝내면 학습 프로세스가 GPU를 쥔 채 남을 수 있다. 그동안 게이트웨이는 GPU를 누가 쓰고 있다고 말하며 기다린다. `docker restart GPT-SoVITS-CU128-Lite` 로 푼다.

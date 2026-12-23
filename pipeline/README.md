@@ -90,7 +90,7 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 | [`README.md`](README.md) | 진입점(이 문서): 전체 흐름, 하드웨어 프로파일, 라이선스 매트릭스, 빠른 시작·체크리스트 |
 | [`01-data-and-shadowing.md`](01-data-and-shadowing.md) | Zeroth-Korean·Common Voice ko 출처/구조/고지 의무, 대본 샘플링 전략, 낭독·섀도잉 녹음 프로토콜과 재녹음 판정 |
 | [`02-disentanglement-and-training.md`](02-disentanglement-and-training.md) | 3분리 구조, 8GB VRAM 현실 판정·양자화 체크리스트, Windows 실무 주의, GPT-SoVITS/CosyVoice 학습 설정, 평가 지표 |
-| [`03-docker-windows-quickstart.md`](03-docker-windows-quickstart.md) | Windows + Docker(`GPT-SoVITS-CU128`)로 띄우기: 폴더 구조, compose, GPU·가중치 확인, WebUI·API, `eval_tts.py synth` 경로 |
+| [`03-docker-windows-quickstart.md`](03-docker-windows-quickstart.md) | Windows + Docker(`GPT-SoVITS-CU128-Lite`)로 띄우기: 폴더 구조, compose, GPU·가중치 확인, WebUI·API, `eval_tts.py synth` 경로 |
 | [`scripts/prepare_prompts.py`](scripts/prepare_prompts.py) | 대본 프롬프트 생성(`prompts.jsonl`/`prompts.tsv`)과 `--verify-manifest` 검증 리포트(JSON/Markdown) |
 | [`scripts/build_dataset_manifest.py`](scripts/build_dataset_manifest.py) | 라이선스 게이트, GPT-SoVITS 리스트(`wav\|speaker\|ko\|text`)·CosyVoice JSONL 변환, 누수 없는 train/val 분할 |
 | [`scripts/eval_tts.py`](scripts/eval_tts.py) | 고정 문장 합성(`synth`), 받아쓰기(`transcribe`), 범주별 CER 비교표(`report`) |
@@ -126,7 +126,7 @@ python3 --version
 
 학습하지 않은 모델도 참조 음성 하나로 내 목소리를 흉내 낸다. 이 결과를 먼저 재 두면 녹음을 더 모을지, 입력 문장을 다듬을지, 학습 없이 쓸지를 근거를 보고 고를 수 있다. 참조 음성은 **본인 목소리나 동의받은 목소리만** 쓴다.
 
-Windows에서 Docker Desktop으로 띄우는 경우에는 [03 모듈](03-docker-windows-quickstart.md)의 순서를 따른다. API 서버는 `docker exec -it GPT-SoVITS-CU128 python api_v2.py -a 0.0.0.0 -p 9880` 으로 켜고, `synth` 는 컨테이너 안에서 `--ref-audio /workspace/GPT-SoVITS/korean-tts-kit/data/eval/ref.wav` 로 실행한다(호스트와 컨테이너의 경로가 다르다).
+Windows에서 Docker Desktop으로 띄우는 경우에는 [03 모듈](03-docker-windows-quickstart.md)의 순서를 따른다. API 서버는 `docker exec -it GPT-SoVITS-CU128-Lite python api_v2.py -a 0.0.0.0 -p 9880` 으로 켜고, `synth` 는 컨테이너 안에서 `--ref-audio /workspace/GPT-SoVITS/korean-tts-kit/data/eval/ref.wav` 로 실행한다(호스트와 컨테이너의 경로가 다르다).
 
 1. GPT-SoVITS 폴더에서 API 서버를 켠다. 아래 경로는 Windows 통합 패키지 기준이다.
 
@@ -230,7 +230,7 @@ python -m unittest discover -s pipeline/scripts -p 'test_*.py' -v
 - 이 Windows PC(RTX 4060 Laptop 8GB)에서의 **실제 VRAM 피크·학습 시간·품질 수치**는 측정하지 않았다. 문서의 VRAM·배치·에폭 수치는 공식 문서 근거 또는 "추정/권장(미실측)"으로 표시했다.
 - 6절의 `python` 명령은 PowerShell 7.4(Linux)와 bash에서 적힌 순서대로 실행해 확인했다(합성 서버와 전사 모델은 가짜). **Windows PC에서는 실행하지 않았다.**
 - `eval_tts.py synth` 는 `api_v2.py` 설명에 적힌 주소와 형식에 맞춰 만들고 가짜 서버로 시험했다. **실제 GPT-SoVITS 서버에 연결해 음성을 만들어 보지는 않았다.** 통합 패키지 안의 파이썬 경로와 v2ProPlus 가중치를 API로 바꾸는 동작도 확인하지 않았다.
-- Windows + Docker 경로는 2026-12-23에 컨테이너 실행·GPU 인식·`api_v2.py` 실행·`webui.py ko_KR` 화면 열림(`starlette<1.0.0` 고정 후)까지만 확인했다. 범위는 [03 모듈 7절](03-docker-windows-quickstart.md#7-확인한-것과-확인하지-않은-것)에 있다.
+- Windows + Docker 경로는 2026-12-23에 Lite 이미지(`latest-cu128-lite`)로 `api_v2.py` 기동·한국어 합성 1회(`POST /tts`)까지 확인했고, Full 이미지로 컨테이너 실행·GPU 인식·`webui.py ko_KR` 화면 열림(`starlette<1.0.0` 고정 후)까지 확인했다. 범위는 [03 모듈 7절](03-docker-windows-quickstart.md#7-확인한-것과-확인하지-않은-것)에 있다.
 - Colab T4 15GB·GCP Spot VM에서의 실제 학습 실행은 GPU가 없어 하지 않았다([Colab 런북](notebooks/colab_t4_quickstart.md) 상단에 명시).
 - GCP 시간당 단가·리전별 GPU 쿼터는 콘솔에서 확인하지 않았다(**확인 필요**).
 - Fun-CosyVoice3 모델 카드의 "academic purposes only" 문구와 Apache-2.0의 관계, ECAPA-TDNN 공개 가중치의 VoxCeleb 데이터 계보는 법적 확인 항목으로 남긴다.

@@ -24,7 +24,7 @@
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 | [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |
 
-Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
+Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128-Lite`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
 
 ## 명령
 
