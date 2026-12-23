@@ -11,6 +11,7 @@
 | [`index.html`](index.html) | 단일 HTML/CSS/Vanilla JS 선형 스튜디오 UI. 단계별 Entry Gate 배지, `Import JSON`·`Export JSON`·`Skip / 해제`, 관계형 아티팩트 표, 8GB 안전 기본값의 드라이런 명령 미리보기, 데모 번들, 선택적 브리지 상태 확인. 순수 함수는 `/* CORE_START */` … `/* CORE_END */` 구획에 있습니다. |
 | [`scripts/bundle_cli.py`](scripts/bundle_cli.py) | `pipeline_bundle.json` CLI(Python 3 표준 라이브러리). `init`·`add`·`import-recordings`·`export-stage`·`merge`·`validate`·`plan-commands`. |
 | [`bridge.py`](bridge.py) | 선택적 경량 HTTP 브리지(`http.server`만 사용). `/health`, `/api/plan`, `/api/validate-bundle`, `/api/gsv/status`. 기본 `127.0.0.1` 바인딩, 명령 미실행. |
+| [`engine-console.html`](engine-console.html) | 독립 동적 옵션 패널. 컨트롤러 `GET /api/engines`의 `capabilities` + JSON Schema만으로 폼을 그리고 엔진을 바꾸면 통째로 다시 그린다. 외부 CDN·빌드 0. 경계 설계는 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) |
 | [`scripts/test_studio.py`](scripts/test_studio.py) | `unittest` 29개. CLI·브리지·HTML 정적 검사 + Node.js가 있으면 CORE 순수 함수 검증. |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `*.wav`, `data/` |
 
@@ -184,10 +185,21 @@ python3 studio/bridge.py --port 8765 --bundle pipeline_bundle.json --gsv-api htt
 - `/api/gsv/status`는 루프백 HTTP(S) 주소만 확인합니다(SSRF 방지). 환경 프록시를 타지 않도록 `ProxyHandler({})`를 씁니다.
 - 요청 본문 상한 2 MiB(초과 시 413), JSON 오류 400, 미지원 메서드 405.
 
+### 3.5 `engine-console.html` — 3계층 경계 동적 옵션 콘솔 (독립 패널)
+
+`index.html`을 건드리지 않고 추가한 독립 HTML 파일입니다. 컨트롤러(`controller/app.py`)를 켠 뒤
+`file://`에서는 주소를 확인하고 **엔진 목록 불러오기**를 누르거나, 로컬 HTTP로 열 때 `?api=http://127.0.0.1:8000`을 붙여 자동으로 불러옵니다.
+
+- `GET /api/engines`가 준 `capabilities.styles`로 스타일 드롭다운을, `options_schema`로 옵션 폼을 만듭니다(`boolean`→토글, `enum`→드롭다운, `number`/`integer`→숫자·슬라이더, `string`→텍스트, `description`→보조문구, `x-group`→묶음, `x-advanced`→접힌 `<details>`).
+- 엔진 드롭다운을 바꾸면 폼이 통째로 다시 그려지고, 엔진별 입력값은 화면 메모리에만 보관합니다.
+- `POST /v1/synthesize`로 `{text, style, engine, options}`를 보내 받은 WAV를 `<audio>`로 재생합니다. 토큰을 넣으면 `Authorization: Bearer`로 보냅니다(저장하지 않음).
+- UI는 엔진 ID와 엔진 고유 옵션 이름을 모릅니다. 서버·경계 코드는 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md)와 [`engines/test_boundaries.py`](../engines/test_boundaries.py) 참고.
+
 ## 4. 테스트
 
 ```bash
 python3 -m unittest discover -s studio/scripts -p "test_*.py" -v
+python3 -m unittest discover -s engines -p "test_*.py" -v
 python3 -m unittest discover -s pipeline/scripts -p "test_*.py"
 python3 -m unittest discover -s recorder/scripts -p "test_*.py"
 ```

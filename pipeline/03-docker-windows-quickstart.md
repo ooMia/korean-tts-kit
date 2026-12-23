@@ -14,7 +14,7 @@
    ├─ docker-compose.yaml          ← 리포에 들어 있음
    ├─ api_v2.py · webui.py
    ├─ .git\info\exclude            ← korean-tts-kit/ 한 줄 추가 (커밋되지 않음)
-   └─ korean-tts-kit\              ← git clone https://github.com/oomia-dev/korean-tts-kit.git
+   └─ korean-tts-kit\              ← git clone https://github.com/ooMia/korean-tts-kit.git
       ├─ pipeline\ · recorder\
       └─ data\                     ← 녹음·합성 결과 (git 제외)
 ```
@@ -31,7 +31,7 @@
 # GPT-SoVITS 와 korean-tts-kit 을 받을 상위 폴더에서
 git clone https://github.com/bilibili/GPT-SoVITS.git
 cd GPT-SoVITS
-git clone https://github.com/oomia-dev/korean-tts-kit.git
+git clone https://github.com/ooMia/korean-tts-kit.git
 
 # GPT-SoVITS 저장소가 korean-tts-kit 폴더를 건드리지 않게 로컬에서만 제외
 Add-Content .git\info\exclude "`nkorean-tts-kit/"
@@ -46,7 +46,7 @@ git status --short
 
 ## 2. 컨테이너 띄우기 (`GPT-SoVITS-CU128-Lite`)
 
-GPT-SoVITS 저장소의 `docker-compose.yaml` 에는 서비스가 네 개 있다(2026-12-23 `main`): `GPT-SoVITS-CU126`, `GPT-SoVITS-CU126-Lite`, `GPT-SoVITS-CU128`, `GPT-SoVITS-CU128-Lite`. 공식 README 기준으로 `Lite` 는 ASR·UVR5 모델을 이미지에 넣지 않은 판이고, Full 은 들어 있다. **`korean-tts-kit` 은 자체 UI(`studio/` · `eval-ui/` · `recorder/`)와 `api_v2.py` 를 쓰므로 기본은 Lite 인 `GPT-SoVITS-CU128-Lite` 다.** ASR·UVR5 사전 모델이 필요할 때만 Full(`GPT-SoVITS-CU128`)을 고르거나 해당 모델을 따로 받는다.
+GPT-SoVITS 저장소의 `docker-compose.yaml` 에는 서비스가 네 개 있다(2026-12-23 `main`): `GPT-SoVITS-CU126`, `GPT-SoVITS-CU126-Lite`, `GPT-SoVITS-CU128`, `GPT-SoVITS-CU128-Lite`. 공식 README 기준으로 `Lite` 는 ASR·UVR5 모델을 이미지에 넣지 않은 판이고, Full 은 들어 있다. **`korean-tts-kit` 은 자체 UI(`studio/` · `eval-ui/` · `recorder/`)와 `api_v2.py` 를 쓰므로 기본은 Lite 인 `GPT-SoVITS-CU128-Lite` 다.** ASR·UVR5 사전 모델이 필요할 때만 Full(`GPT-SoVITS-CU128`)을 고르거나 해당 모델을 따로 받는다. Lite 이미지와의 크기 비교·전환 기준은 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) 3절에 있다.
 
 > **태그 주의**: 태그 없는 `xxxxrt666/gpt-sovits:latest` 는 `CU126-Lite` 를 가리킨다. CUDA 12.8 용 Lite 는 **`latest-cu128-lite`** 이고, 아래 서비스가 그 태그를 쓴다.
 

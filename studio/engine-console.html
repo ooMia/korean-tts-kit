@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>엔진 옵션 콘솔 — JSON Schema 동적 폼 · 한국어 TTS 키트</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --text: #1c2430;
+    --muted: #5d6b7a;
+    --line: #dbe2ea;
+    --accent: #2457d6;
+    --accent-soft: #e8efff;
+    --good: #157347;
+    --good-soft: #e3f5ea;
+    --bad: #b42318;
+    --bad-soft: #fde8e6;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); line-height: 1.55; font-size: 15px; }
+  button, input, select, textarea { font: inherit; color: var(--text); }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 20px 16px 56px; }
+  header.hero { padding: 6px 2px 14px; }
+  header.hero h1 { margin: 0 0 6px; font-size: 1.5rem; letter-spacing: -0.02em; }
+  header.hero p { margin: 0; color: var(--muted); }
+  header.hero code { background: #e9eef6; padding: 1px 5px; border-radius: 5px; font-size: 0.88em; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 18px; margin: 0 0 14px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .grow { flex: 1 1 240px; min-width: 0; }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; width: 100%; min-width: 0;
+  }
+  textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
+  input:focus, select:focus, textarea:focus, button:focus-visible, summary:focus-visible {
+    outline: 2px solid #8fb0ff; outline-offset: 1px;
+  }
+  button {
+    border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 14px;
+    cursor: pointer; font-weight: 600; transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  }
+  button:hover:not(:disabled) { background: #f3f6fb; border-color: #c5d0de; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1c46b3; border-color: #1c46b3; }
+  .hint { margin: 8px 0 0; color: var(--muted); font-size: 0.86rem; }
+  .hint.good { color: var(--good); }
+  .hint.bad { color: var(--bad); }
+  .option-group {
+    border: 1px solid var(--line); border-radius: 11px; padding: 10px 14px 14px; margin: 0 0 12px;
+    background: #fbfcfe; min-width: 0;
+  }
+  .option-group > legend { font-size: 0.84rem; font-weight: 700; color: #455263; padding: 0 6px; }
+  .option-row { padding: 8px 0; border-bottom: 1px dashed #e6ebf2; }
+  .option-row:last-child { border-bottom: 0; }
+  .option-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.9rem; }
+  .badge-type {
+    font-size: 0.68rem; font-weight: 700; color: #455263; background: #eef2f6;
+    border: 1px solid #d9e0e8; border-radius: 999px; padding: 1px 7px;
+  }
+  .control-row { display: flex; gap: 10px; align-items: center; margin-top: 5px; }
+  .control-row input[type="range"] { flex: 1 1 200px; min-width: 0; accent-color: var(--accent); }
+  .control-row input[type="number"] { flex: 0 0 120px; width: 120px; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 0.9rem; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .help { margin: 4px 0 0; color: var(--muted); font-size: 0.82rem; }
+  .advanced {
+    border: 1px solid var(--line); border-radius: 11px; padding: 6px 14px; background: #fbfcfe;
+  }
+  .advanced > summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; color: #455263; padding: 4px 0; }
+  .advanced-body { padding-top: 4px; }
+  .preview {
+    margin: 10px 0 0; padding: 10px 12px; background: #101828; color: #e6edf7; border-radius: 10px;
+    font-size: 0.8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  #errorBox { background: var(--bad-soft); color: var(--bad); border: 1px solid #f3bfba; }
+  audio { margin-top: 10px; width: 100%; }
+  .empty { color: var(--muted); font-size: 0.88rem; padding: 6px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <h1>엔진 옵션 콘솔</h1>
+    <p>컨트롤러의 <code>GET /api/engines</code>가 준 <code>capabilities</code>와 <code>options_schema</code>만으로 옵션 폼을 만듭니다. 엔진을 바꾸면 폼이 통째로 다시 그려집니다.</p>
+  </header>
+
+  <section class="card">
+    <h2>1. 컨트롤러 연결</h2>
+    <div class="row">
+      <label class="field grow">컨트롤러 주소
+        <input type="text" id="apiBase" value="http://127.0.0.1:8000" spellcheck="false">
+      </label>
+      <label class="field">Bearer 토큰 (선택)
+        <input type="password" id="token" placeholder="비어 있으면 인증 없음" autocomplete="off">
+      </label>
+      <button id="loadBtn" class="primary" type="button">엔진 목록 불러오기</button>
+    </div>
+    <p class="hint" id="connectionHint">컨트롤러를 켠 뒤 주소를 확인하고 버튼을 누르세요. 주소에 <code>?api=http://127.0.0.1:8000</code> 을 붙여 열면 자동으로 불러옵니다.</p>
+  </section>
+
+  <section class="card" id="engineCard" hidden>
+    <h2>2. 엔진과 스타일</h2>
+    <div class="row">
+      <label class="field grow">엔진
+        <select id="engineSelect"></select>
+      </label>
+      <label class="field grow">스타일 (style)
+        <select id="styleSelect"></select>
+      </label>
+    </div>
+    <p class="hint" id="engineMeta"></p>
+  </section>
+
+  <section class="card" id="optionsCard" hidden>
+    <h2>3. 동적 옵션</h2>
+    <form id="optionsForm" autocomplete="off"></form>
+    <p class="hint" id="schemaSource"></p>
+  </section>
+
+  <section class="card" id="synthCard" hidden>
+    <h2>4. 합성</h2>
+    <label class="field">읽을 글
+      <textarea id="textInput" rows="3">안녕하세요. 3계층 경계 동적 옵션 시험 문장입니다.</textarea>
+    </label>
+    <div class="row" style="margin-top:10px">
+      <button id="synthBtn" class="primary" type="button">합성해서 WAV 받기</button>
+    </div>
+    <p class="hint" id="status"></p>
+    <audio id="audioPlayer" controls hidden></audio>
+    <pre class="preview" id="requestPreview" hidden></pre>
+    <pre class="preview" id="errorBox" hidden></pre>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var apiBaseInput = document.getElementById("apiBase");
+  var tokenInput = document.getElementById("token");
+  var loadBtn = document.getElementById("loadBtn");
+  var connectionHint = document.getElementById("connectionHint");
+
+  var engineCard = document.getElementById("engineCard");
+  var engineSelect = document.getElementById("engineSelect");
+  var styleSelect = document.getElementById("styleSelect");
+  var engineMeta = document.getElementById("engineMeta");
+
+  var optionsCard = document.getElementById("optionsCard");
+  var optionsForm = document.getElementById("optionsForm");
+  var schemaSource = document.getElementById("schemaSource");
+
+  var synthCard = document.getElementById("synthCard");
+  var textInput = document.getElementById("textInput");
+  var synthBtn = document.getElementById("synthBtn");
+  var status = document.getElementById("status");
+  var audioPlayer = document.getElementById("audioPlayer");
+  var requestPreview = document.getElementById("requestPreview");
+  var errorBox = document.getElementById("errorBox");
+
+  var catalog = [];
+  var current = null;
+  var drafts = {};
+  var lastAudioUrl = null;
+
+  function make(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        var value = attrs[key];
+        if (value === undefined || value === null || value === false) return;
+        if (key === "text") node.textContent = value;
+        else if (key === "className") node.className = value;
+        else if (key === "dataset") Object.assign(node.dataset, value);
+        else if (key.indexOf("on") === 0 && typeof value === "function") node.addEventListener(key.slice(2), value);
+        else if (value === true) node.setAttribute(key, "");
+        else node.setAttribute(key, String(value));
+      });
+    }
+    if (children) {
+      (Array.isArray(children) ? children : [children]).forEach(function (child) {
+        if (child === undefined || child === null) return;
+        node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+      });
+    }
+    return node;
+  }
+
+  function baseUrl() {
+    return apiBaseInput.value.trim().replace(/\/+$/, "");
+  }
+
+  function authHeaders(extra) {
+    var headers = extra || {};
+    var token = tokenInput.value.trim();
+    if (token) headers["Authorization"] = "Bearer " + token;
+    return headers;
+  }
+
+  function controlKind(prop) {
+    if (Array.isArray(prop.enum)) return "enum";
+    var type = prop.type;
+    if (Array.isArray(type)) {
+      type = type.filter(function (item) { return item !== "null"; })[0] || type[0];
+    }
+    if (type === "boolean") return "boolean";
+    if (type === "integer") return "integer";
+    if (type === "number") return "number";
+    return "string";
+  }
+
+  function fieldId(name) {
+    return "opt-" + String(name).replace(/[^A-Za-z0-9_-]/g, "_");
+  }
+
+  function optionValue(name, prop, draft) {
+    if (Object.prototype.hasOwnProperty.call(draft, name)) return draft[name];
+    if (Object.prototype.hasOwnProperty.call(prop, "default")) return prop.default;
+    if (controlKind(prop) === "boolean") return false;
+    if (Array.isArray(prop.enum) && prop.enum.length) return prop.enum[0];
+    return "";
+  }
+
+  function buildField(name, prop, draft) {
+    var kind = controlKind(prop);
+    var id = fieldId(name);
+    var value = optionValue(name, prop, draft);
+    var description = typeof prop.description === "string" ? prop.description : "";
+    var row = make("div", { className: "option-row", dataset: { option: name, kind: kind } });
+    var titleAttr = description || null;
+
+    if (kind === "boolean") {
+      var check = make("input", {
+        type: "checkbox", id: id, dataset: { option: name, kind: "boolean" }, title: titleAttr
+      });
+      check.checked = value === true;
+      row.appendChild(make("label", { className: "switch", for: id, title: titleAttr }, [check, make("span", { text: name })]));
+    } else {
+      var label = make("label", { className: "option-label", for: id, title: titleAttr }, [
+        name,
+        make("span", { className: "badge-type", text: kind })
+      ]);
+      row.appendChild(label);
+
+      if (kind === "enum") {
+        var select = make("select", { id: id, dataset: { option: name, kind: "enum" }, title: titleAttr });
+        (prop.enum || []).forEach(function (item) {
+          select.appendChild(make("option", { value: String(item), text: String(item) }));
+        });
+        select.value = value === undefined || value === null ? "" : String(value);
+        if (select.value === "" && prop.enum && prop.enum.length) select.value = String(prop.enum[0]);
+        row.appendChild(select);
+      } else if (kind === "number" || kind === "integer") {
+        var hasRange = typeof prop.minimum === "number" && typeof prop.maximum === "number";
+        var input = make("input", {
+          type: "number", id: id, dataset: { option: name, kind: kind }, title: titleAttr,
+          min: hasRange ? prop.minimum : null,
+          max: hasRange ? prop.maximum : null,
+          step: kind === "integer" ? "1" : "any"
+        });
+        input.value = value === undefined || value === null ? "" : String(value);
+        if (hasRange) {
+          var span = prop.maximum - prop.minimum;
+          var rangeStep = kind === "integer" ? "1" : (span <= 10 ? "0.1" : "1");
+          var slider = make("input", {
+            type: "range", id: id + "-range", title: titleAttr, "aria-label": name + " slider",
+            min: prop.minimum, max: prop.maximum, step: rangeStep,
+            dataset: { sliderFor: name }
+          });
+          slider.value = input.value;
+          slider.addEventListener("input", function () { input.value = slider.value; });
+          input.addEventListener("input", function () { slider.value = input.value; });
+          row.appendChild(make("div", { className: "control-row" }, [slider, input]));
+        } else {
+          row.appendChild(input);
+        }
+      } else {
+        var text = make("input", {
+          type: "text", id: id, dataset: { option: name, kind: "string" }, title: titleAttr
+        });
+        text.value = value === undefined || value === null ? "" : String(value);
+        row.appendChild(text);
+      }
+    }
+
+    if (description) row.appendChild(make("p", { className: "help", text: description }));
+    return row;
+  }
+
+  function buildGroup(title, fields) {
+    var fieldset = make("fieldset", { className: "option-group" });
+    fieldset.appendChild(make("legend", { text: title }));
+    fields.forEach(function (field) { fieldset.appendChild(field); });
+    return fieldset;
+  }
+
+  function renderOptions(engine) {
+    var schema = engine.options_schema || {};
+    var props = schema.properties || {};
+    var draft = drafts[engine.engine_id] || {};
+    optionsForm.replaceChildren();
+    optionsForm.dataset.engine = engine.engine_id;
+
+    var groups = new Map();
+    var advanced = [];
+    Object.keys(props).forEach(function (name) {
+      var prop = props[name] || {};
+      var field = buildField(name, prop, draft);
+      if (prop["x-advanced"] === true) {
+        advanced.push(field);
+      } else {
+        var groupName = prop["x-group"] || "옵션";
+        if (!groups.has(groupName)) groups.set(groupName, []);
+        groups.get(groupName).push(field);
+      }
+    });
+
+    groups.forEach(function (fields, groupName) {
+      optionsForm.appendChild(buildGroup(groupName, fields));
+    });
+    if (advanced.length) {
+      var details = make("details", { className: "advanced", id: "advancedOptions" });
+      details.appendChild(make("summary", { text: "고급 옵션 (" + advanced.length + "개) — 기본값 그대로 두면 된다" }));
+      var body = make("div", { className: "advanced-body" });
+      advanced.forEach(function (field) { body.appendChild(field); });
+      details.appendChild(body);
+      optionsForm.appendChild(details);
+    }
+    if (!groups.size && !advanced.length) {
+      optionsForm.appendChild(make("p", { className: "empty", text: "이 엔진은 옵션이 없다." }));
+    }
+
+    var count = Object.keys(props).length;
+    var advancedCount = advanced.length;
+    schemaSource.textContent = "스키마 출처: GET /api/engines → " + engine.engine_id +
+      ".options_schema · 옵션 " + count + "개(고급 " + advancedCount + "개) · " +
+      "x-group 으로 묶고 x-advanced 는 접어서 그립니다.";
+  }
+
+  function collectOptions() {
+    var values = {};
+    optionsForm.querySelectorAll("[data-option]").forEach(function (control) {
+      var name = control.dataset.option;
+      var kind = control.dataset.kind;
+      if (kind === "boolean") {
+        values[name] = Boolean(control.checked);
+      } else if (kind === "integer") {
+        var intValue = Number(control.value);
+        values[name] = Number.isFinite(intValue) && control.value !== "" ? Math.trunc(intValue) : control.value;
+      } else if (kind === "number") {
+        var numValue = Number(control.value);
+        values[name] = Number.isFinite(numValue) && control.value !== "" ? numValue : control.value;
+      } else {
+        values[name] = control.value;
+      }
+    });
+    return values;
+  }
+
+  function saveDraft() {
+    if (current) drafts[current.engine_id] = collectOptions();
+  }
+
+  function fillStyles(engine) {
+    var styles = (engine.capabilities && Array.isArray(engine.capabilities.styles)) ? engine.capabilities.styles : [];
+    styleSelect.replaceChildren();
+    if (!styles.length) {
+      styleSelect.appendChild(make("option", { value: "", text: "(참조 음성 없음)" }));
+      styleSelect.disabled = true;
+      return;
+    }
+    styleSelect.disabled = false;
+    styles.forEach(function (style) {
+      styleSelect.appendChild(make("option", { value: style, text: style }));
+    });
+    var preferred = engine.capabilities.default_style;
+    if (preferred && styles.indexOf(preferred) >= 0) styleSelect.value = preferred;
+  }
+
+  function selectEngine(engineId) {
+    var engine = catalog.find(function (item) { return item.engine_id === engineId; });
+    if (!engine) return;
+    if (current && current.engine_id !== engineId) saveDraft();
+    current = engine;
+    engineSelect.value = engine.engine_id;
+
+    var capabilities = engine.capabilities || {};
+    var bits = [];
+    if (capabilities.description) bits.push(capabilities.description);
+    if (typeof capabilities.max_text_length === "number") bits.push("최대 " + capabilities.max_text_length + "자");
+    bits.push(capabilities.inline_style_tags ? "인라인 스타일 태그 지원" : "인라인 스타일 태그 미지원 — style 로 선택");
+    bits.push("형식: " + ((capabilities.formats || ["wav"]).join(", ")));
+    engineMeta.textContent = bits.join(" · ");
+
+    fillStyles(engine);
+    renderOptions(engine);
+    engineCard.hidden = false;
+    optionsCard.hidden = false;
+    synthCard.hidden = false;
+  }
+
+  function normalizeEngines(data) {
+    var list = data && Array.isArray(data.engines) ? data.engines : [];
+    return list.filter(function (item) {
+      return item && typeof item.engine_id === "string" && item.options_schema && typeof item.options_schema === "object";
+    });
+  }
+
+  async function loadEngines() {
+    var base = baseUrl();
+    if (!base) {
+      connectionHint.textContent = "컨트롤러 주소를 넣으세요.";
+      connectionHint.className = "hint bad";
+      return;
+    }
+    connectionHint.textContent = "불러오는 중… " + base + "/api/engines";
+    connectionHint.className = "hint";
+    loadBtn.disabled = true;
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 8000);
+    try {
+      var response = await fetch(base + "/api/engines", {
+        method: "GET", headers: authHeaders(), signal: controller.signal
+      });
+      var data = null;
+      try { data = await response.json(); } catch (parseError) { data = null; }
+      if (!response.ok) {
+        var detail = data && data.error ? (data.error.code + ": " + data.error.message) : ("HTTP " + response.status);
+        throw new Error(detail);
+      }
+      catalog = normalizeEngines(data);
+      if (!catalog.length) throw new Error("등록된 엔진이 없다.");
+      drafts = {};
+      current = null;
+      engineSelect.replaceChildren();
+      catalog.forEach(function (engine) {
+        var label = ((engine.capabilities && engine.capabilities.display_name) || engine.engine_id) +
+          " (" + engine.engine_id + ")";
+        engineSelect.appendChild(make("option", { value: engine.engine_id, text: label }));
+      });
+      selectEngine(catalog[0].engine_id);
+      connectionHint.textContent = "연결됨: 엔진 " + catalog.length + "개 (" +
+        catalog.map(function (engine) { return engine.engine_id; }).join(", ") + ")";
+      connectionHint.className = "hint good";
+    } catch (error) {
+      connectionHint.textContent = "불러오지 못했다: " + (error && error.message ? error.message : String(error));
+      connectionHint.className = "hint bad";
+    } finally {
+      clearTimeout(timer);
+      loadBtn.disabled = false;
+    }
+  }
+
+  function showError(message) {
+    errorBox.hidden = false;
+    errorBox.textContent = message;
+  }
+
+  async function synthesize() {
+    if (!current) return;
+    var base = baseUrl();
+    var payload = {
+      text: textInput.value,
+      style: styleSelect.value || "",
+      engine: current.engine_id,
+      options: collectOptions()
+    };
+    requestPreview.hidden = false;
+    requestPreview.textContent = JSON.stringify(payload, null, 2);
+    errorBox.hidden = true;
+    errorBox.textContent = "";
+    status.textContent = "합성 중…";
+    status.className = "hint";
+    synthBtn.disabled = true;
+    try {
+      var response = await fetch(base + "/v1/synthesize", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) {
+        var data = null;
+        try { data = await response.json(); } catch (parseError) { data = null; }
+        if (data && data.error) {
+          var lines = [data.error.code + ": " + data.error.message];
+          if (Array.isArray(data.error.details)) {
+            data.error.details.forEach(function (detail) { lines.push("- " + detail); });
+          }
+          throw new Error(lines.join("\n"));
+        }
+        throw new Error("HTTP " + response.status);
+      }
+      var blob = await response.blob();
+      if (lastAudioUrl) URL.revokeObjectURL(lastAudioUrl);
+      lastAudioUrl = URL.createObjectURL(blob);
+      audioPlayer.src = lastAudioUrl;
+      audioPlayer.hidden = false;
+      var usedEngine = response.headers.get("X-TTS-Engine") || payload.engine;
+      status.textContent = "받았다: " + blob.size.toLocaleString() + "바이트 · " + blob.type + " · 엔진 " + usedEngine;
+      status.className = "hint good";
+    } catch (error) {
+      status.textContent = "합성 실패";
+      status.className = "hint bad";
+      showError(error && error.message ? error.message : String(error));
+    } finally {
+      synthBtn.disabled = false;
+    }
+  }
+
+  engineSelect.addEventListener("change", function () {
+    selectEngine(engineSelect.value);
+  });
+  optionsForm.addEventListener("input", saveDraft);
+  optionsForm.addEventListener("change", saveDraft);
+  loadBtn.addEventListener("click", loadEngines);
+  synthBtn.addEventListener("click", synthesize);
+
+  var params = new URLSearchParams(window.location.search);
+  var queryApi = params.get("api");
+  if (queryApi) {
+    apiBaseInput.value = queryApi;
+    loadEngines();
+  }
+})();
+</script>
+</body>
+</html>
