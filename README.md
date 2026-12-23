@@ -20,6 +20,8 @@
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 
+Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
+
 ## 명령
 
 모든 명령은 리포 루트에서 실행한다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.

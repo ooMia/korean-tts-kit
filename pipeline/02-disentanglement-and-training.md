@@ -77,7 +77,7 @@
   1. **통합 패키지**: 7-Zip 등으로 풀고 `go-webui.bat` 더블클릭(또는 `go-webui.ps1`). 추론 화면은 `go-webui-v2.bat`/`go-webui-v2.ps1` → `1-GPT-SoVITS-TTS/1C-inference`. `ffmpeg.exe`·`ffprobe.exe` 는 패키지 루트에 함께 둔다.
   2. **PowerShell 설치(직접 환경)**: `conda create -n GPTSoVits python=3.10`, `conda activate GPTSoVits` 뒤
      `pwsh -F install.ps1 --Device <CU126|CU128|CPU> --Source <HF|HF-Mirror|ModelScope> [--DownloadUVR5]`.
-     RTX 4060 Laptop(Ada)은 `CU128`(또는 현재 PyTorch CUDA 12.x 휠) 기준으로 확인하고, 한국어 UI는 `python webui.py ko` 처럼 언어 인자를 준다.
+     RTX 4060 Laptop(Ada)은 `CU128`(또는 현재 PyTorch CUDA 12.x 휠) 기준으로 확인하고, 한국어 UI는 `python webui.py ko_KR` 처럼 언어 인자를 준다(`tools/i18n/locale/` 의 파일 이름).
 - **8GB 권장 조합(권장·미실측)**:
 
   | 설정 | 권장값 | 근거·주의 |
