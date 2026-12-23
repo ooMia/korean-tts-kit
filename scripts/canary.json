@@ -1,0 +1,69 @@
+{
+  "gpt_sovits_root": "..",
+  "engine": {
+    "ports": [9881, 9882],
+    "version": "v2ProPlus",
+    "device": "cuda",
+    "is_half": true,
+    "start_timeout_sec": 300,
+    "load_timeout_sec": 60
+  },
+  "voice": {
+    "ref_audio": "data/eval/ref.wav",
+    "ref_text": "data/eval/ref.txt",
+    "human": "data/eval/me"
+  },
+  "synthesis": {
+    "seed": 42,
+    "top_k": 15,
+    "top_p": 1.0,
+    "temperature": 1.0,
+    "repetition_penalty": 1.35,
+    "text_split_method": "cut5",
+    "silence_dbfs": -50.0
+  },
+  "gpu": {
+    "query": ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+    "max_idle_mib": 1500,
+    "release_timeout_sec": 60
+  },
+  "intake": {
+    "speaker": "speaker1",
+    "val_ratio": 0.1,
+    "seed": 42
+  },
+  "retrain": {
+    "interval_days": 7,
+    "min_new_items": 50,
+    "batch_size": 1,
+    "sovits_epochs": 8,
+    "gpt_epochs": 15,
+    "text_low_lr_rate": 0.4,
+    "grad_ckpt": false,
+    "timeout_hours": 8
+  },
+  "gate": {
+    "max_cer_increase": 1.0,
+    "max_rtf": 1.0,
+    "max_p95_sec": 10.0,
+    "clip_run": 8,
+    "asr_model": "large-v3-turbo"
+  },
+  "approval": {
+    "min_mushra": 30,
+    "min_turing": 15,
+    "min_reliable_ratio": 0.8,
+    "min_hidden_ref": 90,
+    "max_anchor": 10,
+    "max_mushra_drop": 0.0
+  },
+  "gateway": {
+    "port": 9880,
+    "sync_budget_sec": 90,
+    "canary_timeout_sec": 30,
+    "sync_max_chars": 300,
+    "job_max_chars": 4096,
+    "max_requests": 4,
+    "max_consecutive_failures": 3
+  }
+}

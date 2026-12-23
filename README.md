@@ -2,7 +2,7 @@
 
 한국어 문장을 넣으면 **내 목소리로 읽은 음성**이 나오고, 그 품질을 같은 문장으로 다시 잴 수 있게 하는 프로젝트다.
 
-**지금 상태(2026-12-22):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
+**지금 상태(2026-12-23):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
 
 ## 다음 할 일
 
@@ -10,6 +10,7 @@
 2. **판단.** [판단표](pipeline/02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)로 다음 행동을 고른다. 충분하면 학습하지 않는다.
 3. **숫자·영어 변환기.** 합성하기 전에 "12만"을 "십이만"으로 바꾸는 단계가 없다. 두 엔진 모두 숫자를 잘못 바꾸는 것을 확인했다([E07, E08](research/README.md)).
 4. **녹음과 미세조정.** 음색이 부족할 때만 50문장을 녹음한다.
+5. **주기적 재학습.** 미세조정한 모델이 기준선보다 나으면 [재학습과 카나리 배포](docs/canary-mlops.md)를 켠다.
 
 ## 구성
 
@@ -21,6 +22,7 @@
 | [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지 |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
+| [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |
 
 Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
 
@@ -33,9 +35,10 @@ python -m unittest discover -s pipeline/scripts -p "test_*.py"
 python -m unittest discover -s recorder/scripts -p "test_*.py"
 python voice-spec/scripts/test_tts_voice_spec.py
 python research/replay.py
+python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다.
+세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다. 다섯 번째는 GPT-SoVITS 컨테이너 안에서 돌린다. Windows에서 바로 돌려 보지는 않았다.
 
 ## 지킬 것
 

@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""승격한 데이터 스냅샷으로 GPT-SoVITS 를 다시 학습해, 새 모델을 staging 으로 등록하고 자동 평가까지 한다.
+
+사용 예 (GPT-SoVITS 가 설치된 곳에서 실행한다. Docker 라면 컨테이너 안이다):
+  python scripts/retrain_job.py --dry-run                 무엇을 어떤 순서로 돌릴지만 본다
+  python scripts/retrain_job.py                           가장 새 스냅샷으로 학습한다
+  python scripts/retrain_job.py --if-due --pause-gateway  예약 실행용. 때가 됐을 때만, 서비스를 잠시 내리고 학습한다
+  python scripts/retrain_job.py --bundle data/approved/dataset-v20261223/pipeline_bundle.json
+
+- 언제나 사전학습 모델에서 시작해 스냅샷의 학습 쪽 녹음 전부로 학습한다. 지난 결과에 이어서 학습하지 않으므로
+  나쁜 녹음을 스냅샷에서 빼면 그 영향도 함께 사라진다.
+- 서비스 중인 모델과 트래픽 설정은 바꾸지 않는다. 어디서 실패하든 등록하지 않고 끝나고, 과정은
+  data/runs/<model_id>/ 에 남는다.
+- 때가 된 것은 아직 학습하지 않은 스냅샷이 있고, 지난 학습(처음이면 첫 스냅샷) 뒤로 retrain.interval_days 일이
+  지났거나 새 녹음이 retrain.min_new_items 개 이상일 때다. 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다.
+
+종료 코드: 0 됨, 1 학습이나 평가 실패, 2 입력 문제, 3 지금은 할 때가 아님(때가 안 됐거나 GPU 가 쓰이는 중)
+"""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import NamedTuple
+
+import engine
+import gate_check
+import registry
+from engine import PRETRAINED, Engine, EngineError
+from intake import BUNDLE, SUMS, leaks, snapshots, verify_snapshot
+from prepare_prompts import wav_info
+from registry import InputError, NotNow, Project, Rejected, sha256
+
+TRIAL = "안녕하세요. 새로 배운 목소리로 읽는 첫 문장입니다."
+SAMPLE_SEC = 5  # 학습하는 동안 GPU 메모리를 재는 간격
+
+
+class Step(NamedTuple):
+    script: str
+    arguments: tuple[str, ...]
+    check: Callable[[], object]
+
+
+def set_yaml(text: str, train: dict, top: dict) -> str:
+    """s1longer-v2.yaml 의 값을 바꾼다. JSON 값은 그대로 YAML 값이라 PyYAML 이 없어도 된다."""
+    lines = text.splitlines()
+    start = lines.index("train:") + 1
+    end = next((i for i in range(start, len(lines)) if lines[i][:1].strip()), len(lines))
+    kept = [line for line in lines[start:end] if line.split(":")[0].strip() not in train]
+    added = [f"  {key}: {json.dumps(value)}" for key, value in train.items()]
+    return "\n".join([*lines[:start], *kept, *added, *lines[end:], *(f"{k}: {json.dumps(v)}" for k, v in top.items())]) + "\n"
+
+
+def commit_of(repository: Path) -> str | None:
+    """체크아웃한 커밋. 컨테이너에는 git 명령이 없을 수 있어 파일을 직접 읽는다."""
+    git = repository / ".git"
+    try:
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref: "):
+            return head
+        name = head[len("ref: ") :]
+        if (git / name).exists():
+            return (git / name).read_text(encoding="utf-8").strip()
+        packed = (line.split() for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines())
+        return next((entry[0] for entry in packed if entry[1:] == [name]), None)
+    except OSError:
+        return None
+
+
+class Job:
+    """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
+
+    def __init__(self, project: Project, snapshot: Path, bundle: dict) -> None:
+        self.project = project
+        self.snapshot = snapshot
+        self.settings = project.config["retrain"]
+        self.half = project.config["engine"]["is_half"]
+        self.version = project.config["engine"]["version"]
+        self.items = [item for item in bundle["artifacts"] if item["split"] == "train"]
+        self.held_out = len(bundle["artifacts"]) - len(self.items)
+        self.names = [Path(item["path"]).name for item in self.items]
+        stamp = time.strftime("ft-%Y%m%d-%H%M%S")
+        taken = {path.name for path in (project.data / "runs").glob(f"{stamp}*")}
+        self.id = next(name for name in (stamp, *(f"{stamp}-{n}" for n in range(2, 99))) if name not in taken)
+        self.folder = project.data / "runs" / self.id
+        self.work = self.folder / "work"  # 특징과 체크포인트. 등록하면 지운다
+        self.pretrained = {
+            "gpt": f"{PRETRAINED}/s1v3.ckpt",
+            "sovits": f"{PRETRAINED}/v2Pro/s2G{self.version}.pth",
+            "sovits_d": f"{PRETRAINED}/v2Pro/s2D{self.version}.pth",
+        }
+        self.features = {
+            "bert_pretrained_dir": f"{PRETRAINED}/chinese-roberta-wwm-ext-large",
+            "cnhubert_base_dir": f"{PRETRAINED}/chinese-hubert-base",
+            "sv_path": f"{PRETRAINED}/sv/pretrained_eres2netv2w24s4ep4.ckpt",
+            "pretrained_s2G": self.pretrained["sovits"],
+            "s2config_path": f"GPT_SoVITS/configs/s2{self.version}.json",
+        }
+
+    # --- 순서 ---
+
+    def steps(self) -> list[Step]:
+        prepare = "GPT_SoVITS/prepare_datasets"
+        return [
+            Step(f"{prepare}/1-get-text.py", (), lambda: self._collect("2-name2text.txt")),
+            Step(f"{prepare}/2-get-hubert-wav32k.py", (), lambda: self._require_files({"4-cnhubert": ".pt", "5-wav32k": ""})),
+            Step(f"{prepare}/2-get-sv.py", (), lambda: self._require_files({"7-sv_cn": ".pt"})),
+            Step(f"{prepare}/3-get-semantic.py", (), lambda: self._collect("6-name2semantic.tsv", "item_name\tsemantic_audio\n")),
+            Step("GPT_SoVITS/s2_train.py", ("--config", str(self.folder / "s2.json")), lambda: self._trained("*.pth")),
+            Step("GPT_SoVITS/s1_train.py", ("--config_file", str(self.folder / "s1.yaml")), lambda: self._trained("*.ckpt")),
+        ]
+
+    def _require(self, done: Iterable[str]) -> None:
+        """준비 스크립트는 녹음 하나가 실패해도 메시지만 찍고 정상 종료하므로 결과를 직접 센다."""
+        done = set(done)
+        if skipped := [name for name in self.names if name not in done]:
+            raise Rejected(f"처리하지 못한 녹음 {len(skipped)}개: {', '.join(skipped[:5])}. 고치거나 dropped.txt 로 뺀다.")
+
+    def _require_files(self, folders: dict[str, str]) -> None:
+        for folder, suffix in folders.items():
+            self._require(name.removesuffix(suffix) for name in (p.name for p in (self.work / folder).glob("*")))
+
+    def _collect(self, name: str, header: str = "") -> None:
+        """나눠 쓴 결과(…-0)를 학습기가 읽는 이름으로 옮긴다."""
+        stem, suffix = name.split(".")
+        part = self.work / f"{stem}-0.{suffix}"
+        text = part.read_text(encoding="utf-8").strip("\n") if part.exists() else ""
+        self._require(line.split("\t")[0] for line in text.split("\n"))
+        (self.work / name).write_text(f"{header}{text}\n", encoding="utf-8", newline="\n")
+
+    def _trained(self, pattern: str) -> Path:
+        """학습기는 저장에 실패해도 정상 종료하므로 파일을 확인한다."""
+        found = list((self.work / "weights").glob(pattern))
+        if len(found) != 1:
+            raise Rejected(f"가중치가 저장되지 않았다({pattern} {len(found)}개)")
+        return found[0]
+
+    # --- 설정 ---
+
+    def missing(self) -> list[str]:
+        """학습하기 전에 갖춰야 하는데 없는 것."""
+        needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *self.features.values()]
+        needed += ["GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
+        root, found = self.project.sovits_root, []
+        if not self.items:
+            found.append(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다")
+        if absent := [path for path in dict.fromkeys(needed) if not (root / path).exists()]:
+            found.append(f"{root} 에 GPT-SoVITS 파일이 없다: {', '.join(absent)}")
+        try:
+            engine.reference(self.project)
+        except InputError as exc:
+            found.append(str(exc))
+        return found
+
+    def write_inputs(self) -> None:
+        for folder in ("weights", f"logs_s2_{self.version}", "logs_s1"):
+            (self.work / folder).mkdir(parents=True)
+        rows = [f"{self.snapshot / item['path']}|{item['speaker_id']}|ko|{item['text']}\n" for item in self.items]
+        (self.folder / "train.list").write_text("".join(rows), encoding="utf-8", newline="\n")
+
+        # webui.py 의 open1Ba, open1Bb 가 만드는 설정과 같다
+        batch = self.settings["batch_size"] if self.half else max(1, self.settings["batch_size"] // 2)
+        weights = str(self.work / "weights")
+        root = self.project.sovits_root
+        s2 = json.loads((root / self.features["s2config_path"]).read_text(encoding="utf-8"))
+        s2["train"].update(
+            batch_size=batch,
+            epochs=self.settings["sovits_epochs"],
+            save_every_epoch=self.settings["sovits_epochs"],
+            text_low_lr_rate=self.settings["text_low_lr_rate"],
+            grad_ckpt=self.settings["grad_ckpt"],
+            pretrained_s2G=self.pretrained["sovits"],
+            pretrained_s2D=self.pretrained["sovits_d"],
+            if_save_latest=True,
+            if_save_every_weights=True,
+            gpu_numbers="0",
+            **({} if self.half else {"fp16_run": False}),
+        )
+        s2["model"]["version"] = self.version
+        s2["data"]["exp_dir"] = str(self.work)
+        s2.update(s2_ckpt_dir=str(self.work), save_weight_dir=weights, name=self.id, version=self.version)
+        registry.write_json(self.folder / "s2.json", s2)
+
+        s1 = set_yaml(
+            (root / "GPT_SoVITS/configs/s1longer-v2.yaml").read_text(encoding="utf-8"),
+            train={
+                "batch_size": batch,
+                "epochs": self.settings["gpt_epochs"],
+                "save_every_n_epoch": self.settings["gpt_epochs"],
+                "if_save_latest": True,
+                "if_save_every_weights": True,
+                "if_dpo": False,
+                "half_weights_save_dir": weights,
+                "exp_name": self.id,
+                **({} if self.half else {"precision": "32"}),
+            },
+            top={
+                "pretrained_s1": self.pretrained["gpt"],
+                "train_semantic_path": str(self.work / "6-name2semantic.tsv"),
+                "train_phoneme_path": str(self.work / "2-name2text.txt"),
+                "output_dir": str(self.work / f"logs_s1_{self.version}"),
+            },
+        )
+        (self.folder / "s1.yaml").write_text(s1, encoding="utf-8", newline="\n")
+
+    def environment(self) -> dict[str, str]:
+        root = self.project.sovits_root
+        paths = [root, *(root / p for p in ("GPT_SoVITS/BigVGAN", "tools", "tools/asr", "GPT_SoVITS", "tools/uvr5"))]
+        return {
+            **os.environ,
+            **self.features,
+            "PYTHONPATH": os.pathsep.join(map(str, paths)),
+            "version": self.version,
+            "is_half": str(self.half),
+            "hz": "25hz",
+            "inp_text": str(self.folder / "train.list"),
+            "inp_wav_dir": "",
+            "exp_name": self.id,
+            "opt_dir": str(self.work),
+            "i_part": "0",
+            "all_parts": "1",
+            "_CUDA_VISIBLE_DEVICES": "0",
+        }
+
+    # --- 실행 ---
+
+    def show(self) -> None:
+        minutes = sum(wav_info(self.snapshot / item["path"])[0] for item in self.items) / 60
+        print(f"데이터  {self.snapshot.name}: 학습 {len(self.items)}개({minutes:.1f}분), 검증 {self.held_out}개는 쓰지 않는다")
+        print(f"설정    {self.version}, {json.dumps(self.settings)}")
+        print(f"시작점  {self.pretrained['gpt']}, {self.pretrained['sovits']}")
+        for number, step in enumerate(self.steps(), 1):
+            print(f"{number}. python -s {step.script}")
+        print(f"{len(self.steps()) + 1}. GPU 메모리가 비는지 보고, 새 가중치로 한 문장을 합성한 뒤 staging 으로 등록")
+
+    def record(self, status: str, error: str | None = None) -> None:
+        self.state.update(status=status, error=error)
+        registry.write_json(self.folder / "job.json", self.state)
+
+    def run(self) -> str:
+        """학습하고 시험 합성까지 되면 등록한다. 등록한 모델 이름을 돌려준다."""
+        self.state = {"model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {}}
+        self.record("running")
+        try:
+            self.write_inputs()
+            self._train()
+            weights = self._trained("*.ckpt"), self._trained("*.pth")
+            self._try_out(weights)
+            self._register(weights)
+        except BaseException as exc:
+            self.record("failed", str(exc) or type(exc).__name__)
+            raise
+        self.record("registered")
+        used = self.state["steps"].values()
+        print(f"학습에 {sum(step['seconds'] for step in used) / 60:.1f}분 걸렸다. GPU 메모리 최고 {max(step['peak_mib'] for step in used)}MiB", flush=True)
+        shutil.rmtree(self.work)
+        return self.id
+
+    def _train(self) -> None:
+        hours = self.settings["timeout_hours"]
+        deadline = time.monotonic() + hours * 3600
+        log = self.folder / "job.log"
+        with open(log, "wb") as output:
+            for step in self.steps():
+                name = Path(step.script).stem
+                print(f"{time.strftime('%H:%M:%S')} {name}", flush=True)
+                process = subprocess.Popen(
+                    [sys.executable, "-s", step.script, *step.arguments],
+                    cwd=self.project.sovits_root, env=self.environment(),
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True,
+                )
+                try:
+                    code = self._wait(process, name, deadline)
+                except subprocess.TimeoutExpired:
+                    raise Rejected(f"{name}: {hours:g}시간 안에 끝나지 않아 멈췄다") from None
+                finally:
+                    engine.kill_tree(process)
+                if code:
+                    tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
+                    raise Rejected(f"{name}: 종료 코드 {code}. {' / '.join(tail)} (전체 기록: {log})")
+                try:
+                    step.check()
+                except Rejected as exc:
+                    raise Rejected(f"{name}: {exc} (전체 기록: {log})") from None
+
+    def _wait(self, process: subprocess.Popen, name: str, deadline: float) -> int:
+        """끝나기를 기다리며 걸린 시간과 GPU 메모리의 최고값을 적어 둔다. 종료 코드를 돌려준다."""
+        started, step = time.monotonic(), {"seconds": 0.0, "peak_mib": 0}
+        self.state["steps"][name] = step
+        try:
+            while True:
+                with contextlib.suppress(InputError):  # 한 번 재지 못했다고 학습을 멈추지 않는다
+                    step["peak_mib"] = max(step["peak_mib"], engine.used_mib(self.project))
+                try:
+                    return process.wait(max(0.0, min(SAMPLE_SEC, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise
+        finally:
+            step["seconds"] = round(time.monotonic() - started, 2)
+
+    def _try_out(self, weights: tuple[Path, Path]) -> None:
+        try:
+            engine.wait_until_idle(self.project, self.project.config["gpu"]["release_timeout_sec"])
+        except NotNow as exc:
+            raise Rejected(f"학습이 끝났는데 메모리가 풀리지 않았다. {exc}") from None
+        trial = Engine(self.project, self.project.config["engine"]["ports"][0])
+        try:
+            trial.ensure(weights)
+            trial.speak(TRIAL, self.project.config["gateway"]["sync_budget_sec"])
+        except EngineError as exc:
+            raise Rejected(f"새 가중치로 한 시험 합성이 실패했다: {exc}") from exc
+        finally:
+            trial.stop()
+
+    def _register(self, weights: tuple[Path, Path]) -> None:
+        root = self.project.sovits_root
+        hashes = {kind: sha256(root / path) for kind, path in self.pretrained.items()}
+        start = {"gpt": hashes["gpt"], "sovits": hashes["sovits"]}
+        parent = next((m["model_id"] for m in registry.manifests(self.project) if m["weights_sha256"] == start), None)
+        config = {
+            "version": self.version,
+            "is_half": self.half,
+            "retrain": self.settings,
+            "snapshot_sha256": sha256(self.snapshot / SUMS),
+            "pretrained_sha256": hashes,
+            "gpt_sovits_commit": commit_of(root),
+        }
+        registry.register(self.project, self.id, *weights, parent=parent, dataset_version=self.snapshot.name, config=config)
+
+
+# --- 언제, 무엇으로 -------------------------------------------------------------------------
+
+
+def _checksums(snapshot: Path) -> set[str]:
+    try:
+        bundle = json.loads((snapshot / BUNDLE).read_text(encoding="utf-8"))
+    except OSError:
+        return set()
+    return {item["sha256"] for item in bundle["artifacts"]}
+
+
+def require_due(project: Project, first: Path, newest: Path) -> None:
+    runs = [json.loads(path.read_text(encoding="utf-8")) for path in (project.data / "runs").glob("*/job.json")]
+    tried = [run for run in runs if run["dataset_version"] == newest.name]
+    if tried:
+        raise NotNow(f"이미 학습해 본 스냅샷이다: {newest.name}({tried[-1]['status']}). 다시 하려면 --bundle 로 직접 지정한다.")
+    if runs:
+        last = max(runs, key=lambda run: run["started_at"])
+        event, at, trained = "지난 학습", last["started_at"], _checksums(newest.with_name(last["dataset_version"]))
+    else:
+        event, at, trained = "첫 스냅샷", json.loads((first / BUNDLE).read_text(encoding="utf-8"))["created_at"], set()
+    days = (time.time() - calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ"))) / 86400
+    new = len(_checksums(newest) - trained)
+    settings = project.config["retrain"]
+    if days < settings["interval_days"] and new < settings["min_new_items"]:
+        raise NotNow(
+            f"아직 때가 아니다. {event} 뒤 {days:.1f}일, 새 녹음 {new}개"
+            f"(기준: {settings['interval_days']}일 또는 {settings['min_new_items']}개)"
+        )
+
+
+def choose(project: Project, args: argparse.Namespace) -> Path:
+    if args.bundle:
+        return args.bundle.resolve().parent
+    found = snapshots(project)
+    if not found:
+        raise InputError("학습할 스냅샷이 없다. 먼저 scripts/intake.py 로 녹음을 올린다.")
+    if args.if_due:
+        require_due(project, found[0], found[-1])
+    return found[-1]
+
+
+def retrain(project: Project, args: argparse.Namespace) -> None:
+    snapshot = choose(project, args)
+    bundle = verify_snapshot(snapshot)
+    if found := leaks(bundle):
+        raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
+    job = Job(project, snapshot, bundle)
+    problems = list(dict.fromkeys(job.missing() + ([] if args.no_gate else gate_check.missing(project))))
+    if args.dry_run:
+        job.show()
+        if not args.no_gate:
+            print(f"그다음  지금의 prod 와 비교하는 자동 평가. {gate_check.conditions(project)}")
+        for problem in problems:
+            print(f"아직 없는 것: {problem}")
+        return
+    if problems:
+        raise InputError("\n".join(problems))
+    with engine.gpu(project, pause=args.pause_gateway):
+        model_id = job.run()
+        print(f"staging 으로 등록했다: {model_id}. 서비스 중인 모델은 그대로다.", flush=True)
+        if args.no_gate:
+            return
+        gate = gate_check.Gate(project, model_id)
+        gate.synthesize()
+    gate.judge()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = registry.make_parser(__doc__)
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--bundle", type=Path, help="학습할 스냅샷의 pipeline_bundle.json (기본: 가장 새 스냅샷)")
+    which.add_argument("--if-due", action="store_true", help="재학습할 때가 됐을 때만 한다. 아니면 종료 코드 3")
+    parser.add_argument("--pause-gateway", action="store_true", help="게이트웨이가 GPU 를 쓰고 있으면 잠시 내리고 학습한다")
+    parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
+    return registry.run(retrain, parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
