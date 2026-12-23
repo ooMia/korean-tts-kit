@@ -143,8 +143,8 @@ data/refs/
 
 | 태그 | 크기(amd64) | 비고 |
 | --- | --- | --- |
-| `latest-cu128` (Full) | 14.34 GB | ASR·UVR5 모델 포함. 현재 [03 빠른 시작](../pipeline/03-docker-windows-quickstart.md)이 쓰는 이미지 |
-| `latest-cu128-lite` | 10.19 GB | ASR·UVR5 모델만 빼고 나머지는 같음. **약 4.15 GB(≈29%) 절감** |
+| `latest-cu128` (Full) | 14.34 GB | ASR·UVR5 모델 포함 |
+| `latest-cu128-lite` | 10.19 GB | ASR·UVR5 모델만 빼고 나머지는 같음. **약 4.15 GB(≈29%) 절감**. 현재 [03 빠른 시작](../pipeline/03-docker-windows-quickstart.md)이 쓰는 이미지 |
 | `latest` (태그 접미사 없음) | 9.82 GB | `latest-cu126-lite` 와 같은 digest(`b7d0b68c870d`) — **CU126-Lite** 이므로 주의 |
 | `latest-cu126` | 13.98 GB | CUDA 12.6 Full |
 | `latest-cu126-lite` | 9.82 GB | CUDA 12.6 Lite |
