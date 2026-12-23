@@ -116,6 +116,7 @@ docker exec -it GPT-SoVITS-CU128 python webui.py ko_KR
 
 Windows 브라우저에서 <http://127.0.0.1:9874> 를 연다.
 
+- **처음 여는 순간 `TypeError: unhashable type: 'dict'` 로 서버가 죽으면** [6.1절](#61-webui-첫-화면이-typeerror-unhashable-type-dict-로-죽을-때--starlette100)의 한 줄 명령(`docker exec -it GPT-SoVITS-CU128 pip install "starlette<1.0.0"`)을 실행하고 WebUI 를 다시 켠다. 이 PC에서 실제로 겪었고 같은 방법으로 열었다(2026-12-23, 사용자 확인).
 - WebUI 는 `0.0.0.0:9874` 로 뜬다(`webui.py`). 화면에서 버튼으로 여는 보조 UI(오디오 라벨링 9871, TTS 추론 9872, UVR5 9873)도 같은 포트 매핑으로 뜬다.
 - 언어 인자는 `tools/i18n/locale/` 에 있는 파일 이름(`.json` 앞까지)이어야 한다(`webui.py` 의 `scan_language_list`). 한국어 파일은 `ko_KR.json` 이므로 **`ko_KR`** 을 준다. `ko` 는 파일 이름이 아니라 인자가 무시되고 `Auto` 로 떨어진다.
 - 1A·1B 절차와 8GB 설정은 [02 모듈 2.1절](02-disentanglement-and-training.md#21-gpt-sovits--windows-로컬-8gb-주력-경로)을 따른다.
@@ -160,8 +161,33 @@ python pipeline/scripts/eval_tts.py report --system base=data/eval/base
 - **음성·데이터는 git 밖으로** — `data/`, `*.wav` 는 `korean-tts-kit` 루트 `.gitignore` 가 막는다. `korean-tts-kit/` 폴더 전체는 GPT-SoVITS 의 `.git/info/exclude` 가 막는다. 커밋 전에 두 저장소에서 각각 `git status --short`.
 - **`is_half=true`, `shm_size: "16g"`** — compose 에 이미 있는 값이다. 빼지 않고 그대로 쓴다.
 - **8GB GPU 에서 한 번에 하나씩** — WebUI 와 API 서버를 함께 띄운 채 학습하면 8GB VRAM 이 빡빡하다. 무거운 작업은 하나만 돌린다([02 모듈](02-disentanglement-and-training.md#2-8gb-vram-현실-판정)의 운영 원칙).
-- **끄기·다시 켜기** — `docker stop GPT-SoVITS-CU128` / `docker start GPT-SoVITS-CU128`. `restart: unless-stopped` 라서 직접 멈추지 않은 컨테이너는 Docker 가 떠 있는 동안 다시 올라온다. 가중치는 이미지 안에 있어 껐다 켜도 그대로다. 컨테이너를 지우려면 GPT-SoVITS 폴더에서 `docker compose down` — 이미지는 남으므로 다음 `docker compose up -d GPT-SoVITS-CU128` 때 다시 받지 않는다.
+- **끄기·다시 켜기** — `docker stop GPT-SoVITS-CU128` / `docker start GPT-SoVITS-CU128`. `restart: unless-stopped` 라서 직접 멈추지 않은 컨테이너는 Docker 가 떠 있는 동안 다시 올라온다. 가중치는 이미지 안에 있어 껐다 켜도 그대로다. 컨테이너 안에 `pip install` 로 얹은 패키지(6.1절의 `starlette<1.0.0`)도 껐다 켜면 남지만, 컨테이너를 새로 만들면(`docker compose down` 뒤 `up`) 이미지 상태로 돌아간다. 컨테이너를 지우려면 GPT-SoVITS 폴더에서 `docker compose down` — 이미지는 남으므로 다음 `docker compose up -d GPT-SoVITS-CU128` 때 다시 받지 않는다.
 - **WebUI 언어 인자** — `ko` 가 아니라 `ko_KR` 다.
+- **WebUI 첫 화면이 `TypeError: unhashable type: 'dict'`** — 6.1절의 `docker exec -it GPT-SoVITS-CU128 pip install "starlette<1.0.0"`.
+
+### 6.1 WebUI 첫 화면이 `TypeError: unhashable type: 'dict'` 로 죽을 때 — `starlette<1.0.0`
+
+`docker exec -it GPT-SoVITS-CU128 python webui.py ko_KR` 가 `Running on local URL:  http://0.0.0.0:9874` 까지 찍고도, 브라우저에서 <http://127.0.0.1:9874> 를 여는 첫 요청에서 서버 창에 `ERROR:    Exception in ASGI application` 이 쏟아지며 화면이 열리지 않는다(2026-12-23 이 PC에서 실제로 겪음). traceback 의 줄을 줄이면 이렇다.
+
+```text
+File "/root/conda/lib/python3.12/site-packages/gradio/routes.py", line 432, in main
+    return templates.TemplateResponse(
+File "/root/conda/lib/python3.12/site-packages/starlette/templating.py", line 148, in TemplateResponse
+    template = self.get_template(name)
+File "/root/conda/lib/python3.12/site-packages/jinja2/utils.py", line 515, in __getitem__
+    rv = self._mapping[key]
+TypeError: unhashable type: 'dict'
+```
+
+- **원인**: 이미지의 `gradio` 4.x 는 `TemplateResponse` 를 옛 시그니처 `TemplateResponse(name, context)` 로 부르는데, `starlette` 1.x 는 시그니처를 `TemplateResponse(request, name, ...)` 로 바꿨다. 그래서 `context` 딕셔너리가 템플릿 이름 자리(`name`)로 들어가고, Jinja2 템플릿 캐시가 그 딕셔너리를 키로 해시하다가 `unhashable type: 'dict'` 로 죽는다. `gradio` 를 올리지 않고 `starlette` 를 0.x 로 내려 맞춘다.
+- **한 줄 해결**(사용자 확인, 2026-12-23):
+
+  ```powershell
+  docker exec -it GPT-SoVITS-CU128 pip install "starlette<1.0.0"
+  ```
+
+  그 뒤 WebUI 를 다시 켜고(`docker exec -it GPT-SoVITS-CU128 python webui.py ko_KR`) 브라우저를 새로고침하면 <http://127.0.0.1:9874> 가 열린다.
+- **컨테이너를 다시 만들면 이 수정이 사라진다**: `pip install` 은 이미지가 아니라 그 컨테이너 위에 얹는 것이라서, `docker compose down` 뒤 `docker compose up -d GPT-SoVITS-CU128` 로 컨테이너를 새로 만들면 이미지의 `starlette` 1.x 로 돌아가 같은 `TypeError` 가 다시 난다. 그때는 위 한 줄 명령을 다시 실행한다. `docker stop`/`docker start` 나 `restart: unless-stopped` 로 다시 켜는 것은 컨테이너를 새로 만들지 않으므로 고친 상태가 남는다.
 
 ## 7. 확인한 것과 확인하지 않은 것
 
@@ -171,11 +197,12 @@ python pipeline/scripts/eval_tts.py report --system base=data/eval/base
 - 컨테이너 안 `nvidia-smi`: NVIDIA GeForce RTX 4060 Laptop GPU, 8188MiB, 드라이버 620.73.02, CUDA UMD 13.5.
 - `GPT_SoVITS/pretrained_models -> /workspace/models/pretrained_models` 심볼릭 링크.
 - `python api_v2.py -a 0.0.0.0 -p 9880` 실행 성공(사용자 확인).
+- `python webui.py ko_KR` 실행 → 첫 브라우저 요청에서 `TypeError: unhashable type: 'dict'`(`gradio/routes.py:432` → `starlette/templating.py:148` → `jinja2/utils.py:515`, 6.1절) 확인 → `docker exec -it GPT-SoVITS-CU128 pip install "starlette<1.0.0"` 한 줄로 해결 → WebUI 를 다시 켜서 <http://127.0.0.1:9874> 화면이 열림(사용자 확인).
 
 **확인하지 않음**:
 
 - `/workspace/models/pretrained_models/` 안의 파일 목록.
-- `python webui.py ko_KR` 실행과 <http://127.0.0.1:9874> 접속, 1A·1B 학습.
+- WebUI 화면에서 1A 포맷팅·1B 학습·1C 추론을 실제로 돌리는 것(화면이 열리는 것까지만 확인).
 - `eval_tts.py synth` 로 실제 음성을 만드는 것(실제 GPT-SoVITS 서버에 붙이는 것은 이번이 처음이다).
 - 녹음기 UI 를 이 폴더 구조에서 여는 것(파일은 같고 경로만 다르다).
 - 이미지 태그 `latest-cu128` 이 저장소 `main` 의 어느 커밋인지.

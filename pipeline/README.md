@@ -230,7 +230,7 @@ python -m unittest discover -s pipeline/scripts -p 'test_*.py' -v
 - 이 Windows PC(RTX 4060 Laptop 8GB)에서의 **실제 VRAM 피크·학습 시간·품질 수치**는 측정하지 않았다. 문서의 VRAM·배치·에폭 수치는 공식 문서 근거 또는 "추정/권장(미실측)"으로 표시했다.
 - 6절의 `python` 명령은 PowerShell 7.4(Linux)와 bash에서 적힌 순서대로 실행해 확인했다(합성 서버와 전사 모델은 가짜). **Windows PC에서는 실행하지 않았다.**
 - `eval_tts.py synth` 는 `api_v2.py` 설명에 적힌 주소와 형식에 맞춰 만들고 가짜 서버로 시험했다. **실제 GPT-SoVITS 서버에 연결해 음성을 만들어 보지는 않았다.** 통합 패키지 안의 파이썬 경로와 v2ProPlus 가중치를 API로 바꾸는 동작도 확인하지 않았다.
-- Windows + Docker 경로는 2026-12-23에 컨테이너 실행·GPU 인식·`api_v2.py` 실행까지만 확인했다. 범위는 [03 모듈 7절](03-docker-windows-quickstart.md#7-확인한-것과-확인하지-않은-것)에 있다.
+- Windows + Docker 경로는 2026-12-23에 컨테이너 실행·GPU 인식·`api_v2.py` 실행·`webui.py ko_KR` 화면 열림(`starlette<1.0.0` 고정 후)까지만 확인했다. 범위는 [03 모듈 7절](03-docker-windows-quickstart.md#7-확인한-것과-확인하지-않은-것)에 있다.
 - Colab T4 15GB·GCP Spot VM에서의 실제 학습 실행은 GPU가 없어 하지 않았다([Colab 런북](notebooks/colab_t4_quickstart.md) 상단에 명시).
 - GCP 시간당 단가·리전별 GPU 쿼터는 콘솔에서 확인하지 않았다(**확인 필요**).
 - Fun-CosyVoice3 모델 카드의 "academic purposes only" 문구와 Apache-2.0의 관계, ECAPA-TDNN 공개 가중치의 VoxCeleb 데이터 계보는 법적 확인 항목으로 남긴다.
