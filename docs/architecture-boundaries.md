@@ -174,6 +174,8 @@ python3 controller/app.py --host 127.0.0.1 --port 8000 \
     --gpt-sovits-url http://127.0.0.1:9880 --refs-dir data/refs
 ```
 
+합성 제한 시간은 기본 60초다. `--gpt-sovits-timeout <초>` 나 환경 변수 `TTS_GPT_SOVITS_TIMEOUT_SEC` 로 바꾸며, 둘 다 있으면 CLI 옵션을 쓴다.
+
 | 상황 | 구성 | 주의 |
 | --- | --- | --- |
 | 로컬 GPU PC (RTX 4060 8GB) | 그대로 로컬에서 서빙 | 가장 단순. `scripts/engine.py`·`tts_gateway.py` 와 같은 GPU 를 나눠 쓴다 |

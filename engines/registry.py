@@ -69,6 +69,7 @@ def build_registry(
     *,
     api_base: str | None = None,
     refs_dir: Path | str | None = None,
+    timeout_sec: float | None = None,
     include_mock: bool = True,
 ) -> EngineRegistry:
     """기본 엔진 묶음: MockEngine + GPTSoVITSAdapter."""
@@ -81,5 +82,7 @@ def build_registry(
     options: dict[str, Any] = {"refs_dir": refs_dir}
     if api_base:
         options["api_base"] = api_base
+    if timeout_sec is not None:
+        options["timeout_sec"] = timeout_sec
     engines.append(GPTSoVITSAdapter(**options))
     return EngineRegistry(engines)

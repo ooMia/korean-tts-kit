@@ -24,6 +24,7 @@ import http.client
 import io
 import json
 import math
+import os
 import sys
 import tempfile
 import threading
@@ -33,13 +34,14 @@ import wave
 from array import array
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from controller import schema_validator  # noqa: E402
-from controller.app import make_server  # noqa: E402
+from controller.app import build_parser, make_server  # noqa: E402
 from engines import registry as engine_registry  # noqa: E402
 from engines.base import (  # noqa: E402
     EngineError,
@@ -666,6 +668,44 @@ class RegistryTests(unittest.TestCase):
         catalog = registry.catalog()
         by_id = {item["engine_id"]: item for item in catalog}
         self.assertEqual(by_id["gpt_sovits"]["capabilities"]["styles"], [])
+
+
+class GPTSoVITSTimeoutSettingTests(unittest.TestCase):
+    """합성 제한 시간: CLI > 환경 변수 > 어댑터 기본값(60초)."""
+
+    ENV = "TTS_GPT_SOVITS_TIMEOUT_SEC"
+
+    def resolve(self, argv: list[str], env: str | None) -> float:
+        with mock.patch.dict(os.environ):
+            os.environ.pop(self.ENV, None)
+            if env is not None:
+                os.environ[self.ENV] = env
+            args = build_parser().parse_args(argv)
+        registry = build_registry(timeout_sec=args.gpt_sovits_timeout)
+        return registry.get("gpt_sovits").timeout_sec
+
+    def test_default_is_sixty_seconds(self) -> None:
+        self.assertEqual(self.resolve([], None), 60.0)
+        self.assertEqual(self.resolve([], ""), 60.0)
+        self.assertEqual(gsv.GPTSoVITSAdapter().timeout_sec, 60.0)
+
+    def test_environment_overrides_default(self) -> None:
+        self.assertEqual(self.resolve([], "90"), 90.0)
+
+    def test_cli_overrides_environment(self) -> None:
+        self.assertEqual(self.resolve(["--gpt-sovits-timeout", "12.5"], "90"), 12.5)
+        self.assertEqual(self.resolve(["--gpt-sovits-timeout", "12.5"], "abc"), 12.5)
+
+    def test_invalid_values_stop_startup_with_a_clear_message(self) -> None:
+        for value in ("0", "-1", "abc", "nan", "inf"):
+            for argv, env in (([f"--gpt-sovits-timeout={value}"], None), ([], value)):
+                with self.subTest(value=value, source="cli" if argv else "env"):
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+                        self.resolve(argv, env)
+                    self.assertEqual(caught.exception.code, 2)
+                    self.assertIn("0보다 큰 초", stderr.getvalue())
+                    self.assertIn(self.ENV, stderr.getvalue())
 
 
 # --- 컨트롤러 통합 ----------------------------------------------------------------------------

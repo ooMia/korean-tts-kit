@@ -26,6 +26,7 @@ import contextlib
 import hmac
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -369,6 +370,18 @@ def make_server(
     return server
 
 
+def positive_seconds(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = math.nan
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise argparse.ArgumentTypeError(
+            f"0보다 큰 초여야 한다: {value!r} (옵션 또는 환경 변수 TTS_GPT_SOVITS_TIMEOUT_SEC)"
+        )
+    return seconds
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="controller/app.py",
@@ -380,6 +393,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--gpt-sovits-url",
         default=os.environ.get("TTS_GPT_SOVITS_URL", "http://127.0.0.1:9880"),
         help="이미 켜진 GPT-SoVITS api_v2.py 주소",
+    )
+    parser.add_argument(
+        "--gpt-sovits-timeout",
+        type=positive_seconds,
+        default=os.environ.get("TTS_GPT_SOVITS_TIMEOUT_SEC") or None,
+        metavar="SEC",
+        help="합성 한 번을 기다리는 최대 초(환경 변수 TTS_GPT_SOVITS_TIMEOUT_SEC, 기본 60)",
     )
     parser.add_argument(
         "--refs-dir",
@@ -421,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
         registry = build_registry(
             api_base=args.gpt_sovits_url,
             refs_dir=args.refs_dir,
+            timeout_sec=args.gpt_sovits_timeout,
             include_mock=not args.no_mock,
         )
         server = make_server(args.host, args.port, registry=registry, token=token, quiet=args.quiet)

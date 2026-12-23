@@ -32,6 +32,8 @@ from engines.base import EngineInputError, EngineUpstreamError, SynthesisRequest
 
 DEFAULT_API_BASE = "http://127.0.0.1:9880"
 DEFAULT_REF_STYLE = "default"
+# 쉬었다가 받는 첫 요청은 준비에만 20초 넘게 걸린 적이 있다(RTX 4060 Laptop, 2026-12-24).
+DEFAULT_TIMEOUT_SEC = 60.0
 STYLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 # 대괄호로 감싼 '글자' 태그만 인라인 감정 태그로 본다. 숫자 인용 [1] 은 통과시킨다.
 INLINE_TAG = re.compile(r"\[[^\W\d_][^\[\]]{0,31}\]")
@@ -115,7 +117,7 @@ class GPTSoVITSAdapter(TtsEngine):
         refs_dir: Path | str | None = None,
         *,
         default_style: str = DEFAULT_REF_STYLE,
-        timeout_sec: float = 30.0,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         health_timeout_sec: float = 1.5,
     ) -> None:
         base = (api_base or "").strip().rstrip("/")
