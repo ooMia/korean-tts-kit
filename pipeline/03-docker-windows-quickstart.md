@@ -12,7 +12,7 @@
    ├─ docker-compose.yaml          ← 리포에 들어 있음
    ├─ api_v2.py · webui.py
    ├─ .git\info\exclude            ← korean-tts-kit/ 한 줄 추가 (커밋되지 않음)
-   └─ korean-tts-kit\              ← git clone https://github.com/oomia-dev/korean-tts-kit.git
+   └─ korean-tts-kit\              ← git clone https://github.com/ooMia/korean-tts-kit.git
       ├─ pipeline\ · recorder\
       └─ data\                     ← 녹음·합성 결과 (git 제외)
 ```
@@ -29,7 +29,7 @@
 # GPT-SoVITS 와 korean-tts-kit 을 받을 상위 폴더에서
 git clone https://github.com/bilibili/GPT-SoVITS.git
 cd GPT-SoVITS
-git clone https://github.com/oomia-dev/korean-tts-kit.git
+git clone https://github.com/ooMia/korean-tts-kit.git
 
 # GPT-SoVITS 저장소가 korean-tts-kit 폴더를 건드리지 않게 로컬에서만 제외
 Add-Content .git\info\exclude "`nkorean-tts-kit/"

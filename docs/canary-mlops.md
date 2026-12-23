@@ -186,7 +186,7 @@ docker exec --env-file korean-tts-kit/data/canary.env GPT-SoVITS-CU128 python ko
                                  └→ 주소 B ─┴→ cloudflared → 게이트웨이 :9880
 ```
 
-1. **Worker.** `oomia-dev/mcp-web-stack` 의 `router/worker.js` 를 고치지 않고 쓴다. 그 폴더 README의 배포 순서대로 하되, **TTS용 Worker와 KV 네임스페이스를 새로 만들고** 사용자 지정 도메인을 `tts.oomia.click` 으로 한다. 정책은 네임스페이스마다 하나뿐이라, `mcp.oomia.click` 과 함께 쓰면 TTS 카나리를 올릴 때 MCP 트래픽도 움직인다. `promote.py` 는 KV에 다른 서비스의 정책이 있으면 덮어쓰지 않는다.
+1. **Worker.** `ooMia/mcp-web-stack` 의 `router/worker.js` 를 고치지 않고 쓴다. 그 폴더 README의 배포 순서대로 하되, **TTS용 Worker와 KV 네임스페이스를 새로 만들고** 사용자 지정 도메인을 `tts.oomia.click` 으로 한다. 정책은 네임스페이스마다 하나뿐이라, `mcp.oomia.click` 과 함께 쓰면 TTS 카나리를 올릴 때 MCP 트래픽도 움직인다. `promote.py` 는 KV에 다른 서비스의 정책이 있으면 덮어쓰지 않는다.
 2. **터널.** Named Tunnel에 호스트 이름 두 개를 더해 둘 다 `http://localhost:9880` 으로 보낸다. 게이트웨이는 요청의 Host를 보고 라우터가 어느 쪽을 골랐는지 안다. cloudflared는 [`httpHostHeader`](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/cloudflared-parameters/origin-parameters/) 를 비워 두면 Host를 바꾸지 않으므로 그대로 둔다.
 3. **환경 변수.** `data/canary.env` 에 다섯 줄을 더하고 게이트웨이를 다시 켠다. 토큰은 이 계정의 Workers KV를 편집하는 권한만 준다. 하나라도 비어 있으면 KV에 아무것도 올리지 않는다.
 
