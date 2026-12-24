@@ -189,6 +189,11 @@
   historySection.appendChild(takesBox);
   const player = new Audio();
   let playingUrl = null;
+  // 스피커로 나오는 앞선 take 가 새 녹음에 섞이지 않게 한다
+  const recording = function () { return $('recordBtn').classList.contains('recording'); };
+  ['recordBtn', 'rerecordBtn'].forEach(function (id) {
+    $(id).addEventListener('click', function () { player.pause(); }, true);
+  });
 
   function renderProgress() {
     progressText.textContent = progress();
@@ -334,7 +339,9 @@
     button.disabled = true;
     try {
       const response = await studio.call('/api/takes/' + kind + '/' + encodeURIComponent(promptId) + '/' + take + '.wav');
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (recording()) throw new Error('녹음을 멈춘 뒤에 들어 주세요.');
+      const url = URL.createObjectURL(blob);
       player.pause();
       player.src = url;
       player.play().catch(function () {});
@@ -415,14 +422,16 @@
   document.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return; // 버튼은 브라우저 기본 동작에 맡긴다
+    // 녹음 버튼을 눌러 멈추면 초점이 그 버튼에 남는다. 이때 Enter 로 다시 녹음하면 방금 녹음을 잃는다
+    const save = $('saveWavBtn');
+    const justRecorded = event.key === 'Enter' && document.activeElement === $('recordBtn') && !save.disabled && !$('resultPanel').hidden;
+    if (!justRecorded && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON')) return; // 버튼은 브라우저 기본 동작에 맡긴다
     if (event.key === ' ') {
       const record = $('recordBtn');
       if (record.disabled || record.closest('section').hidden) return;
       event.preventDefault();
       record.click();
     } else if (event.key === 'Enter') {
-      const save = $('saveWavBtn');
       if (save.disabled || $('resultPanel').hidden) return;
       event.preventDefault();
       save.click();
