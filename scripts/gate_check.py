@@ -197,8 +197,15 @@ class Gate:
         """사람 녹음을 옆에 복사하고 eval-ui 가 읽는 매니페스트를 만든다. 시스템 이름은 모델 이름 그대로다."""
         human = self.project.root / self.project.config["voice"]["human"]
         (self.folder / "me").mkdir()
+        try:
+            adopted = json.loads((human / "adopted.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            adopted = {}
+        if not isinstance(adopted, dict):
+            adopted = {}
         for pid, wavs in eval_tts.match_wavs(human, list(self.sentences)).items():
-            shutil.copyfile(wavs[-1], self.folder / "me" / f"{pid}.wav")
+            chosen = next((wav for wav in wavs if wav.name == adopted.get(pid)), wavs[-1])
+            shutil.copyfile(chosen, self.folder / "me" / f"{pid}.wav")
         systems = [f"--system={name}={self.folder / name}" for name in ("me", self.baseline, self.model_id)]
         with contextlib.redirect_stdout(io.StringIO()) as said:
             code = prepare_eval_set.main(

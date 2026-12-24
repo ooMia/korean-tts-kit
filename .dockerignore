@@ -1,0 +1,11 @@
+.git
+data
+raw
+dataset
+models/*
+!models/manifest.schema.json
+research/*
+!research/data
+**/__pycache__
+**/*.wav
+.env

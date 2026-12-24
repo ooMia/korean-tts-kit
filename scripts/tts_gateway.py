@@ -10,6 +10,7 @@
   GET  /jobs/<id>          queued, running, done, failed
   GET  /jobs/<id>/audio    다 됐으면 소리, 아직이면 409
   GET  /healthz            토큰 없이 본다. 지금 상태로 답할 준비가 됐으면 200
+  --studio 를 붙이면 같은 포트에서 녹음·학습·평가 화면도 연다. 주소는 studio_api.py 에 있다
 
 - 무엇을 서비스할지는 models/serving.json 만 보고 정하고 요청마다 새로 읽는다. 그래서 승격과 롤백이 바로 적용된다.
 - prod 와 다음에 필요한 모델(카나리, 없으면 직전 prod)을 엔진 두 개에 미리 올려 둔다.
@@ -49,6 +50,7 @@ from urllib.parse import urlsplit
 
 import edge
 import registry
+import studio_api
 from engine import Engine, EngineError, pause_requested, reference, take
 from registry import InputError, Lock, NotNow, Project, Rejected
 
@@ -180,8 +182,9 @@ class Job:
 class Gateway:
     """엔진을 돌보고 요청에 답한다."""
 
-    def __init__(self, project: Project) -> None:
+    def __init__(self, project: Project, studio: studio_api.Studio | None = None) -> None:
         self.project = project
+        self.studio = studio
         self.settings = project.config["gateway"]
         self.engines = [Engine(project, port) for port in project.config["engine"]["ports"]]
         self.last_state = dict(registry.NOTHING_SERVED)
@@ -201,7 +204,8 @@ class Gateway:
 
     def check(self) -> None:
         """켤 준비가 됐는지. 아니면 InputError."""
-        reference(self.project)
+        if not self.studio:  # 통합 화면에서는 참조 음성도 켠 뒤에 녹음한다
+            reference(self.project)
         if not self.state()["prod"]:
             raise InputError("서비스할 모델이 없다. 먼저 promote.py register <id> --gpt … --sovits … --prod 로 등록한다.")
 
@@ -231,6 +235,8 @@ class Gateway:
 
     def close(self) -> None:
         """켜는 중이거나 합성 중이어도 바로 끝낸다. 엔진을 하나도 남기지 않는다."""
+        if self.studio:
+            self.studio.close()
         self.stopping.set()
         self.awake.clear()  # 이제부터는 아무도 엔진을 새로 켜지 않는다
         self.server.shutdown()
@@ -511,17 +517,55 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if urlsplit(self.path).path == "/healthz":
             return self._send(*self.gateway.health())
-        self._answer(self._show_job)
+        if not self._studio("GET"):
+            self._answer(self._show_job)
 
     def do_POST(self) -> None:
-        self._answer(self._make_speech)
+        if not self._studio("POST"):
+            self._answer(self._make_speech)
+
+    def _check_token(self) -> None:
+        given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
+        if not hmac.compare_digest(given, b"Bearer " + os.environ["TTS_GATEWAY_TOKEN"].encode()):
+            raise Refused(401, "Authorization: Bearer 토큰이 맞지 않는다.")
+
+    def _studio(self, method: str) -> bool:
+        """통합 화면의 요청이면 답하고 True. 이 PC 의 주소로 오지 않은 요청은 없는 주소로 친다."""
+        studio, path = self.gateway.studio, urlsplit(self.path).path
+        if not studio or self.host not in studio_api.LOOPBACK:
+            return False
+        if any(self.headers.get(name) for name in studio_api.VIA_PROXY_HEADERS):
+            return False  # 터널·프록시를 거친 요청은 Host 를 바꿔 보내도 화면을 열지 않는다
+        self.unread = int(self.headers.get("Content-Length", "0")) if self.headers.get("Content-Length", "0").isdecimal() else 0
+        try:
+            reply = studio_api.page(path) if method == "GET" else None
+            if not reply:
+                if not path.startswith("/api/"):
+                    return False
+                self._check_token()
+                reply = studio.answer(method, path, self.headers, self._read_upload)
+            self._send(200, reply.body, {"Content-Type": reply.kind, "Cache-Control": "no-store"})
+        except (Refused, studio_api.Problem) as exc:
+            self.rfile.read(min(self.unread, studio_api.MAX_AUDIO))  # 읽지 않고 끊으면 손님이 답을 받지 못할 수 있다
+            self._send(exc.status, {"error": {"message": str(exc)}})
+        except Exception:
+            traceback.print_exc()
+            self._send(500, {"error": {"message": "요청을 처리하지 못했다. 컨테이너의 출력을 확인한다."}})
+        return True
+
+    def _read_upload(self, limit: int) -> bytes:
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal():
+            raise Refused(411, "본문의 길이가 필요하다.")
+        if int(length) > limit:
+            raise Refused(413, f"본문이 {limit // 1024 // 1024}MB 를 넘는다.")
+        self.unread = 0
+        return self.rfile.read(int(length))
 
     def _answer(self, action: Callable[[str, bytes], None]) -> None:
         try:
             body = self._read_body()  # 거절하더라도 먼저 읽는다. 읽지 않고 끊으면 손님이 답을 받지 못할 수 있다
-            given = self.headers.get("Authorization", "").encode("utf-8", errors="replace")
-            if not hmac.compare_digest(given, b"Bearer " + os.environ["TTS_GATEWAY_TOKEN"].encode()):
-                raise Refused(401, "Authorization: Bearer 토큰이 맞지 않는다.")
+            self._check_token()
             action(urlsplit(self.path).path, body)
         except Refused as exc:
             extra = {"Retry-After": str(exc.retry_after)} if exc.retry_after else {}
@@ -533,6 +577,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _make_speech(self, path: str, body: bytes) -> None:
         gateway, settings = self.gateway, self.gateway.settings
+        if gateway.studio:
+            try:
+                reference(gateway.project)
+            except InputError as exc:
+                raise Refused(409, "참조 음성이 아직 없다. 통합 화면에서 먼저 녹음한다.") from exc
         if path == "/jobs":
             job = gateway.submit(parse(body, path, settings["job_max_chars"]), self.host)
             return self._send(202, {"id": job.id, "status": job.status})
@@ -608,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
 def serve(project: Project, args: argparse.Namespace) -> None:
     if len(os.environ.get("TTS_GATEWAY_TOKEN", "")) < 16:
         raise InputError("환경 변수 TTS_GATEWAY_TOKEN 에 16자 이상의 토큰을 넣는다. 토큰이 없으면 누구나 내 목소리를 쓸 수 있다.")
-    gateway = Gateway(project)
+    gateway = Gateway(project, studio_api.Studio(project) if args.studio else None)
     gateway.check()
     address = f"http://{args.host}:{gateway.settings['port']}"
     if args.dry_run:
@@ -626,6 +675,7 @@ def serve(project: Project, args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = registry.make_parser(__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="기다릴 주소 (기본 127.0.0.1, 컨테이너 안에서는 0.0.0.0)")
+    parser.add_argument("--studio", action="store_true", help="녹음·학습·평가 화면도 같은 포트에서 연다")
     return registry.run(serve, parser.parse_args(argv))
 
 

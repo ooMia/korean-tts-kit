@@ -1,0 +1,23 @@
+# 켜기: docker compose up --build -d    주소 보기: docker compose logs
+services:
+  tts:
+    build: .
+    image: korean-tts-kit
+    init: true
+    ports:
+      - "127.0.0.1:9880:9880" # 이 PC 에서만 연다
+    environment:
+      TTS_GATEWAY_TOKEN: ${TTS_GATEWAY_TOKEN:-} # 비워 두면 만들어서 data/gateway/token 에 둔다
+    volumes:
+      - ./data:/workspace/GPT-SoVITS/voice/data
+      - ./models:/workspace/GPT-SoVITS/voice/models
+    shm_size: 16g
+    stop_grace_period: 60s
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

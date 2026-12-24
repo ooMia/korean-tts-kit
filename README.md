@@ -4,9 +4,20 @@
 
 **지금 상태(2026-12-23):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
 
+## 한 번에 쓰기
+
+녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.
+
+```powershell
+docker compose up --build -d
+docker compose logs tts
+```
+
+연 주소에서 1. 참조 음성과 2. 평가 문장 30개·학습 문장을 녹음하고 → 2. 학습 시작 → 3. 듣고 승인 → 4. 말하기로 이어진다. 녹음 화면은 지금 읽을 문장을 녹음 버튼 위에 크게 보여 주고, 방금 녹음을 바로 들려주며, 저장하면 다음 문장으로 넘어간다(키보드 `Space` 녹음, `Enter` 저장하고 다음 문장). 처음에는 참조 음성만 녹음해도 4. 말하기에서 사전학습 모델(`base`) 소리를 들어 볼 수 있다.
+
 ## 다음 할 일
 
-1. **기준선 재기.** GPT-SoVITS를 켜고 [`pipeline/` 6.2절](pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다)을 따라 학습 없이 30문장을 합성한다. 이 한 번으로 실제 서버 연결과 음질을 처음 확인한다.
+1. **기준선 듣기.** 통합 화면에서는 참조 음성을 녹음한 뒤 4. 말하기로 사전학습 모델(`base`)의 소리를 바로 들어 본다. 모델을 학습하지 않고 고정 문장 30개로 비교해 보려면 GPT-SoVITS를 켜고 [`pipeline/` 6.2절](pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다)을 따른다.
 2. **판단.** [판단표](pipeline/02-disentanglement-and-training.md#51-고정-문장으로-비교하기-eval_ttspy)로 다음 행동을 고른다. 충분하면 학습하지 않는다.
 3. **숫자·영어 변환기.** 합성하기 전에 "12만"을 "십이만"으로 바꾸는 단계가 없다. 두 엔진 모두 숫자를 잘못 바꾸는 것을 확인했다([E07, E08](research/README.md)).
 4. **녹음과 미세조정.** 음색이 부족할 때만 50문장을 녹음한다.
@@ -25,7 +36,7 @@
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 | [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |
 
-Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128-Lite`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
+통합 이미지를 쓰지 않고 Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128-Lite`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
 
 ## 명령
 

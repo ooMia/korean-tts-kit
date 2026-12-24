@@ -81,6 +81,7 @@ class Project:
 
     def __init__(self, root: Path = ROOT, config: Path = SCRIPTS / "canary.json") -> None:
         self.root = Path(root).resolve()
+        self.config_path = Path(config).resolve()
         try:
             self.config = json.loads(Path(config).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
