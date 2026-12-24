@@ -392,15 +392,15 @@ class Studio:
         return self.voice["ref_audio"]
 
     def _keep_eval(self, prompt: dict, path: Path) -> Path:
-        """새 take 로 저장한다. 앞선 take 는 남겨 두고, 가장 최근 take 가 기본으로 반영된다."""
+        """새 take 로 저장하고 반영한다. 앞선 take 는 남긴다."""
         number, folder = prompt["prompt_id"], self.voice["human"]
         others = match_wavs(folder, list(load_sentences(DEFAULT_SENTENCES))).get(number, [])
         used = {int(found.group(1)) for wav in others if (found := re.search(r"_take(\d+)\.wav$", wav.name))}
         target = folder / f"read_{number}_take{max(used, default=0) + 1:02d}.wav"
         os.replace(path, target)
         adopted = self._adopted_eval()
-        if adopted.pop(number, None) is not None:  # 새로 녹음했으니 이전의 '반영' 선택은 풀린다
-            self._save_adopted_eval(adopted)
+        adopted[number] = target.name  # 직접 넣어 둔 파일의 이름이 뒤에 오더라도 새 녹음을 쓴다
+        self._save_adopted_eval(adopted)
         return target
 
     def _keep_train(self, prompt: dict, path: Path, report: dict | None = None) -> Path:
