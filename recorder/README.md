@@ -9,7 +9,7 @@
 | 파일 | 역할 |
 | --- | --- |
 | [`recorder/index.html`](recorder/index.html) | 단일 HTML/CSS/Vanilla JS 녹음 UI. 방 체크·대본/자동 파일명·녹음/게이트·합성 비교 청취·take 기록/매니페스트. 순수 함수는 `/* CORE_START */` … `/* CORE_END */` 구획에 있다. |
-| [`scripts/quality_gate_cli.py`](scripts/quality_gate_cli.py) | 녹음 `.wav` 파일/폴더를 브라우저와 **같은 5항목 최악 불량 게이트**로 일괄 재검증하고 JSON/마크다운 리포트를 출력한다. |
+| [`scripts/quality_gate_cli.py`](scripts/quality_gate_cli.py) | 녹음 `.wav` 파일/폴더를 브라우저와 **같은 11항목 최악 불량 게이트**로 일괄 재검증하고 JSON/마크다운 리포트를 출력한다. |
 | [`scripts/generate_bad_examples.py`](scripts/generate_bad_examples.py) | 합성 비교 샘플 WAV 4종(`ok_reference.wav`, `bad_clipping.wav`, `bad_too_quiet.wav`, `bad_noisy.wav`)과 합성 메타 JSON을 생성한다. |
 | [`scripts/test_recorder.py`](scripts/test_recorder.py) | `unittest` 테스트. 합성 WAV 생성·게이트 판정·CLI 리포트/종료 코드·HTML 정적 검사·Node.js(있으면) CORE 단위 검증. |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `*.wav`, `data/` |
@@ -72,13 +72,13 @@ take 기록과 매니페스트는 **페이지 메모리에만** 있다. 새로�
 | `duration_sec`, `sample_rate`, `channels` | 실제 녹음 길이(초), 샘플레이트(보통 48000), 1(모노) |
 | `license` | 대본에 적힌 라이선스. 대본에 없으면 화면에서 고른 값 |
 | `status`, `accepted` | `accepted`/`rejected`와 불리언 |
-| `quality_gate` | 게이트 5항목 결과 전체(판정·수치·사유·임계값 JSON) |
+| `quality_gate` | 게이트 11항목 결과 전체(판정·수치·사유·임계값 JSON) |
 
 ### 2.3 녹음 직후 "최악의 경우" 자동 품질 게이트 (Hard-Fail Gate)
 
 브라우저 `MediaRecorder`의 Opus/WebM 압축을 피하고, Web Audio API로 받은 Float32 PCM을 **직접 비압축 Mono 16-bit PCM WAV**로 인코딩한다. 우선 **인라인 Blob `AudioWorkletNode`**를 쓰고, `file://`(opaque origin)처럼 Blob URL 모듈 로딩이 막히는 환경에서는 같은 인라인 소스를 data URL로 한 번 더 시도하며, `AudioWorklet`을 쓸 수 없는 브라우저에서는 **`ScriptProcessorNode`**로 자동 대체한다. 마이크는 `echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`로 요청해 실제 레벨을 보존한다.
 
-녹음을 중지하면 즉시 5항목을 검사해 `통과` / `경고` / `불량 - 재녹음 권장` 배지, 실패·경고 사유, 항목별 측정값을 보여 주고, `<audio controls>`로 바로 들어보기, **원클릭 WAV 저장**, **다음 문장**, **재녹음(take+1)** 버튼을 제공한다.
+녹음을 중지하면 즉시 11항목을 검사해 `통과` / `경고` / `불량 - 재녹음 권장` 배지, 실패·경고 사유, 항목별 측정값을 보여 주고, `<audio controls>`로 바로 들어보기, **원클릭 WAV 저장**, **다음 문장**, **재녹음(take+1)** 버튼을 제공한다. 녹음 전에는 `track.getSettings()`로 **실제 적용된 마이크 설정**(장치명·샘플레이트·`echoCancellation`·`noiseSuppression`·`autoGainControl`)을 보여 주고, 보정이 하나라도 ON이면 경고 배너를 띄운다.
 
 | 항목 | 통과 | 경고 | 불량 | 비고 |
 | --- | --- | --- | --- | --- |
@@ -87,8 +87,14 @@ take 기록과 매니페스트는 **페이지 메모리에만** 있다. 새로�
 | 길이 | 3.0–10.0초 | — | 3.0초 미만 또는 10.0초 초과 | 기본 범위 |
 | 앞뒤 과도한 침묵 | 앞·뒤 모두 ≤ 800ms | 800ms 초과 | 1500ms 초과 | 활성 임계값 = `min(-30, max(-50, noise_floor+10))` dBFS |
 | 추정 SNR | ≥ 25 dB | 15 ≤ SNR < 25 | < 15 dB | 방 체크 noise floor 사용, 없으면 20ms 프레임 하위 10%로 파일 추정 |
+| 최대 음량(Peak) | ≤ -3.0 dBFS | -3.0 초과 | -1.0 dBFS 초과 | 목표 -12 ~ -6 dBFS |
+| 선명도 | 본인 기준 대비 -4 dB 이내 | -4 dB 초과 낮음 | -6 dB 초과 낮음 (기준 표본 10개부터) | 활성 프레임 2~5kHz − 100~500Hz (dB) |
+| 말소리 음량 일관성 | 본인 기준 대비 ±4 dB 이내 | ±4 dB 초과 | ±6 dB 초과 (기준 표본 10개부터) | 활성 구간 평균 RMS. 기준 없으면 권장 -27~-17 dBFS 안내만 |
+| 녹음 대역폭 | 3.4kHz 이상 고역 비율 ≥ -35 dB | < -35 dB | < -42 dB | 3.4kHz 저역통과 컷(먹먹함) 감지 |
+| DC 오프셋 | 평균 샘플 ±0.01 이내 | ±0.01 초과 | — | 보조 검사 |
+| 과도한 내부 침묵 | 활성 구간 사이 빈 구간 ≤ 800ms | 800ms 초과 | — | 보조 검사 |
 
-SNR의 활성 구간은 배경 잡음보다 6 dB 이상 큰 20ms 프레임으로 본다. 디지털 무음은 -120 dBFS로 표시한다. 같은 로직의 순수 함수(`buildStandardFilename`, `parsePromptsText`, `analyzePcmSamples`, `encodeMono16Wav`, `buildManifestRow`, `measureLevel`, `evaluateRoomCheck`)는 `index.html` 안 `/* CORE_START */` … `/* CORE_END */`에 있으며 테스트 스크립트가 추출해 검증한다.
+SNR의 활성 구간은 배경 잡음보다 6 dB 이상 큰 20ms 프레임으로 본다. 선명도·대역폭은 활성 프레임(4항 Blackman-Harris 창, 최대 32개)의 FFT 대역 에너지 비로 잰다. 본인 기준(baseline)은 통과한 학습 녹음의 중앙값이며 `{"samples", "clarity_db", "active_rms_dbfs"}` JSON으로 주고받는다(통합 화면은 `/api/prompts/train` 응답의 `baseline`으로 넘긴다). 디지털 무음은 -120 dBFS로 표시한다. 같은 로직의 순수 함수(`buildStandardFilename`, `parsePromptsText`, `analyzePcmSamples`, `encodeMono16Wav`, `buildManifestRow`, `measureLevel`, `evaluateRoomCheck`, `evaluateMicSettings`)는 `index.html` 안 `/* CORE_START */` … `/* CORE_END */`에 있으며 테스트 스크립트가 추출해 검증한다.
 
 ### 2.4 나쁜 사례 비교 청취 패널
 
@@ -109,8 +115,9 @@ python3 recorder/scripts/quality_gate_cli.py data/recordings \
   --noise-floor-dbfs -62.0 --format json --json-out reports/gate.json --md-out reports/gate.md
 ```
 
-- 옵션: `--noise-floor-dbfs`(없으면 파일별 추정), `--min-sec`/`--max-sec`(기본 3.0/10.0), `--format md|json`, `--json-out`, `--md-out`.
-- 5항목과 임계값은 `recorder/index.html`의 CORE와 같다. **단일 HTML 요구사항 때문에 공유 모듈로 묶지 않았으므로, 한쪽 임계값을 바꾸면 다른 쪽도 함께 바꿔야 한다.**
+- 옵션: `--noise-floor-dbfs`(없으면 파일별 추정), `--min-sec`/`--max-sec`(기본 3.0/10.0), `--baseline FILE`(본인 기준 JSON), `--baseline-out FILE`(이번에 검사한 불량 아닌 파일로 기준을 계산해 저장), `--format md|json`, `--json-out`, `--md-out`.
+- 11항목과 임계값은 `recorder/index.html`의 CORE와 같다. **단일 HTML 요구사항 때문에 공유 모듈로 묶지 않았으므로, 한쪽 임계값을 바꾸면 다른 쪽도 함께 바꿔야 한다.**
+- 대역폭·선명도 임계값은 합성 신호로 맞춘 초안이다(3.4kHz 저역통과 컷 -78 dB → 불량, 정상 합성 -26 dB → 통과). 실제 녹음으로 다시 맞춘다.
 - 16-bit PCM WAV를 읽는다. 채널이 2개 이상이면 모노로 평균 다운믹스하되, 한 채널만 클리핑돼도 불량으로 잡는다. 16-bit가 아니거나 헤더가 깨진 파일은 사용법·입출력 오류(종료 코드 2)다.
 - 종료 코드: `0` 모두 통과/경고, `1` 불량 1개 이상, `2` 사용법·입출력 오류.
 

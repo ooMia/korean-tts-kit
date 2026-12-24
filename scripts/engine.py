@@ -33,7 +33,7 @@ from operator import mul
 from pathlib import Path
 
 import registry
-from engines.gpt_sovits.adapter import build_payload
+from engines.gpt_sovits.adapter import build_payload, resolve_reference_path
 from prepare_prompts import wav_info
 from registry import InputError, Lock, NotNow, Project
 
@@ -81,8 +81,15 @@ def kill_tree(process: subprocess.Popen) -> None:
 
 
 def reference(project: Project) -> tuple[Path, str]:
-    """참조 음성과 그 대본. 모든 합성이 이 한 쌍만 쓴다."""
-    audio, script = (project.root / project.config["voice"][key] for key in ("ref_audio", "ref_text"))
+    """참조 음성과 그 대본. 모든 합성이 이 한 쌍만 쓴다.
+
+    data/eval/ref.current.json 포인터가 있으면 내용 해시 파일명(ref_<sha12>.wav)의 경로를 돌려준다.
+    같은 ref.wav 를 덮어쓰면 GPT-SoVITS 가 경로로 기억한 옛 참조를 계속 쓰므로, 경로 자체를 바꾼다.
+    """
+    audio = resolve_reference_path(project.root / project.config["voice"]["ref_audio"])
+    script = project.root / project.config["voice"]["ref_text"]
+    if audio != project.root / project.config["voice"]["ref_audio"]:
+        script = audio.with_suffix(".txt")
     for path in (audio, script):
         if not path.is_file():
             raise InputError(f"참조 음성과 그 대본이 필요하다. 없는 파일: {path}")
