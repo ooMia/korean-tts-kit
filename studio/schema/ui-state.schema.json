@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "korean-tts-kit/studio/schema/ui-state.schema.json",
+  "title": "브라우저 UI 상태 스키마 v1 (localStorage[\"korean-tts-kit-ui-v1\"])",
+  "description": "간편 모드(/), /workbench/, /recorder/, /eval/ 이 같은 오리진에서 함께 쓰는 UI 상태. studio/ui-state.js 가 읽고 쓴다. 우선순위: URL 질의(?tab=, ?set=, ?model=) > 저장값 > 기본값. 예전 키 korean-tts-kit-recorder-v1-<kind> 도 계속 읽는다. 토큰(korean-tts-kit-token)은 이 객체에 넣지 않는다.",
+  "type": "object",
+  "required": ["version", "mode", "tab", "sentence", "model", "baseline", "engine", "eval"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [1]
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["quick", "workbench"]
+    },
+    "tab": {
+      "type": "string",
+      "enum": ["engine", "dataset", "training", "eval"]
+    },
+    "sentence": {
+      "type": "object",
+      "required": ["ref", "eval", "train"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "type": "object",
+          "required": ["prompt_id", "filter"],
+          "additionalProperties": false,
+          "properties": {
+            "prompt_id": {"type": "string"},
+            "filter": {"type": "boolean"}
+          }
+        },
+        "eval": {
+          "type": "object",
+          "required": ["prompt_id", "filter"],
+          "additionalProperties": false,
+          "properties": {
+            "prompt_id": {"type": "string"},
+            "filter": {"type": "boolean"}
+          }
+        },
+        "train": {
+          "type": "object",
+          "required": ["prompt_id", "filter"],
+          "additionalProperties": false,
+          "properties": {
+            "prompt_id": {"type": "string"},
+            "filter": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "model": {
+      "type": "string"
+    },
+    "baseline": {
+      "type": "string"
+    },
+    "engine": {
+      "type": "object",
+      "required": ["id", "style", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "style": {"type": "string"},
+        "options": {"type": "object"}
+      }
+    },
+    "eval": {
+      "type": "object",
+      "required": ["model", "baseline", "filter"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"type": "string"},
+        "baseline": {"type": "string"},
+        "filter": {"type": "string"}
+      }
+    }
+  }
+}

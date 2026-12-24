@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>심화 워크벤치 — 한국어 TTS 키트</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --text: #1c2430; --muted: #5d6b7a; --line: #dbe2ea;
+    --accent: #2457d6; --good: #157347; --good-soft: #e3f5ea; --bad: #b42318; --bad-soft: #fde8e6;
+    --radius: 14px; --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); line-height: 1.55; font-size: 15px; }
+  button, input, select, textarea { font: inherit; color: var(--text); }
+  a { color: var(--accent); }
+  .top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  .top-inner { max-width: 1020px; margin: 0 auto; padding: 12px 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .mode-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mode-switch a, .mode-switch .current { font-weight: 600; text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; background: #fff; color: var(--text); }
+  .mode-switch .current { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chip { font-size: 0.84rem; color: var(--muted); background: #f1f5fa; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+  .tabs { max-width: 1020px; margin: 0 auto; padding: 10px 16px 0; display: flex; gap: 4px; flex-wrap: wrap; }
+  .tabs button[role="tab"] {
+    border: 1px solid transparent; border-bottom: 0; background: transparent; border-radius: 10px 10px 0 0;
+    padding: 9px 14px; font-weight: 600; cursor: pointer; color: var(--muted);
+  }
+  .tabs button[role="tab"][aria-selected="true"] { background: var(--bg); border-color: var(--line); color: var(--text); }
+  .tabs button[role="tab"]:focus-visible { outline: 2px solid #8fb0ff; outline-offset: -2px; }
+  main { max-width: 1020px; margin: 0 auto; padding: 14px 16px 56px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; margin: 0 0 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .grow { flex: 1 1 240px; min-width: 0; }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  input[type="text"], input[type="number"], select, textarea { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; width: 100%; min-width: 0; }
+  textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
+  button { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 14px; cursor: pointer; font-weight: 600; }
+  button:hover:not(:disabled) { background: #f3f6fb; border-color: #c5d0de; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .hint { margin: 8px 0 0; color: var(--muted); font-size: 0.86rem; }
+  .muted { color: var(--muted); }
+  .hint.good { color: var(--good); }
+  .hint.bad { color: var(--bad); }
+  .option-group { border: 1px solid var(--line); border-radius: 11px; padding: 10px 14px 14px; margin: 0 0 12px; background: #fbfcfe; min-width: 0; }
+  .option-group > legend { font-size: 0.84rem; font-weight: 700; color: #455263; padding: 0 6px; }
+  .option-row { padding: 8px 0; border-bottom: 1px dashed #e6ebf2; }
+  .option-row:last-child { border-bottom: 0; }
+  .option-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.9rem; }
+  .badge-type { font-size: 0.68rem; font-weight: 700; color: #455263; background: #eef2f6; border: 1px solid #d9e0e8; border-radius: 999px; padding: 1px 7px; }
+  .control-row { display: flex; gap: 10px; align-items: center; margin-top: 5px; }
+  .control-row input[type="range"] { flex: 1 1 200px; min-width: 0; accent-color: var(--accent); }
+  .control-row input[type="number"] { flex: 0 0 120px; width: 120px; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 0.9rem; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .help { margin: 4px 0 0; color: var(--muted); font-size: 0.82rem; }
+  .advanced { border: 1px solid var(--line); border-radius: 11px; padding: 6px 14px; background: #fbfcfe; }
+  .advanced > summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; color: #455263; padding: 4px 0; }
+  .advanced-body { padding-top: 4px; }
+  .preview { margin: 10px 0 0; padding: 10px 12px; background: #101828; color: #e6edf7; border-radius: 10px; font-size: 0.8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  #errorBox { background: var(--bad-soft); color: var(--bad); border: 1px solid #f3bfba; }
+  audio { margin-top: 10px; width: 100%; }
+  .empty { color: var(--muted); font-size: 0.88rem; padding: 6px 0; }
+  .health-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 0; border-top: 1px dashed #e6ebf2; }
+  .health-row:first-child { border-top: 0; }
+  .health-row .badge { font-size: 0.72rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; }
+  .health-row .badge.ok { background: var(--good-soft); color: var(--good); }
+  .health-row .badge.bad { background: var(--bad-soft); color: var(--bad); }
+  .health-row .health-detail { color: var(--muted); font-size: 0.84rem; }
+  .health-row .health-styles { color: #3c5a9a; font-size: 0.84rem; }
+  .placeholder { border: 1px dashed var(--line); border-radius: 12px; padding: 22px 18px; background: #fbfcfe; }
+  .placeholder h2 { margin: 0 0 6px; font-size: 1.05rem; }
+  .placeholder ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <nav class="mode-switch" aria-label="모드">
+      <a href="/" id="toQuick">← 간편 모드</a>
+      <span class="current" aria-current="page">심화 워크벤치</span>
+    </nav>
+    <div id="serverChip" class="chip" role="status">상태 확인 중…</div>
+  </div>
+  <div class="tabs" role="tablist" aria-label="워크벤치 탭">
+    <button type="button" role="tab" id="tab-engine" aria-controls="panel-engine" aria-selected="true" data-tab="engine">① Engine Console</button>
+    <button type="button" role="tab" id="tab-dataset" aria-controls="panel-dataset" aria-selected="false" tabindex="-1" data-tab="dataset">② Voice Spec &amp; QC</button>
+    <button type="button" role="tab" id="tab-training" aria-controls="panel-training" aria-selected="false" tabindex="-1" data-tab="training">③ Training &amp; Experiments</button>
+    <button type="button" role="tab" id="tab-eval" aria-controls="panel-eval" aria-selected="false" tabindex="-1" data-tab="eval">④ Eval &amp; Canary</button>
+  </div>
+</header>
+<main>
+  <section id="panel-engine" role="tabpanel" aria-labelledby="tab-engine">
+    <section class="card" id="healthCard">
+      <h2>엔진 헬스</h2>
+      <div id="healthList"><p class="empty">불러오는 중…</p></div>
+      <p class="hint" id="gatewayHealth"></p>
+    </section>
+
+    <section class="card" id="engineCard" hidden>
+      <h2>엔진과 스타일</h2>
+      <div class="row">
+        <label class="field grow">엔진
+          <select id="engineSelect"></select>
+        </label>
+        <label class="field grow">스타일 (style)
+          <select id="styleSelect"></select>
+        </label>
+      </div>
+      <p class="hint" id="engineMeta"></p>
+    </section>
+
+    <section class="card" id="optionsCard" hidden>
+      <h2>동적 옵션</h2>
+      <form id="optionsForm" autocomplete="off"></form>
+      <div class="row" style="margin-top:10px">
+        <button id="savePresetBtn" type="button">이 옵션 저장</button>
+        <span class="hint" id="presetStatus" role="status"></span>
+      </div>
+      <p class="hint" id="schemaSource"></p>
+    </section>
+
+    <section class="card" id="synthCard" hidden>
+      <h2>합성 미리듣기</h2>
+      <label class="field">읽을 글
+        <textarea id="textInput" rows="3" maxlength="300">안녕하세요. 엔진 옵션을 바꿔 가며 미리 들어 보는 문장입니다.</textarea>
+      </label>
+      <div class="row" style="margin-top:10px">
+        <button id="synthBtn" class="primary" type="button">합성해서 WAV 듣기</button>
+      </div>
+      <p class="hint" id="status" role="status"></p>
+      <audio id="audioPlayer" controls hidden></audio>
+      <pre class="preview" id="requestPreview" hidden></pre>
+      <pre class="preview" id="errorBox" hidden></pre>
+    </section>
+  </section>
+
+  <section id="panel-dataset" role="tabpanel" aria-labelledby="tab-dataset" hidden>
+    <div class="placeholder">
+      <h2>② Voice Spec &amp; Dataset QC — Phase 2에서 열립니다</h2>
+      <p class="muted">화자 스펙 실측, 문장별 take 이력과 5항목 품질 게이트, 데이터 스냅샷, 파이프라인 번들과 게이트, 녹음 가져오기(recordings.jsonl)가 이 탭에 들어옵니다.</p>
+      <ul>
+        <li>화자 스펙: 참조 음성의 길이·샘플레이트·채널·비트와 기준(3.0–10.0초, Mono, 16-bit)</li>
+        <li>녹음 진행·take 이력·품질 검사 결과·데이터 스냅샷·단계별 게이트</li>
+      </ul>
+      <p class="hint">지금은 간편 모드의 녹음 화면과 <a href="/api/studio">/api/studio</a> 로 진행 현황을 볼 수 있습니다.</p>
+    </div>
+  </section>
+
+  <section id="panel-training" role="tabpanel" aria-labelledby="tab-training" hidden>
+    <div class="placeholder">
+      <h2>③ Training &amp; Experiments — Phase 2에서 열립니다</h2>
+      <p class="muted">학습 파라미터(읽기 전용), 학습 시작·중지와 로그, 실행 이력, 데이터 스냅샷과 모델 연결이 이 탭에 들어옵니다. 중간 체크포인트 청취는 Phase 3입니다.</p>
+      <ul>
+        <li>학습 설정 표시, 실행 이력(data/runs), 단계별 소요·GPU 피크</li>
+      </ul>
+      <p class="hint">지금은 간편 모드 2. 학습에서 시작하고 기록을 볼 수 있습니다.</p>
+    </div>
+  </section>
+
+  <section id="panel-eval" role="tabpanel" aria-labelledby="tab-eval" hidden>
+    <div class="placeholder">
+      <h2>④ Eval &amp; Canary — Phase 2에서 열립니다</h2>
+      <p class="muted">모델 목록과 상태, 버전 간 A/B 회귀 지표, 승격 게이트, 카나리 10→50→100, 서빙 상태와 요청 통계, 듣고 승인 링크가 이 탭에 들어옵니다.</p>
+      <ul>
+        <li>자동 게이트 지표(CER·RTF·p95)와 청취 승인 요약</li>
+        <li>서빙 상태·최근 이벤트·요청 통계(<a href="/api/serving">/api/serving</a>)</li>
+      </ul>
+      <p class="hint">지금은 간편 모드 3. 듣고 고르기에서 승인·승격을 할 수 있습니다.</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

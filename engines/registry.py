@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -71,18 +72,40 @@ def build_registry(
     refs_dir: Path | str | None = None,
     timeout_sec: float | None = None,
     include_mock: bool = True,
+    default_style: str | None = None,
+    gateway_synthesize: Callable[[str, str, dict[str, Any]], bytes] | None = None,
+    gateway_status: Callable[[], dict[str, Any]] | None = None,
 ) -> EngineRegistry:
-    """기본 엔진 묶음: MockEngine + GPTSoVITSAdapter."""
-    from engines.gpt_sovits.adapter import GPTSoVITSAdapter
+    """기본 엔진 묶음: MockEngine + GPT-SoVITS.
+
+    gateway_synthesize 가 있으면 9880 게이트웨이 엔진 풀에 직접 붙는 GatewayGSVEngine 을 쓴다
+    (별도 HTTP·별도 포트 없음). 없으면 이미 켜진 api_v2.py 에 HTTP 로 붙는 GPTSoVITSAdapter 를 쓴다.
+    """
+    from engines.gpt_sovits.adapter import DEFAULT_REFS_DIR, GPTSoVITSAdapter
     from engines.mock import MockEngine
 
     engines: list[TtsEngine] = []
     if include_mock:
         engines.append(MockEngine())
+    if gateway_synthesize is not None:
+        from engines.gpt_sovits.gateway_adapter import GATEWAY_DEFAULT_STYLE, GatewayGSVEngine
+
+        gateway_options: dict[str, Any] = {
+            "default_style": default_style or GATEWAY_DEFAULT_STYLE,
+            "status": gateway_status,
+        }
+        if timeout_sec is not None:
+            gateway_options["timeout_sec"] = timeout_sec
+        engines.append(
+            GatewayGSVEngine(gateway_synthesize, refs_dir or DEFAULT_REFS_DIR, **gateway_options)
+        )
+        return EngineRegistry(engines)
     options: dict[str, Any] = {"refs_dir": refs_dir}
     if api_base:
         options["api_base"] = api_base
     if timeout_sec is not None:
         options["timeout_sec"] = timeout_sec
+    if default_style:
+        options["default_style"] = default_style
     engines.append(GPTSoVITSAdapter(**options))
     return EngineRegistry(engines)

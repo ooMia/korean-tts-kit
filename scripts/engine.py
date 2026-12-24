@@ -33,6 +33,7 @@ from operator import mul
 from pathlib import Path
 
 import registry
+from engines.gpt_sovits.adapter import build_payload
 from prepare_prompts import wav_info
 from registry import InputError, Lock, NotNow, Project
 
@@ -195,22 +196,28 @@ class Engine:
                 raise EngineError("timeout", f"엔진이 {timeout:.0f}초 안에 답하지 않았다") from exc
             raise EngineError("network", f"엔진에 연결하지 못했다: {exc}") from exc
 
-    def speak(self, text: str, timeout: float, speed: float = 1.0) -> bytes:
-        """정해 둔 참조 음성과 설정으로 읽은 WAV. 소리가 없으면 실패로 친다."""
-        audio, script = reference(self.project)
+    def speak(
+        self,
+        text: str,
+        timeout: float,
+        speed: float = 1.0,
+        *,
+        options: dict | None = None,
+        ref: tuple[Path, str] | None = None,
+    ) -> bytes:
+        """정해 둔 참조 음성과 설정으로 읽은 WAV. 소리가 없으면 실패로 친다.
+
+        api_v2.py 요청 본문은 engines/gpt_sovits/adapter.py 의 build_payload 하나가 만든다.
+        options 가 있으면 합성 설정 위에 엔진 옵션(검증된 스키마 값)을 올린다.
+        ref 는 (참조 WAV, 대본) 쌍이다. 없으면 project 설정의 참조 음성을 쓴다.
+        """
+        audio, script = ref if ref is not None else reference(self.project)
         settings = dict(self.project.config["synthesis"])
         silence = settings.pop("silence_dbfs")
-        wav = self._call("/tts", timeout, {
-            **settings,
-            "text": text,
-            "text_lang": "ko",
-            "ref_audio_path": str(audio),
-            "prompt_text": script,
-            "prompt_lang": "ko",
-            "media_type": "wav",
-            "streaming_mode": False,
-            "speed_factor": speed,
-        })
+        merged = {**settings, "speed_factor": speed}
+        if options:
+            merged.update({key: value for key, value in options.items() if value is not None})
+        wav = self._call("/tts", timeout, build_payload(text, (audio, script), merged))
         loudness = measure(wav)[1]
         if loudness < silence:
             raise EngineError("audio", f"무음이 돌아왔다({loudness:.0f} dBFS)")

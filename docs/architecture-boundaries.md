@@ -95,10 +95,30 @@
 
 - 호환 경로: `engines/gpt_sovits/adapter.py` 는 `/tts` 에 `ref_audio_path`·`prompt_text` 를 포함해
   보낸다. 이는 `api_v2.py` 의 계약이며, 게이트웨이의 `/tts`(고정 참조 음성, `text`·`media_type`·
-  `speed_factor` 만 허용)와는 다른 진입점이다. 두 서버 모두 기본 포트 9880 을 쓸 수 있으므로 한
-  프로세스에 동시에 붙이지 않는다.
+  `speed_factor` 만 허용)와는 다른 진입점이다. 어댑터 기본 주소(`http://127.0.0.1:9880`)는 게이트웨이
+  포트와 겹치므로, 단독 컨트롤러(8000)를 따로 띄울 때만 쓴다.
 - 기존 `scripts/` 테스트·`pipeline/`·`recorder/`·`eval-ui/`·`studio/` 테스트는 이 변경 뒤에도
   전부 다시 돌려 회귀 0건을 확인한다.
+
+### 1.3 9880 통합 서버 — 컨트롤러 핵심 임베드와 `GatewayGSVEngine`
+
+통합 서버(`scripts/tts_gateway.py --studio`)는 **혼자만 포트를 연다.** `controller/app.py` 의 HTTP
+껍데기를 걮어낸 핵심(`core_get` · `core_post` · `synthesize`)을 같은 프로세스 안에서 불러
+`/api/engines` · `/api/engines/health` · `/v1/synthesize` 를 연다(같은 Bearer 토큰· 같은 루프백/프록시 가드).
+
+- **`engines/gpt_sovits/gateway_adapter.py` 의 `GatewayGSVEngine`** 이 `gpt_sovits` 엔진을 맡는다.
+  HTTP 대신 게이트웨이가 준 `callable(text, style, options) -> wav` 를 부르고, 게이트웨이가
+  `Engine.ensure(weights)` · 엔진 잠금 · GPU 잠금 · pause 규칙을 그대로 적용한다. 그래서 별도
+  리스너·별도 토큰·추가 GPU 사용이 없다. `capabilities` · `options_schema` 는 `GSVEngineBase`
+  공유로 `GPTSoVITSAdapter` 와 하나다.
+- **참조 음성은 한 곳(`data/eval/ref.wav` + `ref.txt`)·기본 `style="ref"`** 다. `scripts/engine.py`
+  의 `reference()` 와 `build_registry(refs_dir=data/eval, default_style="ref")` · 임베드 컨트롤러가
+  같은 자리를 본다.
+- **`api_v2.py` payload 를 만드는 곳은 `adapter.build_payload` 하나뿐**이다. `scripts/engine.py` 의
+  `Engine.speak` 도 이 함수를 쓴다(필드 이름은 `engines/gpt_sovits/adapter.py` 밖에 없다).
+- 단독 `controller/app.py`(기본 8000)는 테스트·개발용 CLI로 남는다. 같은 핵심 함수를 HTTP 로 감싼다.
+- 상태 코드 계약: `409 reference_missing`(참조 음성 없음) · `503 engine_paused`+`Retry-After`
+  (학습·평가로 쉼) · 그 밖엔 단독 컨트롤러와 같다(400/401/404/405/413/502).
 
 ## 2. 감정·스타일 제어 — 왜 `style` 중립 필드인가
 
@@ -112,16 +132,16 @@
 3. **감정·말투·음색은 3–10초 참조 음성에서 전사된다.** `api_v2.py` 는 `ref_audio_path` 의 음성과
    `prompt_text` 대본을 조건으로 합성한다. 즉 새 스타일은 새 파라미터가 아니라 **새 참조 음성 쌍**이다.
 4. 그래서 이 프로젝트의 외부 계약은 엔진 중립 `style` 하나를 두고, GPT-SoVITS 어댑터가
-   `refs/{style}.wav` + `refs/{style}.txt` 로 매핑한다.
+   `data/eval/<style>.wav` + `<style>.txt` 로 매핑한다(기본 스타일 `ref`).
 
 가능한 `style` 은 `capabilities.styles` 로 UI 에 그대로 전달된다. 새 스타일을 추가할 때는
-`data/refs/` 에 아래 두 파일을 놓기만 하면 되고 코드는 고치지 않는다.
+`data/eval/` 에 아래 두 파일을 놓기만 하면 되고 코드는 고치지 않는다.
 
 ```text
-data/refs/
-├─ default.wav   ← 3–10초 16-bit PCM WAV (본인 목소리 또는 동의받은 목소리)
-├─ default.txt   ← 그 음성에서 실제로 말한 문장 (UTF-8)
-└─ bright.wav
+data/eval/
+├─ ref.wav       ← 기본 스타일. 3–10초 16-bit PCM WAV (본인 목소리 또는 동의받은 목소리)
+├─ ref.txt       ← 그 음성에서 실제로 말한 문장 (UTF-8). 통합 화면의 참조 음성 녹음이 여기에 쓴다
+└─ bright.wav    ← 추가 스타일을 쓴다면 같은 규칙으로
    bright.txt
 ```
 

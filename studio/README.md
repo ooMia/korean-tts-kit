@@ -11,7 +11,10 @@
 | [`index.html`](index.html) | 단일 HTML/CSS/Vanilla JS 선형 스튜디오 UI. 단계별 Entry Gate 배지, `Import JSON`·`Export JSON`·`Skip / 해제`, 관계형 아티팩트 표, 8GB 안전 기본값의 드라이런 명령 미리보기, 데모 번들, 선택적 브리지 상태 확인. 순수 함수는 `/* CORE_START */` … `/* CORE_END */` 구획에 있습니다. |
 | [`scripts/bundle_cli.py`](scripts/bundle_cli.py) | `pipeline_bundle.json` CLI(Python 3 표준 라이브러리). `init`·`add`·`import-recordings`·`export-stage`·`merge`·`validate`·`plan-commands`. |
 | [`bridge.py`](bridge.py) | 선택적 경량 HTTP 브리지(`http.server`만 사용). `/health`, `/api/plan`, `/api/validate-bundle`, `/api/gsv/status`. 기본 `127.0.0.1` 바인딩, 명령 미실행. |
-| [`engine-console.html`](engine-console.html) | 독립 동적 옵션 패널. 컨트롤러 `GET /api/engines`의 `capabilities` + JSON Schema만으로 폼을 그리고 엔진을 바꾸면 통째로 다시 그린다. 외부 CDN·빌드 0. 경계 설계는 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) |
+| [`engine-console.html`](engine-console.html) | 독립 동적 옵션 패널. 컨트롤러 `GET /api/engines`의 `capabilities` + JSON Schema만으로 폼을 그리고 엔진을 바꾸면 통째로 다시 그린다. 외부 CDN·빌드 0. 폼 로직은 [`engine-console.js`](engine-console.js) 를 워크벤치와 공유한다. 경계 설계는 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) |
+| [`workbench.html`](workbench.html) · [`workbench.js`](workbench.js) | 심화 워크벤치(9880 `/workbench/`). 4탭 셀(`?tab=engine|dataset|training|eval`): Phase 1은 **Engine Console** 탭(엔진 헬스·동적 옵션·프리셋·미리듣기) 동작, 나머지 3탭은 Phase 2 안내 화면 |
+| [`ui-state.js`](ui-state.js) | 두 모드·녹음기·평가 화면이 공유하는 UI 상태(`localStorage["korean-tts-kit-ui-v1"]`, 옛 `korean-tts-kit-recorder-v1-<종류>` 읽기 호환). 계약: [`schema/ui-state.schema.json`](schema/ui-state.schema.json) |
+| [`schema/`](schema/) | 공유 데이터 계약 문서: `recording-row.schema.json`(recordings.jsonl 행 v1) · `ui-state.schema.json` |
 | [`scripts/test_studio.py`](scripts/test_studio.py) | `unittest` 29개. CLI·브리지·HTML 정적 검사 + Node.js가 있으면 CORE 순수 함수 검증. |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `*.wav`, `data/` |
 

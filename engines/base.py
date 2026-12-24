@@ -15,7 +15,7 @@ from typing import Any
 
 
 class EngineError(Exception):
-    """엔진 경계를 넘는 실패. kind: input | unavailable | timeout | http | audio | unsupported."""
+    """엔진 경계를 넘는 실패. kind: input | unavailable | timeout | http | audio | unsupported | paused."""
 
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
@@ -28,6 +28,10 @@ class EngineInputError(EngineError):
     def __init__(self, message: str, details: list[str] | None = None) -> None:
         super().__init__("input", message)
         self.details = list(details) if details else [message]
+
+
+class EngineReferenceError(EngineInputError):
+    """참조 음성이 없거나 쓸 수 없다. 9880 통합 서버에서는 409 로 답한다."""
 
 
 class EngineUpstreamError(EngineError):

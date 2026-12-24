@@ -37,6 +37,8 @@ except ImportError:  # Windows
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
+# engines/ · controller/ (3계층 경계) 와 다른 모듈의 스크립트를 찾을 수 있게 한다.
+sys.path.append(str(ROOT))
 for folder in ("pipeline", "recorder", "eval-ui"):
     sys.path.append(str(ROOT / folder / "scripts"))
 
