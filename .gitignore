@@ -36,3 +36,5 @@ recordings.jsonl
 /.venvs/
 __pycache__/
 *.pyc
+# compose 가 읽는 토큰
+/.env

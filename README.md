@@ -4,6 +4,15 @@
 
 **지금 상태(2026-12-23):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
 
+## 한 번에 쓰기
+
+녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.
+
+```powershell
+docker compose up --build -d
+docker compose logs tts
+```
+
 ## 다음 할 일
 
 1. **기준선 재기.** GPT-SoVITS를 켜고 [`pipeline/` 6.2절](pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다)을 따라 학습 없이 30문장을 합성한다. 이 한 번으로 실제 서버 연결과 음질을 처음 확인한다.
@@ -25,7 +34,7 @@
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 | [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |
 
-Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128-Lite`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
+통합 이미지를 쓰지 않고 Windows 11 + Docker Desktop으로 GPT-SoVITS(`GPT-SoVITS-CU128-Lite`)를 띄우는 처음부터의 순서는 [`pipeline/03-docker-windows-quickstart.md`](pipeline/03-docker-windows-quickstart.md)에 있다.
 
 ## 명령
 

@@ -1912,6 +1912,9 @@ function matchLoudnessGain(rms, target) {
 
   function exportJson() {
     var payload = buildPayload();
+    // 통합 화면에서 열었으면 연결 스크립트가 받아 가고, 혼자 열었으면 내려받는다.
+    var event = new CustomEvent('eval:export', { cancelable: true, detail: payload });
+    if (!document.dispatchEvent(event)) return;
     var blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
     triggerDownload(blob, 'eval_results_' + timestampForFile() + '.json');
     showToast('JSON 결과를 내보냈습니다 (브라우저 다운로드).');
@@ -2027,6 +2030,9 @@ function matchLoudnessGain(rms, target) {
     $('manifestInput').addEventListener('change', function (ev) {
       var f = ev.target.files && ev.target.files[0];
       if (f) loadManifestFromFile(f).then(function () { ev.target.value = ''; });
+    });
+    document.addEventListener('eval:load', function (ev) {
+      ev.detail.done = loadManifestFromFile(ev.detail.manifest).then(function () { return decodeWavFiles(ev.detail.files); });
     });
     $('demoBtn').addEventListener('click', loadDemoMode);
 

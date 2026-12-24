@@ -1,0 +1,79 @@
+# 이미지 하나로 녹음부터 합성까지
+
+사람의 목소리를 녹음해 TTS 모델을 만들고 쓰는 일을 컨테이너 하나, 주소 하나에서 한다. 한 사람의 목소리를 다룬다.
+
+```text
+브라우저 http://localhost:9880
+   │ 녹음 저장            data/inbox/studio/ · data/eval/
+   ▼
+학습 시작                 intake.py → retrain_job.py → 자동 평가
+   │ 듣고 승인            eval-ui
+   ▼
+이 모델 쓰기              promote.py
+   ▼
+POST /v1/audio/speech     다른 프로그램에서 부른다
+```
+
+## 1. 켜기
+
+NVIDIA GPU가 잡힌 Docker가 필요하다. Windows에서는 Docker Desktop(WSL2)을 쓴다. 리포 루트에서 실행한다.
+
+```powershell
+docker compose up --build -d
+docker compose logs tts
+```
+
+출력에 나온 `http://localhost:9880/#token=…` 주소를 연다. 토큰은 그 브라우저에 저장되므로 다음부터는 `http://localhost:9880` 만 열면 된다.
+
+- 바탕 이미지는 압축 크기로 약 10.9GB다. 처음 한 번 내려받는다.
+- 이전에 쓰던 `GPT-SoVITS-CU128-Lite` 컨테이너가 9880 포트를 쓰고 있으면 먼저 끈다: `docker stop GPT-SoVITS-CU128-Lite`
+- 토큰을 직접 정하려면 `.env` 에 `TTS_GATEWAY_TOKEN=<16자 이상>` 을 적는다. 비워 두면 만들어서 `data/gateway/token` 에 둔다.
+
+## 2. 녹음하고 학습하기
+
+| 순서 | 화면에서 하는 일 | 저장되는 곳 |
+| --- | --- | --- |
+| 1 | 참조 음성 1개를 녹음한다. 여기까지만 해도 사전학습 모델로 들어 볼 수 있다 | `data/eval/ref.wav`, `ref.txt` |
+| 2 | 평가 문장 30개를 녹음한다. 새 모델을 비교할 때만 쓴다 | `data/eval/me/` |
+| 3 | 학습 문장을 녹음한다. 10개부터 되고 50개를 권한다 | `data/inbox/studio/` |
+| 4 | **학습 시작**을 누른다. 끝나면 자동 평가까지 이어서 한다 | `data/approved/`, `models/`, `data/gates/` |
+| 5 | **듣고 승인**에서 MUSHRA와 블라인드 튜링을 30문장씩 끝내고 결과를 보낸다 | `data/gates/<…>/eval_results.json` |
+| 6 | **이 모델 쓰기**를 누른다 | `models/serving.json` |
+
+- 녹음은 **이 녹음 저장**을 눌러야 저장된다. 같은 문장을 다시 저장하면 새 녹음이 앞의 것을 대신하고, 앞의 소리 파일은 지우지 않는다.
+- 학습하는 동안 합성은 503으로 답한다. 8GB GPU에서 둘을 함께 돌리지 않기 위해서다.
+- 자동 평가의 받아쓰기 모델은 처음 한 번 인터넷에서 `data/huggingface/` 로 내려받는다. 이때 실패해도 학습한 모델은 남으므로 **자동 평가 다시**를 누르면 된다.
+- 학습용 대본을 바꾸려면 첫 녹음 전에 `data/prompts/prompts.jsonl` 을 [`prepare_prompts.py`](../pipeline/README.md#63-대본-프롬프트-만들기) 로 다시 만든다.
+- 통과 조건, 되돌리기, 외부 공개는 [재학습과 카나리 배포](canary-mlops.md)와 같다. 거기 나온 명령을 쓰려면 이렇게 실행한다.
+
+  ```powershell
+  docker compose exec tts python scripts/promote.py --root /workspace/GPT-SoVITS/voice status
+  ```
+
+## 3. 다른 프로그램에서 부르기
+
+```bash
+curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -H "Content-Type: application/json" -d '{"input": "안녕하세요.", "response_format": "wav"}' -o hello.wav
+```
+
+주소와 항목은 [부르는 주소](canary-mlops.md#5-부르는-주소)에 있다. 녹음과 학습 화면은 `localhost` 로 온 요청에만 열린다. 터널로 밖에 공개해도 합성 API만 보인다.
+
+## 4. 이렇게 정한 이유
+
+- **GPT-SoVITS 코드는 이미지에 든 것을 쓴다.** PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞인다. 바탕 이미지는 날짜가 붙은 태그로 고정했다.
+- **입구는 게이트웨이 하나다.** `controller/` 와 GPT-SoVITS WebUI는 켜지 않는다. 말투(style) 고르기는 `controller/` 에만 있어 여기서는 쓸 수 없다.
+- **`data/` 와 `models/` 는 PC에 둔다.** 이미지를 새로 만들어도 녹음과 모델이 남는다. 둘 다 git과 이미지에 들어가지 않으므로 따로 백업한다.
+- **녹음기와 평가 화면은 혼자서도 열린다.** 네트워크 코드는 `studio/connect-*.js` 에만 있고 게이트웨이가 붙여 준다.
+
+## 5. 확인한 범위
+
+2026-12-24에 GPU가 없는 Linux에서 확인했다. 소리는 사람 목소리가 아닌 합성 음성(eSpeak NG)이다.
+
+- **실제 이미지와 GPT-SoVITS, CPU**: 이미지를 빌드하고 컨테이너를 켜서 녹음 45개를 API로 저장했다. 학습하기 전 합성, 스냅샷 만들기, 학습 여섯 단계(SoVITS와 GPT 각 1 에폭), 새 모델의 시험 합성과 등록, 자동 평가에 쓸 소리 60개(문장 30개씩 두 모델) 합성까지 됐다. 받아쓰기 모델은 이 환경의 네트워크가 막아 내려받지 못했으므로 **진짜 Whisper로 하는 채점은 확인하지 않았다.** 그렇게 평가가 실패한 뒤에도 원래 모델은 다시 합성했다.
+- **가짜 엔진**: 녹음부터 승인, 새 모델로 바꾸기, 되돌리기까지 HTTP로만 하는 자동 테스트([`test_studio_api.py`](../scripts/test_studio_api.py)). 화면은 Chromium에서 가짜 마이크로 녹음·저장하고 학습을 시작해 평가 화면이 소리 90개를 불러오는 데까지 봤다.
+
+확인하지 않은 것:
+
+- **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
+- **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
+- **음질.** 사람 목소리로 들어 본 적이 없다.

@@ -1253,7 +1253,7 @@ function buildManifestRow(input) {
       saveBtn.className = 'small';
       saveBtn.textContent = '저장';
       saveBtn.addEventListener('click', function () {
-        triggerDownload(take.blob, row.filename);
+        saveTake(take);
       });
       div.appendChild(badge);
       div.appendChild(fname);
@@ -1262,6 +1262,12 @@ function buildManifestRow(input) {
       div.appendChild(saveBtn);
       el.takeHistory.appendChild(div);
     });
+  }
+
+  /** 통합 화면에서 열었으면 연결 스크립트가 받아 가고, 혼자 열었으면 내려받는다. */
+  function saveTake(take) {
+    const event = new CustomEvent('recorder:save', { cancelable: true, detail: { row: take.manifestRow, blob: take.blob } });
+    if (document.dispatchEvent(event)) triggerDownload(take.blob, take.manifestRow.filename);
   }
 
   function triggerDownload(blob, filename) {
@@ -1672,6 +1678,12 @@ function buildManifestRow(input) {
       loadPromptsFromText(jsonl, 'sample_prompts.jsonl', '내장 샘플 대본 5문장');
     });
 
+    document.addEventListener('recorder:load', function (event) {
+      if (activeRecording) return;
+      loadPromptsFromText(event.detail.text, 'prompts.jsonl', event.detail.label);
+      selectPrompt(event.detail.index || 0);
+    });
+
     el.prevPromptBtn.addEventListener('click', function () {
       if (activeRecording) return;
       selectPrompt(state.promptIndex - 1);
@@ -1707,7 +1719,7 @@ function buildManifestRow(input) {
     });
     el.saveWavBtn.addEventListener('click', function () {
       if (!state.currentTake) return;
-      triggerDownload(state.currentTake.blob, state.currentTake.manifestRow.filename);
+      saveTake(state.currentTake);
     });
     el.downloadManifestBtn.addEventListener('click', function () {
       if (!state.takes.length) return;
