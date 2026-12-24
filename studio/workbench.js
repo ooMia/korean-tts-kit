@@ -112,7 +112,13 @@
         ['volume', '볼륨', 'RMS dBFS — 경고 < ' + t.rms_warn_dbfs + ', 불량 < ' + t.rms_fail_dbfs],
         ['duration', '길이', t.min_sec + '–' + t.max_sec + '초 밖이면 불량'],
         ['padding', '앞뒤 침묵', '경고 > ' + t.pad_warn_ms + 'ms, 불량 > ' + t.pad_fail_ms + 'ms'],
-        ['snr', '추정 SNR', '경고 < ' + t.snr_warn_db + 'dB, 불량 < ' + t.snr_fail_db + 'dB']
+        ['snr', '추정 SNR', '경고 < ' + t.snr_warn_db + 'dB, 불량 < ' + t.snr_fail_db + 'dB'],
+        ['peak', '최대 음량', '피크 > ' + t.peak_warn_dbfs + ' dBFS 경고, > ' + t.peak_fail_dbfs + ' dBFS 불량 (목표 -12 ~ -6)'],
+        ['clarity', '선명도', '2~5kHz − 100~500Hz. 본인 기준 대비 -' + t.clarity_warn_db + 'dB 경고, -' + t.clarity_fail_db + 'dB 불량 (통과 녹음 ' + t.baseline_min_samples + '개부터)'],
+        ['active_rms', '말소리 음량 일관성', '본인 기준 대비 ±' + t.active_rms_warn_db + 'dB 경고, ±' + t.active_rms_fail_db + 'dB 불량 (기준 없으면 권장 ' + t.active_rms_recommend_low_dbfs + '~' + t.active_rms_recommend_high_dbfs + ' dBFS)'],
+        ['bandwidth', '녹음 대역폭', t.band_cutoff_hz + 'Hz 이상 고역 비율 — ' + t.band_warn_db + 'dB 미만 경고, ' + t.band_fail_db + 'dB 미만 불량 (3.4kHz 컷 감지)'],
+        ['dc_offset', 'DC 오프셋', '평균 샘플 ±' + t.dc_offset_warn + ' 초과 경고'],
+        ['internal_silence', '과도한 내부 침묵', '활성 구간 사이 빈 구간 ' + t.internal_silence_warn_ms + 'ms 초과 경고']
       ];
       const box = $('qualitySpec');
       box.replaceChildren();

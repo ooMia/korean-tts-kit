@@ -341,7 +341,14 @@
     prompts = reply.prompts;
     recorded = reply.recorded;
     takes = reply.takes || {};
+    shareBaseline(reply);
     renderAll();
+  }
+
+  /** 서버가 준 본인 기준(baseline)을 녹음기 코어에 넘긴다. 없으면 null. */
+  function shareBaseline(reply) {
+    if (!reply || !reply.baseline) return;
+    document.dispatchEvent(new CustomEvent('recorder:baseline', { detail: { baseline: reply.baseline } }));
   }
 
   async function playTake(promptId, take, button) {
@@ -451,6 +458,7 @@
     prompts = reply.prompts;
     recorded = reply.recorded;
     takes = reply.takes || {};
+    shareBaseline(reply);
     renderAll();
     const resumed = prompts.findIndex(function (p) { return p.prompt_id === saved.prompt_id; });
     const next = prompts.findIndex(function (p) { return !recorded.includes(p.prompt_id); });

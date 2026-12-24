@@ -46,9 +46,10 @@ import engine
 import promote
 import registry
 from engines.base import EngineInputError
+from engines.gpt_sovits.adapter import pointer_file
 from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
 from prepare_prompts import is_rejected_take, load_records, wav_info, write_atomic
-from quality_gate_cli import analyze_wav
+from quality_gate_cli import analyze_wav, compute_baseline
 from registry import ROOT, SCRIPTS, Project, Stop
 
 # 이 PC 의 주소(localhost). ::1 은 Host 헤더를 hostname 으로 정규화한 IPv6 주소다(L6).
@@ -121,13 +122,26 @@ def page(path: str) -> Reply | None:
 
 
 def quality_gate_summary(report: dict) -> dict:
-    """recording-row.schema.json v1 의 quality_gate: 판정·5항목 검사·사유·임계값 요약."""
+    """recording-row.schema.json v1 의 quality_gate: 판정·검사 항목·사유·임계값 요약."""
     return {
         "verdict": report.get("status", "pass"),
         "checks": report.get("checks", []),
         "reasons": report.get("reasons", []),
         "params": report.get("limits", {}),
     }
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    """bytes 를 임시 파일에 쓰고 한 번에 바꿔 끼운다(호환용 ref.wav 갱신)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
 
 
 class Work:
@@ -297,6 +311,8 @@ class Studio:
         reply = {"kind": kind, "prompts": rows, "recorded": self._recorded(kind)}
         if kind in ("eval", "train"):
             reply["takes"] = self._takes(kind)  # 문장마다 저장된 take 와 반영된 한 개
+        if kind in ("ref", "train"):  # 녹음기 코어가 본인 기준(상대 비교)을 쓸 수 있게 넘긴다
+            reply["baseline"] = self._baseline()
         return reply
 
     def _takes(self, kind: str) -> dict[str, list[dict]]:
@@ -385,9 +401,14 @@ class Studio:
         return {"saved": saved.relative_to(self.project.root).as_posix(), "recorded": self._recorded(kind)}
 
     def _inspect(self, kind: str, path: Path) -> dict:
-        """브라우저가 통과시켰어도 다시 검사한다. 평가 문장은 길어서 길이를 따지지 않는다."""
+        """브라우저가 통과시켰어도 다시 검사한다. 평가 문장은 길어서 길이를 따지지 않는다.
+
+        ref·train 은 통과한 학습 녹음의 중앙값(baseline)을 넣어 상대 기준을 켠다.
+        기준 표본이 10개 미만이면 상대 기준 불량은 경고로만 나온다(참조 음성 저장 거부도 그때는 허용).
+        """
+        baseline = self._baseline() if kind in ("train", "ref") else None
         try:
-            report = analyze_wav(path)
+            report = analyze_wav(path, baseline=baseline)
         except ValueError as exc:
             raise Problem(422, f"WAV 로 읽을 수 없다: {exc}") from exc
         failed = [r["detail"] for r in report["reasons"] if r["status"] == "fail" and (kind != "eval" or r["id"] != "duration")]
@@ -398,10 +419,88 @@ class Studio:
             raise Problem(422, "다시 녹음한다. " + "; ".join(failed))
         return report
 
+    def _stored_metrics(self, row: dict) -> dict | None:
+        """행에 저장된 quality_gate 에서 선명도·말소리 음량을 꺼낸다. 없으면 None."""
+        gate = row.get("quality_gate")
+        if not isinstance(gate, dict):
+            return None
+        checks = gate.get("checks") if isinstance(gate.get("checks"), list) else []
+        by_id = {check.get("id"): check for check in checks if isinstance(check, dict)}
+        verdict = gate.get("verdict") if gate.get("verdict") in ("pass", "warn", "fail") else "pass"
+        clarity = (by_id.get("clarity") or {}).get("metrics", {}).get("clarity_db")
+        active = (by_id.get("active_rms") or {}).get("metrics", {}).get("active_rms_dbfs")
+        if clarity is None or active is None:
+            return None
+        return {"status": verdict, "clarity_db": clarity, "active_rms_dbfs": active}
+
+    def _baseline(self) -> dict | None:
+        """불량이 아닌 학습 녹음들의 선명도·말소리 음량 중앙값(본인 기준). 없으면 None.
+
+        계산한 기준은 data/studio/voice_baseline.json 에 저장해 CLI(--baseline)에서도 쓴다.
+        """
+        reports: list[dict] = []
+        for row in self._rows():
+            if is_rejected_take(row):
+                continue
+            metrics = self._stored_metrics(row)
+            if metrics is None:
+                filename = row.get("filename") or row.get("audio") or ""
+                path = self.inbox / filename
+                if not filename or not path.is_file():
+                    continue
+                try:
+                    report = analyze_wav(path)
+                except ValueError:
+                    continue
+                metrics = {"status": report["status"], "clarity_db": report.get("clarity_db"),
+                           "active_rms_dbfs": report.get("active_rms_dbfs")}
+            if metrics.get("clarity_db") is None or metrics.get("active_rms_dbfs") is None:
+                continue
+            reports.append(metrics)
+        baseline = compute_baseline(reports)
+        if not baseline.get("samples"):
+            return None
+        recorded = {**baseline, "source": "accepted_train_recordings", "updated_at": registry.now()}
+        try:
+            write_atomic(
+                self.project.data / "studio" / "voice_baseline.json",
+                json.dumps(recorded, ensure_ascii=False, indent=1) + "\n",
+            )
+        except OSError:
+            pass
+        return baseline
+
     def _keep_ref(self, prompt: dict, path: Path) -> Path:
-        os.replace(path, self.voice["ref_audio"])
-        write_atomic(self.voice["ref_text"], prompt["text"] + "\n")
-        return self.voice["ref_audio"]
+        """새 참조 음성을 내용 해시 파일명(ref_<sha12>.wav)으로 저장하고 포인터를 원자적으로 바꾼다.
+
+        GPT-SoVITS 는 참조 음성을 경로 문자열로 기억(캐시)하므로, 같은 ref.wav 를 덮어쓰면
+        재시작 없이 새 참조가 반영되지 않는다. 내용이 바뀌면 파일명도 바뀌게 해 캐시를 비운다.
+        ref.wav·ref.txt 는 호환용으로 함께 갱신하고, data/eval/ref.current.json 이 지금 참조를 가리킨다.
+        """
+        folder = self.voice["ref_audio"].parent
+        digest = registry.sha256(path)
+        target = folder / f"ref_{digest[:12]}.wav"
+        if not target.exists():
+            os.replace(path, target)
+        text = prompt["text"].strip() + "\n"
+        write_atomic(folder / f"ref_{digest[:12]}.txt", text)
+        _write_bytes_atomic(self.voice["ref_audio"], target.read_bytes())
+        write_atomic(self.voice["ref_text"], text)
+        write_atomic(
+            pointer_file(folder, "ref"),
+            json.dumps(
+                {
+                    "style": "ref",
+                    "file": target.name,
+                    "sha256": digest,
+                    "text_file": target.with_suffix(".txt").name,
+                    "updated_at": registry.now(),
+                },
+                ensure_ascii=False,
+                indent=1,
+            ) + "\n",
+        )
+        return target
 
     def _keep_eval(self, prompt: dict, path: Path) -> Path:
         """새 take 로 저장하고 반영한다. 앞선 take 는 남긴다."""

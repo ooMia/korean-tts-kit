@@ -5,9 +5,9 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
 규칙 판정은 새로 만들지 않고 기존 원천(bundle_cli · intake · gate_check · promote · quality_gate_cli)을
 그대로 부른다. 대부분 읽기 전용이고, 바꾸는 것(번들 가져오기 · 카나리)만 Studio.busy 를 함께 쓴다.
 
-  GET  /api/voice-spec                        참조 음성 실측과 5항목 품질 게이트 기준
+  GET  /api/voice-spec                        참조 음성 실측과 품질 게이트(11항목) 기준
   GET  /api/dataset                           데이터 스냅샷 목록 · 최신 스냅샷 · 작업용 번들 검증·게이트
-  GET  /api/dataset/takes?kind=train|eval     문장별 take 이력과 5항목 품질 결과
+  GET  /api/dataset/takes?kind=train|eval     문장별 take 이력과 품질 결과
   POST /api/dataset/validate                  번들(또는 최신 스냅샷 번들) 검증
   GET  /api/bundle                            data/studio/pipeline_bundle.json 상태·게이트·아티팩트
   POST /api/bundle/import-recordings          recordings.jsonl 본문 → 번들에 병합 (413/422/409)
@@ -40,11 +40,25 @@ import registry
 import studio_api
 from prepare_prompts import wav_info, write_atomic
 from quality_gate_cli import (
+    ACTIVE_RMS_FAIL_DB,
+    ACTIVE_RMS_RECOMMEND_HIGH_DBFS,
+    ACTIVE_RMS_RECOMMEND_LOW_DBFS,
+    ACTIVE_RMS_WARN_DB,
+    BAND_CUTOFF_HZ,
+    BAND_FAIL_DB,
+    BAND_WARN_DB,
+    BASELINE_MIN_SAMPLES,
+    CLARITY_FAIL_DB,
+    CLARITY_WARN_DB,
     CLIP_ABS,
+    DC_OFFSET_WARN,
     DEFAULT_MAX_SEC,
     DEFAULT_MIN_SEC,
+    INTERNAL_SILENCE_WARN_MS,
     PAD_FAIL_MS,
     PAD_WARN_MS,
+    PEAK_FAIL_DBFS,
+    PEAK_WARN_DBFS,
     RMS_FAIL_DBFS,
     RMS_WARN_DBFS,
     SNR_FAIL_DB,
@@ -59,7 +73,10 @@ if _BUNDLE_DIR not in sys.path:
     sys.path.append(_BUNDLE_DIR)
 import bundle_cli  # noqa: E402
 
-QUALITY_IDS = ("clipping", "volume", "duration", "padding", "snr")
+QUALITY_IDS = (
+    "clipping", "volume", "duration", "padding", "snr",
+    "peak", "clarity", "active_rms", "bandwidth", "dc_offset", "internal_silence",
+)
 LICENSES = ["Apache-2.0", "MIT", "CC-BY-4.0", "CC0-1.0"]
 STUDIO_BUNDLE = ("studio", "pipeline_bundle.json")
 CONFLICT_CODES = {"artifact_conflict", "prompt_conflict", "id_conflict"}
@@ -77,6 +94,20 @@ def _quality_term() -> dict:
         "pad_warn_ms": PAD_WARN_MS,
         "snr_fail_db": SNR_FAIL_DB,
         "snr_warn_db": SNR_WARN_DB,
+        "peak_warn_dbfs": PEAK_WARN_DBFS,
+        "peak_fail_dbfs": PEAK_FAIL_DBFS,
+        "clarity_warn_db": CLARITY_WARN_DB,
+        "clarity_fail_db": CLARITY_FAIL_DB,
+        "active_rms_warn_db": ACTIVE_RMS_WARN_DB,
+        "active_rms_fail_db": ACTIVE_RMS_FAIL_DB,
+        "active_rms_recommend_low_dbfs": ACTIVE_RMS_RECOMMEND_LOW_DBFS,
+        "active_rms_recommend_high_dbfs": ACTIVE_RMS_RECOMMEND_HIGH_DBFS,
+        "baseline_min_samples": BASELINE_MIN_SAMPLES,
+        "band_cutoff_hz": BAND_CUTOFF_HZ,
+        "band_warn_db": BAND_WARN_DB,
+        "band_fail_db": BAND_FAIL_DB,
+        "dc_offset_warn": DC_OFFSET_WARN,
+        "internal_silence_warn_ms": INTERNAL_SILENCE_WARN_MS,
     }
 
 
@@ -126,7 +157,7 @@ def answer(studio, method: str, path: str, query: str, headers, read):
 
 
 def voice_spec(studio) -> dict:
-    """참조 음성 실측(파일 헤더)과 5항목 품질 게이트 기준. 값은 quality_gate_cli 상수에서 읽는다."""
+    """참조 음성 실측(파일 헤더)과 품질 게이트(11항목) 기준. 값은 quality_gate_cli 상수에서 읽는다."""
     project = studio.project
     ref_audio = studio.voice["ref_audio"]
     ref = {"exists": False, "duration_sec": None, "sample_rate": None, "channels": None, "bit_depth": None}

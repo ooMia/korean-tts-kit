@@ -38,6 +38,9 @@ DEFAULT_REF_STYLE = "default"
 # 쉬었다가 받는 첫 요청은 준비에만 20초 넘게 걸린 적이 있다(RTX 4060 Laptop, 2026-12-24).
 DEFAULT_TIMEOUT_SEC = 60.0
 STYLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
+# 참조 버전 파일명: <style>_<내용 sha256 12자리>.wav — style 목록에는 나오지 않는다.
+HASHED_REF_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}_[0-9a-f]{12}$")
+POINTER_SUFFIX = ".current.json"
 # 대괄호로 감싼 '글자' 태그만 인라인 감정 태그로 본다. 숫자 인용 [1] 은 통과시킨다.
 INLINE_TAG = re.compile(r"\[[^\W\d_][^\[\]]{0,31}\]")
 MIN_REF_SEC = 3.0
@@ -63,15 +66,51 @@ def _wav_info(path: Path) -> tuple[float, int, int] | None:
         return None
 
 
+def pointer_file(refs_dir: Path, style: str) -> Path:
+    """style 의 현재 참조를 가리키는 포인터 파일(<style>.current.json)."""
+    return Path(refs_dir) / f"{style}{POINTER_SUFFIX}"
+
+
+def read_pointer(refs_dir: Path, style: str) -> Path | None:
+    """포인터가 가리키는 실제 참조 WAV 경로. 없거나 깨졌으면 None.
+
+    GPT-SoVITS 는 참조 음성을 경로 문자열로 기억(캐시)하므로, 같은 ref.wav 를 덮어쓰면
+    재시작 없이 새 참조가 반영되지 않는다. 그래서 새 참조는 내용 해시 파일명
+    (ref_<sha12>.wav)으로 저장하고, 포인터가 지금 참조를 원자적으로 가리킨다.
+    """
+    if not style or not STYLE_NAME.match(style):
+        return None
+    try:
+        data = json.loads(pointer_file(refs_dir, style).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    name = data.get("file") if isinstance(data, dict) else None
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        return None
+    if Path(name).suffix.lower() != ".wav" or not HASHED_REF_NAME.match(Path(name).stem):
+        return None
+    path = Path(refs_dir) / name
+    return path if path.is_file() else None
+
+
+def resolve_reference_path(wav_path: Path) -> Path:
+    """설정의 참조 WAV 경로(ref.wav) 자리에 해시 참조 포인터가 있으면 그 경로로 바꿔 준다."""
+    path = Path(wav_path)
+    if path.suffix.lower() != ".wav":
+        return path
+    pointer = read_pointer(path.parent, path.stem)
+    return pointer if pointer is not None else path
+
+
 def resolve_reference(refs_dir: Path, style: str) -> tuple[Path, str]:
-    """style 을 <refs_dir>/{style}.wav 와 대본 {style}.txt 로 풀고 참조 음성을 검증한다."""
+    """style 을 <refs_dir>/{style}.wav (또는 포인터가 가리키는 해시 파일) 와 대본으로 풀고 검증한다."""
     if not style:
         raise EngineReferenceError("스타일 이름이 비어 있다.")
     if not STYLE_NAME.match(style):
         raise EngineReferenceError(
             f"스타일 이름이 규칙에 맞지 않는다: '{style}'. 영문·숫자로 시작하고 영문·숫자·_·- 만 쓴다."
         )
-    wav_path = refs_dir / f"{style}.wav"
+    wav_path = read_pointer(refs_dir, style) or (refs_dir / f"{style}.wav")
     if not wav_path.is_file():
         available = ", ".join(list_styles(refs_dir)) or "(없음)"
         raise EngineReferenceError(f"참조 음성이 없다: {wav_path}. 쓸 수 있는 스타일: {available}")
@@ -100,7 +139,7 @@ def list_styles(refs_dir: Path) -> list[str]:
         return []
     styles: list[str] = []
     for wav_path in sorted(refs_dir.glob("*.wav")):
-        if not STYLE_NAME.match(wav_path.stem):
+        if not STYLE_NAME.match(wav_path.stem) or HASHED_REF_NAME.match(wav_path.stem):
             continue
         try:
             resolve_reference(refs_dir, wav_path.stem)

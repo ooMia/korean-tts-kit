@@ -10,17 +10,20 @@ import os
 import sys
 import unittest
 import urllib.parse
+from pathlib import Path
 from unittest import mock
 
 import registry
+import engine
 import serve
 import studio_api
 import tts_gateway
 from controller.schema_validator import ValidationError, validate as validate_schema
+from engines.gpt_sovits.adapter import build_payload, list_styles, resolve_reference
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from fakes import SCRIPTS, voice_of, write
 from fixtures import ProjectTest, listening, make_snapshot
-from generate_bad_examples import synth_voice, write_mono16_wav
+from generate_bad_examples import synth_low_boost, synth_voice, write_mono16_wav
 from registry import ROOT
 from test_tts_gateway import TOKEN, GatewayTest, until
 
@@ -242,7 +245,7 @@ class RecordingTests(StudioTest):
         self.assertEqual(row["quality_gate"]["verdict"], "pass")
         for key in ("checks", "reasons", "params"):
             self.assertIn(key, row["quality_gate"])
-        self.assertEqual(len(row["quality_gate"]["checks"]), 5)
+        self.assertEqual(len(row["quality_gate"]["checks"]), 11)
         self.assertEqual(row["filename"], row["audio"])
         self.assertEqual((row["speaker"], row["language"]), ("speaker1", "ko"))
         self.assertEqual((row["status"], row["accepted"]), ("accepted", True))
@@ -684,9 +687,14 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertEqual((spec["limits"]["min_sec"], spec["limits"]["max_sec"]), (3.0, 10.0))
         self.assertEqual((spec["limits"]["channels"], spec["limits"]["bit_depth"]), (1, 16))
         self.assertEqual(spec["limits"]["target_sr"], [24000, 44100])
-        self.assertEqual(spec["quality_ids"], ["clipping", "volume", "duration", "padding", "snr"])
+        self.assertEqual(spec["quality_ids"], [
+            "clipping", "volume", "duration", "padding", "snr",
+            "peak", "clarity", "active_rms", "bandwidth", "dc_offset", "internal_silence",
+        ])
         self.assertEqual(spec["licenses"], ["Apache-2.0", "MIT", "CC-BY-4.0", "CC0-1.0"])
-        for key in ("clip_abs", "rms_fail_dbfs", "rms_warn_dbfs", "min_sec", "max_sec", "pad_fail_ms", "pad_warn_ms", "snr_fail_db", "snr_warn_db"):
+        for key in ("clip_abs", "rms_fail_dbfs", "rms_warn_dbfs", "min_sec", "max_sec", "pad_fail_ms", "pad_warn_ms", "snr_fail_db", "snr_warn_db",
+                    "peak_warn_dbfs", "peak_fail_dbfs", "clarity_warn_db", "clarity_fail_db", "active_rms_warn_db", "active_rms_fail_db",
+                    "baseline_min_samples", "band_cutoff_hz", "band_warn_db", "band_fail_db", "dc_offset_warn", "internal_silence_warn_ms"):
             self.assertIn(key, spec["thresholds"])
         # 참조 음성을 녹음하면 파일 헤더를 실제로 읽어 실측을 채운다
         self.assertEqual(self.record("ref", studio_api.REFERENCE, self.wav())[0], 200)
@@ -746,7 +754,10 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertEqual([item["adopted"] for item in takes], [False, True])
         quality = takes[1]["quality"]
         self.assertEqual(quality["verdict"], "pass")
-        self.assertEqual([check["id"] for check in quality["checks"]], ["clipping", "volume", "duration", "padding", "snr"])
+        self.assertEqual([check["id"] for check in quality["checks"]], [
+            "clipping", "volume", "duration", "padding", "snr",
+            "peak", "clarity", "active_rms", "bandwidth", "dc_offset", "internal_silence",
+        ])
         for check in quality["checks"]:
             self.assertEqual(check["status"], "pass")
             self.assertTrue(check["detail"])
@@ -760,7 +771,7 @@ class WorkbenchPhase2Tests(StudioTest):
         eval_takes = data["takes"][number]
         self.assertEqual(len(eval_takes), 1)
         self.assertEqual(eval_takes[0]["quality"]["verdict"], "pass")
-        self.assertEqual(len(eval_takes[0]["quality"]["checks"]), 5)
+        self.assertEqual(len(eval_takes[0]["quality"]["checks"]), 11)
         status, body = self.api("GET", "/api/dataset/takes?kind=bogus")
         self.assertEqual((status, body["error"]["code"]), (404, "not_found"))
 
@@ -1088,6 +1099,120 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertEqual(self.ask("GET", "/studio/legacy/", Host="tts.example.com")[0], 404)
         self.assertEqual(self.ask("GET", "/studio/connect-legacy.js", Host="localhost")[0], 200)
         self.assertEqual(self.ask("GET", "/studio/legacy/", Host="localhost")[0], 200)  # 토큰 없이 페이지(공유 JS)는 열린다
+
+
+class ReferenceVersioningTests(StudioTest):
+    """Issue #8: 새 참조 음성은 내용 해시 파일명으로 저장하고 포인터로 바꿔 경로 캐시를 깬다."""
+
+    def test_saving_a_new_reference_uses_a_new_hashed_path(self) -> None:
+        first, second = self.wav(1), self.wav(2)
+        status, reply = self.record("ref", studio_api.REFERENCE, first)
+        self.assertEqual(status, 200, reply)
+        saved_a = reply["saved"]
+        self.assertRegex(saved_a, r"^data/eval/ref_[0-9a-f]{12}\.wav$")
+        self.assertEqual((self.project.root / saved_a).read_bytes(), first)
+        # 호환용 ref.wav·ref.txt 도 같이 갱신된다
+        self.assertEqual((self.project.data / "eval" / "ref.wav").read_bytes(), first)
+        self.assertEqual(
+            (self.project.data / "eval" / "ref.txt").read_text(encoding="utf-8").strip(),
+            studio_api.REFERENCE["text"],
+        )
+        pointer = json.loads((self.project.data / "eval" / "ref.current.json").read_text(encoding="utf-8"))
+        self.assertEqual(pointer["file"], Path(saved_a).name)
+        self.assertEqual(pointer["sha256"], hashlib.sha256(first).hexdigest())
+
+        status, reply = self.record("ref", studio_api.REFERENCE, second)
+        self.assertEqual(status, 200, reply)
+        saved_b = reply["saved"]
+        self.assertNotEqual(saved_a, saved_b)
+        self.assertTrue((self.project.root / saved_a).is_file())  # 옛 참조 파일은 남긴다
+        self.assertEqual((self.project.root / saved_b).read_bytes(), second)
+        self.assertEqual((self.project.data / "eval" / "ref.wav").read_bytes(), second)
+        self.assertEqual(engine.reference(self.project)[0], self.project.root / saved_b)
+
+    def test_path_cache_bug_is_reproduced_and_busted(self) -> None:
+        # GPT-SoVITS TTS.py 는 불러온 참조를 ref_audio_path 문자열로 기억(캐시)한다.
+        cache: dict[str, bytes] = {}
+
+        def synth(ref_path: str) -> bytes:
+            if ref_path not in cache:
+                cache[ref_path] = Path(ref_path).read_bytes()
+            return cache[ref_path]
+
+        first, second = self.wav(1), self.wav(2)
+        self.assertEqual(self.record("ref", studio_api.REFERENCE, first)[0], 200)
+        legacy = self.project.data / "eval" / "ref.wav"
+        # 옛코드처럼 ref.wav 하나를 덮어쓴다면: 같은 경로라 캐시가 옛 참조를 계속 준다(버그 재현)
+        self.assertEqual(synth(str(legacy)), first)
+        self.assertEqual(self.record("ref", studio_api.REFERENCE, second)[0], 200)
+        self.assertEqual(legacy.read_bytes(), second)
+        self.assertEqual(synth(str(legacy)), first)
+
+        # 해결: engine.reference() 가 포인터의 새 해시 경로를 돌려주고 그 경로는 캐시에 없다
+        audio, script = engine.reference(self.project)
+        self.assertEqual(audio.name, f"ref_{hashlib.sha256(second).hexdigest()[:12]}.wav")
+        self.assertEqual(synth(str(audio)), second)
+        self.assertNotEqual(audio, legacy)
+        self.assertEqual(script, studio_api.REFERENCE["text"])
+        payload = build_payload("안녕하세요", (audio, script), {})
+        self.assertEqual(Path(payload["ref_audio_path"]), audio.resolve())
+        # 게이트웨이의 style 해석도 같은 경로이며, 해시 파일은 style 목록에 끼지 않는다
+        resolved, text = resolve_reference(self.project.data / "eval", "ref")
+        self.assertEqual((resolved, text), (audio, studio_api.REFERENCE["text"]))
+        self.assertEqual(list_styles(self.project.data / "eval"), ["ref"])
+
+    def test_synthesis_right_after_new_reference_uses_new_path(self) -> None:
+        until(lambda: self.health()[0] == 200)
+        self.assertEqual(self.record("ref", studio_api.REFERENCE, self.wav(1))[0], 200)
+        seen = []
+        original = engine.Engine.speak
+
+        def spy(self_engine, text, timeout, speed=1.0, *, options=None, ref=None):
+            seen.append(ref)
+            return original(self_engine, text, timeout, speed, options=options, ref=ref)
+
+        body = {"text": "안녕하세요.", "style": "ref", "engine": "gpt_sovits"}
+        with mock.patch.object(engine.Engine, "speak", spy):
+            status, _headers, raw = self.ask("POST", "/v1/synthesize", body, Host="localhost")
+            self.assertEqual(status, 200, raw[:200])
+            self.assertEqual(self.record("ref", studio_api.REFERENCE, self.wav(2))[0], 200)
+            status, _headers, raw = self.ask("POST", "/v1/synthesize", body, Host="localhost")
+            self.assertEqual(status, 200, raw[:200])
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][0].name, f"ref_{hashlib.sha256(self.wav(1)).hexdigest()[:12]}.wav")
+        self.assertEqual(seen[1][0].name, f"ref_{hashlib.sha256(self.wav(2)).hexdigest()[:12]}.wav")
+        self.assertNotEqual(seen[0][0], seen[1][0])
+
+
+class ReferenceStrictnessTests(StudioTest):
+    """참조 음성은 본인 기준 대비 불량이면 422, 기준 표본 10개 미만일 때는 경고 허용."""
+
+    def muffled_ref(self) -> bytes:
+        path = self.tmp / "muffled_ref.wav"
+        write_mono16_wav(path, synth_low_boost(48000, 5.0), 48000)
+        return path.read_bytes()
+
+    def test_relative_fail_rejects_ref_only_when_baseline_is_ready(self) -> None:
+        prompts = self.api("GET", "/api/prompts/train")[1]["prompts"]
+        self.assertEqual(self.record("train", prompts[0], self.wav(1))[0], 200)  # 기준 표본 1개
+        muffled = self.muffled_ref()
+        status, reply = self.record("ref", studio_api.REFERENCE, muffled)
+        self.assertEqual(status, 200, reply)  # 10개 미만: 경고로만, 저장 허용
+
+        for index, prompt in enumerate(prompts[1:10], start=2):
+            self.assertEqual(self.record("train", prompt, self.wav(index))[0], 200)
+        baseline = self.api("GET", "/api/prompts/train")[1]["baseline"]
+        self.assertEqual((baseline["samples"], baseline["ready"]), (10, True))
+        saved_baseline = json.loads((self.project.data / "studio" / "voice_baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved_baseline["samples"], 10)
+
+        status, reply = self.record("ref", studio_api.REFERENCE, muffled)
+        self.assertEqual(status, 422, reply)
+        self.assertIn("선명도", reply["error"]["message"])
+        # 정상 참조는 기준이 있어도 통과한다
+        status, reply = self.record("ref", studio_api.REFERENCE, self.wav(11))
+        self.assertEqual(status, 200, reply)
+        self.assertIn("ref_", reply["saved"])
 
 
 if __name__ == "__main__":
