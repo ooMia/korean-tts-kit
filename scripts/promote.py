@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import edge
+import gate_check
 import registry
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from gate_check import p95
@@ -94,6 +95,32 @@ def follow(project: Project, revision: int, started: float) -> str:
         time.sleep(0.1)
 
 
+def reference_stale_reason(project: Project, model_id: str, result: dict) -> str | None:
+    """게이트가 쓴 참조 음성(sha256)이 지금 참조와 같은지 본다. 다르거나 기록이 없으면 재평가가 필요하다.
+
+    D3: 참조 sha 가 없는 기존(v1) 합격 게이트도 카나리 진입 전 자동 재평가를 요구한다.
+    """
+    command = f"gate_check.py {model_id}"
+    recorded = result.get("reference") if isinstance(result.get("reference"), dict) else None
+    recorded_sha = recorded.get("sha256") if recorded else None
+    if not isinstance(recorded_sha, str) or len(recorded_sha) < 12:
+        return f"자동 평가에 참조 기록이 없다: {model_id}. 참조가 바뀌었을 수 있어 재평가 필요. 먼저 {command}"
+    try:
+        current = gate_check.reference_snapshot(project)
+    except InputError as exc:
+        return (
+            f"지금 참조 음성을 읽지 못해 게이트의 참조와 맞는지 확인할 수 없다: {model_id} ({exc}). "
+            f"재평가 필요. 먼저 {command}"
+        )
+    if current.get("sha256") != recorded_sha:
+        now_sha = str(current.get("sha256"))[:12]
+        return (
+            f"참조 음성이 게이트 때와 다르다: {model_id} (게이트 {recorded_sha[:12]}, 지금 {now_sha}). "
+            f"재평가 필요. 먼저 {command}"
+        )
+    return None
+
+
 def require(project: Project, model_id: str, prod: str | None, *steps: str) -> None:
     """지금의 prod 와 비교해 지나온 단계인지 확인한다."""
     names = {"gate": ("자동 평가", f"gate_check.py {model_id}"), "listening": ("청취 승인", f"promote.py approve {model_id}")}
@@ -107,6 +134,10 @@ def require(project: Project, model_id: str, prod: str | None, *steps: str) -> N
             raise Rejected(f"{name}에서 탈락했다: {model_id} ({', '.join(result.get('reasons', []))})")
         if result["baseline"] != prod:
             raise Rejected(f"{name}의 비교 대상이 지금의 prod 와 다르다: {model_id} (비교 {result['baseline']}, 지금 {prod}). 다시 {command}")
+        if step == "gate":
+            stale = reference_stale_reason(project, model_id, result)
+            if stale:
+                raise Rejected(stale)
 
 
 # --- 명령 ----------------------------------------------------------------------------------

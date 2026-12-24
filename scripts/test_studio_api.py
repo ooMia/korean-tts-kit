@@ -15,13 +15,17 @@ from unittest import mock
 
 import registry
 import engine
+import failure_codes
+import failure_router
+import gate_check
+import gate_migrate
 import serve
 import studio_api
 import tts_gateway
 from controller.schema_validator import ValidationError, validate as validate_schema
 from engines.gpt_sovits.adapter import build_payload, list_styles, resolve_reference
 from eval_tts import DEFAULT_SENTENCES, load_sentences
-from fakes import SCRIPTS, voice_of, write
+from fakes import SCRIPTS, make_wav, voice_of, write
 from fixtures import ProjectTest, listening, make_snapshot
 from generate_bad_examples import synth_low_boost, synth_voice, write_mono16_wav
 from registry import ROOT
@@ -80,6 +84,16 @@ class StudioTest(GatewayTest):
     def finish(self) -> dict:
         until(lambda: not self.studio.running, 90)
         return self.api("GET", "/api/studio")[1]
+
+    def ensure_ref(self) -> dict:
+        """테스트용 참조 음성을 두고 지금 참조 스냅샷을 돌려준다(게이트의 reference 기록용)."""
+        evaluation = self.project.data / "eval"
+        wav = evaluation / "ref.wav"
+        if not wav.is_file():
+            evaluation.mkdir(parents=True, exist_ok=True)
+            wav.write_bytes(make_wav("참조 음성입니다", seconds=4.0))
+            (evaluation / "ref.txt").write_text("참조 음성입니다\n", encoding="utf-8")
+        return gate_check.reference_snapshot(self.project)
 
 
 class JourneyTests(StudioTest):
@@ -537,6 +551,7 @@ class ApprovalTests(StudioTest):
         registry.record_evaluation(self.project, "cand", gate={
             "passed": True, "baseline": "base", "at": registry.now(),
             "folder": folder.relative_to(self.project.root).as_posix(),
+            "reference": self.ensure_ref(),
         })
         return "cand"
 
@@ -661,7 +676,7 @@ class WorkbenchPhase2Tests(StudioTest):
             "passed": True, "baseline": "base", "at": registry.now(),
             "folder": f"data/gates/20260101-{model}", "limits": dict(self.project.config["gate"]), "reasons": [],
             "cer": {"baseline": 5.0, "candidate": 5.4, "difference": 0.4, "interval": [-0.5, 1.3]},
-            "rtf": 0.42, "p95_sec": 2.1,
+            "rtf": 0.42, "p95_sec": 2.1, "reference": self.ensure_ref(),
         }
         record.update(changes)
         return record
@@ -1073,6 +1088,158 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertTrue(regression["listening"]["passed"])
         self.assertTrue(regression["listening_comparable"])
         self.assertEqual(regression["listening"]["mushra"]["candidate"], 80.0)
+
+    # --- Phase A: 미측정 "넘음" 버그·REF_STALE 가드·회귀 라우터 ---
+
+    SILENT = ["s03", "s04", "q01", "q05", "e03", "e04", "l02", "l04"]
+
+    def silent_gate(self, model: str = "cand", *, at: str | None = None, dataset_version: str | None = None,
+                    write_base: bool = True) -> tuple[dict, dict]:
+        """무음 8문장으로 탈락한 v2 gate.json + manifest 기록을 만든다."""
+        folder = self.project.data / "gates" / f"20260101-{model}"
+        folder.mkdir(parents=True, exist_ok=True)
+        records = [
+            {"sentence": pid, "code": "SILENT_OUTPUT", "detail": {"loudness_dbfs": -64.0, "threshold_dbfs": -50.0}}
+            for pid in self.SILENT
+        ]
+        metrics = {"cer": False, "rtf": False, "p95": False, "clarity": False, "bandwidth": False, "loudness": False}
+        rel = folder.relative_to(self.project.root).as_posix()
+        codes = failure_codes.classify_records(records, {
+            "model_id": model, "gate_baseline": "base", "dataset_version": dataset_version,
+            "gate_folder": rel, "metrics_evaluated": metrics, "sentence_order": self.SILENT,
+        })
+        gate = {
+            "schema_version": 2, "model_id": model, "passed": False, "baseline": "base",
+            "at": at or registry.now(), "folder": rel, "limits": dict(self.project.config["gate"]),
+            "reference": self.ensure_ref(), "dataset_version": dataset_version,
+            "reasons": [f"{pid}: 무음이 돌아왔다(-64 dBFS)" for pid in self.SILENT],
+            "takes": {f"ok{index:02d}": {"elapsed_sec": 1.0, "audio_sec": 2.0} for index in range(22)},
+            "sentence_failures": {pid: {"code": "SILENT_OUTPUT", "detail": {"loudness_dbfs": -64.0, "threshold_dbfs": -50.0}}
+                                  for pid in self.SILENT},
+            "metrics_evaluated": metrics, "failure_codes": codes,
+        }
+        (folder / "gate.json").write_text(json.dumps(gate, ensure_ascii=False), encoding="utf-8")
+        if write_base:
+            (folder / "base").mkdir(exist_ok=True)
+            for pid in self.SILENT:
+                (folder / "base" / f"{pid}.wav").write_bytes(make_wav("기준 문장입니다", seconds=1.0))
+        summary = {key: value for key, value in gate.items() if key != "takes"}
+        return gate, summary
+
+    def test_unmeasured_metrics_are_not_rendered_as_fail(self) -> None:
+        _, summary = self.silent_gate("cand")
+        registry.register(self.project, "cand", *self.weights("cand", 101), parent="base", dataset_version="dataset-v20260101")
+        registry.record_evaluation(self.project, "cand", gate=summary)
+        status, regression = self.api("GET", "/api/models/cand/regression")
+        self.assertEqual(status, 200, regression)
+        self.assertEqual([row["status"] for row in regression["rows"]], ["not_evaluated"] * 3)
+        self.assertTrue(all(row["pass"] is None for row in regression["rows"]))
+        self.assertEqual(regression["not_evaluated"], ["CER", "RTF", "p95"])
+        self.assertEqual(regression["metrics_evaluated"], {"cer": False, "rtf": False, "p95": False})
+        # 드롭다운 기준이 달라도 라우팅·경고는 gate.json 기준(base)을 쓴다
+        self.add_candidate("other", voice=102)
+        status, regression = self.api("GET", "/api/models/cand/regression?baseline=other")
+        self.assertEqual(status, 200)
+        self.assertFalse(regression["comparable"])
+        self.assertEqual(regression["baseline_guard"]["gate_baseline"], "base")
+        self.assertEqual(regression["baseline_guard"]["requested_baseline"], "other")
+        self.assertTrue(regression["baseline_guard"]["requested_differs"])
+        self.assertIn("게이트 기준(base)", regression["baseline_guard"]["message"])
+
+    def test_a_legacy_gate_without_reference_is_not_canary_ready(self) -> None:
+        record = self.gate_record("cand", reference=None)
+        self.add_candidate("cand", gate=record, gate_file=record)
+        status, detail = self.api("GET", "/api/models/cand/gate")
+        self.assertEqual(status, 200, detail)
+        self.assertFalse(detail["canary_ready"])
+        self.assertTrue(any("재평가 필요" in reason for reason in detail["canary_reasons"]), detail["canary_reasons"])
+        status, body = self.api("POST", "/api/models/cand/canary", {"weight": 10})
+        self.assertEqual(status, 409, body)
+        self.assertIn("재평가 필요", body["error"]["message"])
+
+    def test_routing_banner_probe_links_and_loop_breaker(self) -> None:
+        gate, summary = self.silent_gate("cand", dataset_version="dataset-v20260101")
+        registry.register(self.project, "cand", *self.weights("cand", 101), parent="base", dataset_version="dataset-v20260101")
+        registry.record_evaluation(self.project, "cand", gate=summary)
+        status, routing = self.api("GET", "/api/models/cand/routing?baseline=other")
+        self.assertEqual(status, 200, routing)
+        self.assertEqual((routing["status"], routing["source_kind"]), ("routed", "v2"))
+        self.assertEqual(routing["gate_baseline"], "base")
+        self.assertTrue(routing["baseline_guard"]["requested_differs"])
+        self.assertTrue(routing["baseline_guard"]["message"])
+        self.assertEqual(routing["primary"]["code"], "SILENT_OUTPUT")
+        self.assertEqual(routing["sentences"], self.SILENT)
+        self.assertEqual(routing["probe"]["id"], "P0_SAVED_WAV")
+        self.assertEqual(routing["probe"]["result"], "base_normal")
+        self.assertTrue(all(item["rms_dbfs"] > -40 for item in routing["probe"]["measured"].values()))
+        self.assertEqual(routing["effective"]["target_node"], "N3_TRAIN")
+        self.assertEqual(routing["metrics_not_evaluated"], ["CER", "RTF", "p95"])
+        self.assertIn("무음 8/30", routing["headline"])
+        self.assertIn("미측정", routing["headline"])
+        training = next(link for link in routing["links"] if link["tab"] == "training")
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(training["href"]).query)
+        self.assertEqual(query["tab"], ["training"])
+        self.assertEqual(query["from"], ["eval"])
+        self.assertEqual(query["model"], ["cand"])
+        self.assertEqual(query["code"], ["SILENT_OUTPUT"])
+        self.assertEqual(query["sentences"], [",".join(self.SILENT)])
+        self.assertEqual(query["gate_baseline"], ["base"])
+        self.assertTrue(any(link["tab"] == "dataset" for link in routing["links"]))
+        # 같은 게이트를 다시 읽어도 라우트를 두 번 세지 않는다
+        second = self.api("GET", "/api/models/cand/routing")[1]
+        self.assertEqual((second["status"], second["count"]), ("routed", 1))
+        log = failure_router.read_routing_log(self.project)
+        self.assertEqual(len([event for event in log if event["event"] == "route"]), 1)
+        # 같은 증거로 게이트를 다시 돌려 결과가 그대로면 2회 → HOLD_BLOCKED
+        gate["at"] = "2026-01-02T00:00:00Z"
+        (self.project.data / "gates" / "20260101-cand" / "gate.json").write_text(json.dumps(gate, ensure_ascii=False), encoding="utf-8")
+        third = self.api("GET", "/api/models/cand/routing")[1]
+        self.assertEqual(third["status"], "hold_blocked")
+        self.assertEqual(third["count"], 2)
+        self.assertTrue(third["hold"]["active"])
+        self.assertTrue(third["hold"]["checklist"])
+        self.assertIn("HOLD_BLOCKED", third["headline"])
+        self.assertTrue((self.project.data / "studio" / "routing_hold.json").is_file())
+        # 증거(데이터 스냅샷)가 바뀌면 자동 해제되고 count=1
+        manifest_path = self.project.model("cand") / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["dataset_version"] = "dataset-v20260102"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        fourth = self.api("GET", "/api/models/cand/routing")[1]
+        self.assertEqual((fourth["status"], fourth["count"]), ("routed", 1))
+        self.assertIsNone(fourth["hold"])
+        self.assertTrue(any(event["event"] == "evidence_changed" for event in failure_router.read_routing_log(self.project)))
+        self.assertEqual(self.api("GET", "/api/models/ghost/routing")[0], 404)
+
+    def test_routing_reads_legacy_sidecar_and_unclassified_v1(self) -> None:
+        registry.register(self.project, "legacy", *self.weights("legacy", 105), parent="base", dataset_version="dataset-v20260101")
+        folder = self.project.data / "gates" / "20260101-legacy"
+        folder.mkdir(parents=True, exist_ok=True)
+        v1 = {
+            "passed": False, "baseline": "base", "at": "2026-01-01T00:00:00Z",
+            "folder": folder.relative_to(self.project.root).as_posix(),
+            "limits": dict(self.project.config["gate"]),
+            "reasons": [f"{pid}: 무음이 돌아왔다(-64 dBFS)" for pid in self.SILENT],
+            "takes": {"ok00": {"elapsed_sec": 1.0, "audio_sec": 2.0}},
+        }
+        (folder / "gate.json").write_text(json.dumps(v1, ensure_ascii=False), encoding="utf-8")
+        registry.record_evaluation(self.project, "legacy", gate=v1)
+        # 사이드카 없음 → UNCLASSIFIED
+        status, routing = self.api("GET", "/api/models/legacy/routing")
+        self.assertEqual(status, 200, routing)
+        self.assertEqual((routing["status"], routing["source_kind"]), ("unclassified", "unclassified"))
+        self.assertEqual(routing["primary"]["code"], "UNCLASSIFIED")
+        # 오프라인 마이그레이션 사이드카를 쓰면 legacy_mapped (자동 프로브 없음)
+        sidecar = gate_migrate.classify_legacy(v1, model_id="legacy", gate_folder=v1["folder"])
+        (folder / "gate.classified.json").write_text(json.dumps(sidecar, ensure_ascii=False), encoding="utf-8")
+        status, routing = self.api("GET", "/api/models/legacy/routing")
+        self.assertEqual(status, 200, routing)
+        self.assertEqual((routing["status"], routing["source_kind"]), ("routed", "legacy_mapped"))
+        self.assertTrue(routing["legacy_mapped"])
+        self.assertEqual(routing["primary"]["code"], "SILENT_OUTPUT")
+        self.assertEqual(routing["primary"]["evidence"]["count"], 8)
+        self.assertIsNone(routing["probe"])
+        self.assertEqual(routing["reference"]["status"], "unknown")
 
     # --- M6 · N4 레거시 ---
 

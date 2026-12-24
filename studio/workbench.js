@@ -694,6 +694,7 @@
     let models = [];
     let serving = null;
     let selected = null;
+    let routingData = null;
 
     function modelPath(model, suffix) { return '/api/models/' + encodeURIComponent(model) + (suffix || ''); }
 
@@ -768,6 +769,7 @@
       if (!id) {
         $('modelDetailCard').hidden = true;
         $('regressionCard').hidden = true;
+        $('routingBanner').hidden = true;
         return;
       }
       selected = id;
@@ -786,10 +788,12 @@
         $('modelDetailTitle').textContent = '모델 상세 · ' + selected;
         $('gateSummary').textContent = '모델 정보를 불러오지 못했다: ' + errorMessage(error);
         $('regressionCard').hidden = true;
+        $('routingBanner').hidden = true;
         return;
       }
       renderModelDetail(detail);
       await loadRegression();
+      await loadRouting();
     }
 
     function renderModelDetail(detail) {
@@ -827,9 +831,11 @@
           const interval = Array.isArray(gate.cer.interval) ? ' · 95% 구간 [' + gate.cer.interval[0] + ', ' + gate.cer.interval[1] + ']' : '';
           const diff = typeof gate.cer.difference === 'number' ? (gate.cer.difference > 0 ? '+' : '') + gate.cer.difference : '—';
           kv('CER', (gate.cer.baseline !== undefined ? gate.cer.baseline + '% → ' : '') + gate.cer.candidate + '% (차이 ' + diff + '%p' + interval + ')');
+        } else {
+          kv('CER', notEvaluated(gate, 'cer') ? pill('미측정', 'neutral') : '—');
         }
-        kv('RTF', gate.rtf !== undefined && gate.rtf !== null ? String(gate.rtf) : '—');
-        kv('p95', gate.p95_sec !== undefined && gate.p95_sec !== null ? gate.p95_sec + '초' : '—');
+        kv('RTF', gate.rtf !== undefined && gate.rtf !== null ? String(gate.rtf) : (notEvaluated(gate, 'rtf') ? pill('미측정', 'neutral') : '—'));
+        kv('p95', gate.p95_sec !== undefined && gate.p95_sec !== null ? gate.p95_sec + '초' : (notEvaluated(gate, 'p95') ? pill('미측정', 'neutral') : '—'));
         if (gate.limits) {
           kv('기준선', 'CER 증가 +' + gate.limits.max_cer_increase + '%p 이내 · RTF ' + gate.limits.max_rtf + ' 이내 · p95 ' + gate.limits.max_p95_sec + '초 이내');
         }
@@ -862,6 +868,138 @@
       $('evalReasons').textContent = reasons.join('\n');
     }
 
+    function notEvaluated(gate, key) {
+      const evaluated = gate && gate.metrics_evaluated;
+      if (evaluated && typeof evaluated === 'object') return evaluated[key] === false;
+      if (key === 'cer') return !gate.cer;
+      if (key === 'rtf') return gate.rtf === undefined || gate.rtf === null;
+      if (key === 'p95') return gate.p95_sec === undefined || gate.p95_sec === null;
+      return false;
+    }
+
+    async function loadRouting() {
+      if (!selected) return;
+      const baselineSelect = $('baselineSelect');
+      const baseline = baselineSelect && baselineSelect.value ? baselineSelect.value : '';
+      let data;
+      try {
+        data = await studio.json(modelPath(selected, '/routing') + (baseline ? '?baseline=' + encodeURIComponent(baseline) : ''));
+      } catch (error) {
+        $('routingBanner').hidden = false;
+        $('routingBanner').dataset.status = 'error';
+        $('routingStatusPill').replaceChildren();
+        $('routingBody').replaceChildren(make('p', { className: 'hint bad', text: '회귀 라우팅을 불러오지 못했다: ' + errorMessage(error) }));
+        return;
+      }
+      routingData = data;
+      renderRouting(data);
+    }
+
+    function renderRouting(data) {
+      const banner = $('routingBanner');
+      const body = $('routingBody');
+      const pillBox = $('routingStatusPill');
+      banner.hidden = false;
+      banner.dataset.status = data.status || '';
+      banner.dataset.model = data.model_id || '';
+      banner.dataset.code = data.primary ? data.primary.code : '';
+      banner.dataset.hold = data.hold && data.hold.active ? 'true' : 'false';
+      banner.className = 'card routing-banner' +
+        (data.status === 'hold_blocked' || data.status === 'baseline_stale' ? ' stale' : '') +
+        (data.status === 'ok' ? ' ok' : '');
+      pillBox.replaceChildren();
+      const statusTone = { hold_blocked: 'bad', routed: 'warn', unclassified: 'warn', baseline_stale: 'bad', ok: 'ok', no_gate: 'neutral' }[data.status] || 'neutral';
+      const statusLabel = { hold_blocked: 'HOLD_BLOCKED', routed: '회귀 조치 있음', unclassified: '미분류 (v1)', baseline_stale: '재평가 필요', ok: '조치 없음', no_gate: '게이트 전' }[data.status] || data.status;
+      pillBox.appendChild(pill(statusLabel, statusTone));
+      body.replaceChildren();
+      body.appendChild(make('p', { className: 'routing-headline', id: 'routingHeadline', text: data.headline || '' }));
+
+      const primary = data.primary;
+      if (primary) {
+        const meta = make('div', { className: 'routing-meta', id: 'routingPrimaryMeta' });
+        meta.appendChild(make('span', { text: '대표 코드 ' }));
+        meta.appendChild(make('code', { text: primary.code }));
+        meta.appendChild(make('span', { text: ' (' + primary.severity + ') → ' + (data.effective ? data.effective.target_node : primary.target_node) }));
+        if (data.effective && data.effective.note) meta.appendChild(make('span', { text: ' · ' + data.effective.note }));
+        if (data.sentences && data.sentences.length) meta.appendChild(make('span', { text: ' · 실패 문장 ' + data.sentences.join(', ') }));
+        body.appendChild(meta);
+        if (data.effective && data.effective.branch) {
+          body.appendChild(make('p', { className: 'routing-meta', text: '프로브 결과 분기: ' + data.effective.branch }));
+        }
+      }
+      if (data.probe) {
+        const probe = data.probe;
+        const bits = ['프로브 ' + probe.id + ': ' + probe.result];
+        if (probe.measured && typeof probe.measured === 'object') {
+          const values = Object.keys(probe.measured).map(function (pid) { return probe.measured[pid]; })
+            .filter(function (item) { return item && typeof item.rms_dbfs === 'number'; });
+          if (values.length) {
+            const low = Math.min.apply(null, values.map(function (v) { return v.rms_dbfs; }));
+            const high = Math.max.apply(null, values.map(function (v) { return v.rms_dbfs; }));
+            bits.push('기준 WAV ' + values.length + '/' + (probe.sentences || []).length + '개 측정 · RMS ' + low.toFixed(1) + '~' + high.toFixed(1) + ' dBFS (경계 ' + probe.thresholds.silent_below_dbfs + ')');
+          }
+        }
+        if (probe.cost && probe.cost.gpu === false) bits.push('GPU 0');
+        if (probe.cached) bits.push('캐시');
+        body.appendChild(make('p', { className: 'routing-meta', id: 'routingProbeLine', text: bits.join(' · ') }));
+      }
+      const others = (data.probes || []).filter(function (item) { return !data.probe || item.id !== data.probe.id; });
+      if (others.length) {
+        body.appendChild(make('p', {
+          className: 'routing-meta', id: 'routingOtherProbes',
+          text: '보조 프로브: ' + others.map(function (item) { return item.id + ' ' + item.result; }).join(' · ')
+        }));
+      }
+      if (data.secondary && data.secondary.length) {
+        const ul = make('ul', { className: 'routing-secondary', id: 'routingSecondary' });
+        data.secondary.forEach(function (item) {
+          ul.appendChild(make('li', { text: item.code + ' (' + item.severity + ') → ' + item.target_node + (item.target_node === item.fallback_node ? '' : ' / ' + item.fallback_node) }));
+        });
+        body.appendChild(ul);
+      }
+      if (data.baseline_guard && data.baseline_guard.message) {
+        const warn = make('div', { className: 'routing-warning', id: 'routingBaselineWarning' });
+        warn.appendChild(make('span', { text: data.baseline_guard.message }));
+        if (data.baseline_guard.requested_differs && data.baseline_guard.gate_baseline) {
+          const fix = make('button', { type: 'button', id: 'routingFixBaseline', text: '기준 ' + data.baseline_guard.gate_baseline + '로 맞추기', style: 'margin-left:8px' });
+          fix.addEventListener('click', function () {
+            const select = $('baselineSelect');
+            if (select) {
+              select.value = data.baseline_guard.gate_baseline;
+              select.dataset.touched = 'true';
+            }
+            if (window.uiState) uiState.patch({ baseline: data.baseline_guard.gate_baseline, eval: { baseline: data.baseline_guard.gate_baseline } });
+            loadRegression().then(function () { return loadRouting(); });
+          });
+          warn.appendChild(fix);
+        }
+        body.appendChild(warn);
+      }
+      if (data.metrics_not_evaluated && data.metrics_not_evaluated.length) {
+        body.appendChild(make('p', { className: 'routing-meta', id: 'routingNotEvaluated', text: '미측정: ' + data.metrics_not_evaluated.join(' · ') + ' — “넘음”이 아니라 측정되지 않은 값이다.' }));
+      }
+      if (data.hold && data.hold.active) {
+        const hold = data.hold;
+        const box = make('div', { className: 'routing-warning', id: 'routingHold' });
+        box.appendChild(make('strong', { text: 'HOLD_BLOCKED — ' + (hold.message || '자동 회귀를 멈췄다.') }));
+        box.appendChild(make('div', { text: '횟수 ' + hold.count + '회 · 코드 ' + (hold.code || '—') + ' · 증거가 바뀌면(데이터·참조·가중치·설정) 자동으로 풀린다.' }));
+        const list = make('ul', { className: 'hold-checklist', id: 'routingHoldChecklist' });
+        (hold.checklist || []).forEach(function (line) { list.appendChild(make('li', { text: line })); });
+        box.appendChild(list);
+        body.appendChild(box);
+      }
+      if (data.links && data.links.length) {
+        const linksBox = make('div', { className: 'routing-links', id: 'routingLinks' });
+        const disabled = !!(data.hold && data.hold.active);
+        data.links.forEach(function (link) {
+          const attrs = { className: 'button-link' + (link.tab === 'eval' ? '' : ' primary'), href: link.href, text: link.label, 'data-tab': link.tab, 'data-node': link.node || '' };
+          if (disabled) { attrs['aria-disabled'] = 'true'; attrs.title = 'HOLD_BLOCKED — 자동 회귀 중단 상태다. 증거를 바꾸거나 수동 진단 후 해제한다.'; }
+          linksBox.appendChild(make('a', attrs));
+        });
+        body.appendChild(linksBox);
+      }
+    }
+
     async function loadRegression() {
       if (!selected) return;
       const baselineSelect = $('baselineSelect');
@@ -891,14 +1029,19 @@
         $('regressionNote').textContent = '기준 ' + data.baseline + ' 과 자동 게이트의 비교 대상이 같습니다.';
       } else {
         $('regressionNote').className = 'hint bad';
-        $('regressionNote').textContent = '비교 주의: ' + (data.reason || '기준이 맞지 않는다.');
+        $('regressionNote').textContent = '비교 주의: ' + (data.reason || '기준이 맞지 않는다.') +
+          (data.baseline_guard && data.baseline_guard.message ? ' ' + data.baseline_guard.message : '');
       }
       const body = tbody('regressionTable');
       body.replaceChildren();
       (data.rows || []).forEach(function (row) {
         const passCell = make('td');
-        passCell.appendChild(pill(row.pass ? '통과' : '넘음', row.pass ? 'ok' : 'bad'));
-        body.appendChild(make('tr', { dataset: { metric: row.metric } }, [
+        if (row.status === 'not_evaluated' || row.pass === null || row.pass === undefined) {
+          passCell.appendChild(pill('미측정', 'neutral'));
+        } else {
+          passCell.appendChild(pill(row.pass ? '통과' : '넘음', row.pass ? 'ok' : 'bad'));
+        }
+        body.appendChild(make('tr', { dataset: { metric: row.metric, status: row.status || '' } }, [
           make('td', { text: row.metric + (row.unit ? ' (' + row.unit + ')' : '') }),
           make('td', { className: 'num', text: row.baseline === null || row.baseline === undefined ? '—' : String(row.baseline) }),
           make('td', { className: 'num', text: row.candidate === null || row.candidate === undefined ? '—' : String(row.candidate) }),
@@ -1059,12 +1202,64 @@
       if ($('baselineSelect')) $('baselineSelect').addEventListener('change', function (event) {
         $('baselineSelect').dataset.touched = 'true';
         if (window.uiState) uiState.patch({ baseline: event.target.value, eval: { baseline: event.target.value } });
-        loadRegression();
+        loadRegression().then(function () { return loadRouting(); });
       });
     }
 
     return { load: load, pollLight: pollLight, wire: wire, isLoaded: function () { return loaded; } };
   })();
+
+  // --- ④ → 대상 탭 회귀 컨텍스트 배너 (?tab=training&from=eval&model=…&code=…&sentences=…) --------
+
+  function routingContext() {
+    let params;
+    try { params = new URLSearchParams(location.search); } catch (error) { return null; }
+    if (params.get('from') !== 'eval') return null;
+    return {
+      model: params.get('model') || '',
+      code: params.get('code') || '',
+      sentences: params.get('sentences') || '',
+      probe: params.get('probe_id') || '',
+      gateBaseline: params.get('gate_baseline') || '',
+      target: params.get('target') || '',
+      nextAction: params.get('next_action') || ''
+    };
+  }
+
+  const CONTEXT_HINTS = {
+    engine: '이 탭에서 Engine Console 헬스·미리듣기·엔진 로그를 확인한다. GPU 프로브(P1_BASE_REPRO 등)는 사람 1클릭이다.',
+    dataset: '이 탭에서 참조 음성 QC(11항목)·take 이력·데이터 스냅샷을 확인한다. 참조 교체는 재학습 없이 재평가만 한다.',
+    training: '이 탭에서 학습 파라미터·실행 이력을 확인한다. 같은 스냅샷·참조로 재학습하기 전에 프로브 결과를 먼저 본다.'
+  };
+
+  function renderRoutingContext() {
+    const ctx = routingContext();
+    ['engine', 'dataset', 'training'].forEach(function (tab) {
+      const box = $('routing-context-' + tab);
+      if (!box) return;
+      box.replaceChildren();
+      if (!ctx) { box.hidden = true; return; }
+      box.hidden = false;
+      box.dataset.code = ctx.code;
+      box.dataset.model = ctx.model;
+      box.dataset.probe = ctx.probe;
+      const parts = [];
+      parts.push(make('strong', { text: '④ Eval & Canary 회귀 컨텍스트' }));
+      if (ctx.model) parts.push(make('span', { text: ' · 모델 ' + ctx.model }));
+      if (ctx.code) parts.push(make('span', { text: ' · 코드 ' + ctx.code }));
+      if (ctx.sentences) parts.push(make('span', { text: ' · 실패 문장 ' + ctx.sentences }));
+      if (ctx.gateBaseline) parts.push(make('span', { text: ' · 게이트 기준 ' + ctx.gateBaseline }));
+      if (ctx.probe) parts.push(make('span', { text: ' · 프로브 ' + ctx.probe }));
+      box.appendChild(make('div', { className: 'context-line', id: 'routingContextLine' }, parts));
+      box.appendChild(make('div', { className: 'context-line', text: CONTEXT_HINTS[tab] }));
+      if (ctx.model) {
+        box.appendChild(make('a', {
+          href: '/workbench/?tab=eval&model=' + encodeURIComponent(ctx.model),
+          text: '④ Eval & Canary로 돌아가기', id: 'routingContextBack'
+        }));
+      }
+    });
+  }
 
   // --- 탭 전환 · 상태 칩 · 폴링 ---------------------------------------------------------------
 
@@ -1126,6 +1321,7 @@
   trainingApi.wire();
   evalApi.wire();
   showTab(TABS.indexOf(initial) >= 0 ? initial : 'engine', false);
+  renderRoutingContext();
   if (window.uiState) uiState.patch({ mode: 'workbench', tab: activeTab });
 
   async function refreshStatus() {

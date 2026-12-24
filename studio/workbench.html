@@ -121,6 +121,22 @@
   .action-reasons:empty { display: none; }
   .event-line { font-size: 0.82rem; padding: 4px 0; border-bottom: 1px dashed #e6ebf2; color: #33404f; }
   .event-line:last-child { border-bottom: 0; }
+  /* Phase A: ④ 회귀 라우터 배너 · 대상 탭 회귀 컨텍스트 배너 */
+  .routing-banner { border-left: 5px solid var(--accent); }
+  .routing-banner.hold { border-left-color: var(--bad); background: #fffafa; }
+  .routing-banner.stale { border-left-color: var(--bad); }
+  .routing-banner.ok { border-left-color: var(--good); }
+  .routing-headline { margin: 0 0 8px; font-weight: 700; line-height: 1.5; }
+  .routing-meta { margin: 6px 0 0; font-size: 0.84rem; color: var(--muted); }
+  .routing-meta code { font-size: 0.78rem; }
+  .routing-warning { margin: 8px 0 0; padding: 8px 10px; background: var(--warn-soft); border: 1px solid #f0dca6; border-radius: 9px; color: var(--warn); font-size: 0.84rem; }
+  .routing-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  .routing-links a.button-link[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+  .routing-secondary { margin: 8px 0 0; padding-left: 18px; font-size: 0.84rem; color: #33404f; }
+  .hold-checklist { margin: 6px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--bad); }
+  .context-banner { background: #eaf1ff; border: 1px solid #b9cdfa; color: #1f47b8; border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 0.88rem; line-height: 1.55; }
+  .context-banner a { font-weight: 700; margin-left: 6px; }
+  .context-banner .context-line { margin: 2px 0 0; }
 </style>
 </head>
 <body>
@@ -142,6 +158,7 @@
 <main>
   <!-- Phase 2: ② Voice Spec & Dataset QC · ③ Training & Experiments · ④ Eval & Canary 실동작 (중간 체크포인트 청취는 Phase 3) -->
   <section id="panel-engine" role="tabpanel" aria-labelledby="tab-engine">
+    <div class="context-banner" id="routing-context-engine" hidden></div>
     <section class="card" id="healthCard">
       <h2>엔진 헬스</h2>
       <div id="healthList"><p class="empty">불러오는 중…</p></div>
@@ -187,6 +204,7 @@
   </section>
 
   <section id="panel-dataset" role="tabpanel" aria-labelledby="tab-dataset" hidden>
+    <div class="context-banner" id="routing-context-dataset" hidden></div>
     <section class="card" id="voiceSpecCard">
       <div class="card-head">
         <h2>② Voice Spec &amp; Dataset QC — 화자 스펙 · 품질 게이트(11항목)</h2>
@@ -263,6 +281,7 @@
   </section>
 
   <section id="panel-training" role="tabpanel" aria-labelledby="tab-training" hidden>
+    <div class="context-banner" id="routing-context-training" hidden></div>
     <section class="card" id="trainParamsCard">
       <div class="card-head">
         <h2>③ Training &amp; Experiments — 학습 파라미터 <span class="muted small-note">읽기 전용 · scripts/canary.json</span></h2>
@@ -318,6 +337,14 @@
         </table>
       </div>
       <p class="hint" id="modelListStatus" role="status"></p>
+    </section>
+
+    <section class="card routing-banner" id="routingBanner" hidden>
+      <div class="card-head">
+        <h2>권장 회귀 조치 <span class="muted small-note">자동 라우팅 · 읽기 전용</span></h2>
+        <span id="routingStatusPill"></span>
+      </div>
+      <div id="routingBody"></div>
     </section>
 
     <section class="card" id="modelDetailCard" hidden>
