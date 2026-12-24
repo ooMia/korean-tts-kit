@@ -118,6 +118,10 @@ class JourneyTests(StudioTest):
         self.assertEqual(self.ask("GET", f"/api/listening/{model['id']}/{files[0]}", Host="localhost")[0], 200)
         status, reply = self.api("POST", f"{path}/approve", listening(model["id"]))
         self.assertEqual(status, 200, reply)
+        results = self.project.root / registry.load_manifest(self.project, model["id"])["eval_summary"]["gate"]["folder"] / "eval_results.json"
+        approved = results.read_bytes()
+        self.assertEqual(self.api("POST", f"{path}/approve", {"broken": True})[0], 409)
+        self.assertEqual(results.read_bytes(), approved)  # 승인의 근거가 된 결과는 남는다
         status, reply = self.api("POST", f"{path}/promote")
         self.assertEqual(status, 200, reply)
         self.assertEqual(self.voice(), 201)
@@ -275,6 +279,14 @@ class AccessTests(StudioTest):
     def test_large_uploads_are_refused(self) -> None:
         with mock.patch.object(studio_api, "MAX_AUDIO", 1000):
             self.assertEqual(self.record("ref", studio_api.REFERENCE, self.wav())[0], 413)
+
+    def test_unknown_models_are_not_found(self) -> None:
+        for action in ("evaluate", "approve", "promote"):
+            self.assertEqual(self.api("POST", f"/api/models/nobody/{action}", {})[0], 404)
+        self.assertEqual(self.api("GET", "/api/listening/nobody")[0], 404)
+
+    def test_ipv6_loopback_without_a_port(self) -> None:
+        self.assertEqual(self.ask("GET", "/", Host="[::1]")[0], 200)
 
 
 class ServeTests(ProjectTest):

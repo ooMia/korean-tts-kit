@@ -478,8 +478,14 @@ class Studio:
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
         return self._start("train", self._command("intake.py"), self._command("retrain_job.py", "--pause-gateway"))
 
+    def _manifest(self, model: str) -> dict:
+        try:
+            return registry.load_manifest(self.project, model)
+        except registry.InputError as exc:
+            raise Problem(404, str(exc)) from exc
+
     def evaluate(self, model: str) -> dict:
-        registry.load_manifest(self.project, model)
+        self._manifest(model)
         return self._start("evaluate", self._command("gate_check.py", model, "--pause-gateway"))
 
     def stop(self) -> dict:
@@ -491,7 +497,7 @@ class Studio:
     # --- 듣고 바꾸기 ---
 
     def _gate_folder(self, model: str) -> Path:
-        gate = registry.load_manifest(self.project, model)["eval_summary"].get("gate")
+        gate = self._manifest(model)["eval_summary"].get("gate")
         folder = self.project.root / gate["folder"] if gate and gate["passed"] else None
         if not folder or not (folder / "eval_manifest.json").is_file():
             raise Problem(409, f"들어 볼 세트가 없다: {model}. 자동 평가를 통과해야 생긴다.")
@@ -520,12 +526,18 @@ class Studio:
 
     def approve(self, model: str, results: bytes) -> dict:
         folder = self._gate_folder(model)
-        path = folder / "eval_results.json"
+        path = folder / "eval_results.new.json"  # 승인된 뒤에만 앞의 결과를 대신한다
         write_atomic(path, results.decode("utf-8", errors="replace"))
-        return {"message": self._promote("approve", model, "--results", str(path))}
+        try:
+            said = self._promote("approve", model, "--results", str(path))
+            os.replace(path, folder / "eval_results.json")
+        finally:
+            path.unlink(missing_ok=True)
+        return {"message": said}
 
     def promote(self, model: str) -> dict:
         """승인을 먼저 확인하므로, 카나리는 승격 규칙을 지키려고 잠깐만 거친다."""
+        self._manifest(model)
         state = registry.load_state(self.project)
         promote.require(self.project, model, state["prod"], "gate", "listening")
         said = []

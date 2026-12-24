@@ -2,7 +2,7 @@
 
 한국어 문장을 넣으면 **내 목소리로 읽은 음성**이 나오고, 그 품질을 같은 문장으로 다시 잴 수 있게 하는 프로젝트다.
 
-**지금 상태(2026-12-23):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
+**지금 상태(2026-12-24):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. 이 도구들을 이미지 하나로 묶었고, 그 이미지에서 합성 음성으로 학습과 합성이 도는 것을 CPU로 확인했다. **GPU 학습과 사람 목소리의 음질은 아직 확인하지 않았다**([확인한 범위](docs/docker.md#5-확인한-범위)). 첫 할 일은 아래 1번이다.
 
 ## 한 번에 쓰기
 
@@ -30,7 +30,7 @@ docker compose logs tts
 | [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
 | [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
 | [`eval-ui/`](eval-ui/README.md) | 블라인드 튜링(2AFC)·MUSHRA 주관 평가 UI와 평가 세트 매니페스트 준비 스크립트 |
-| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, JSON Schema 동적 옵션 콘솔(`engine-console.html`) |
+| [`studio/`](studio/README.md) | 통합 화면(`app.html`, 위의 [한 번에 쓰기](#한-번에-쓰기))과, 이미지를 쓰지 않고 단계를 직접 밟을 때 여는 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, JSON Schema 동적 옵션 콘솔(`engine-console.html`) |
 | [`engines/`](docs/architecture-boundaries.md) · [`controller/`](docs/architecture-boundaries.md) | 3계층 경계: 서드파티 TTS 래퍼(`engines/`), JSON Schema 동적 옵션 계약, 얇은 HTTP 컨트롤러(`controller/`). 설계는 [`docs/architecture-boundaries.md`](docs/architecture-boundaries.md) |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |

@@ -512,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def host(self) -> str:
-        return self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+        return re.sub(r":\d*$", "", self.headers.get("Host", "")).lower()
 
     def do_GET(self) -> None:
         if urlsplit(self.path).path == "/healthz":
