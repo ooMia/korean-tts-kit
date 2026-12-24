@@ -1044,6 +1044,7 @@ function buildManifestRow(input) {
       el.filenamePreview.textContent = '대본을 불러오면 자동 생성됩니다.';
       el.takeHint.textContent = '';
       refreshControlStates();
+      notifyPrompt();
       return;
     }
     el.promptCounter.textContent = '문장 ' + (state.promptIndex + 1) + ' / ' + state.prompts.length;
@@ -1060,6 +1061,12 @@ function buildManifestRow(input) {
     el.filenamePreview.textContent = filename;
     el.takeHint.textContent = 'take ' + String(nextTake).padStart(2, '0') + ' · 파일명은 자동으로 정해지며 take는 겹치지 않습니다.';
     refreshControlStates();
+    notifyPrompt();
+  }
+
+  /** 지금 문장이 바뀌면 연결 스크립트(통합 화면)에 알린다. 혼자 열었으면 듣는 이가 없다. */
+  function notifyPrompt() {
+    document.dispatchEvent(new CustomEvent('recorder:prompt', { detail: { prompt: currentPrompt(), index: state.promptIndex, total: state.prompts.length } }));
   }
 
   function renderPromptList() {
@@ -1682,6 +1689,11 @@ function buildManifestRow(input) {
       if (activeRecording) return;
       loadPromptsFromText(event.detail.text, 'prompts.jsonl', event.detail.label);
       selectPrompt(event.detail.index || 0);
+    });
+
+    document.addEventListener('recorder:select', function (event) {
+      if (activeRecording) return;
+      if (event.detail && typeof event.detail.index === 'number') selectPrompt(event.detail.index);
     });
 
     el.prevPromptBtn.addEventListener('click', function () {

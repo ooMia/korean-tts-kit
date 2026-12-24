@@ -534,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
         studio, path = self.gateway.studio, urlsplit(self.path).path
         if not studio or self.host not in studio_api.LOOPBACK:
             return False
+        if any(self.headers.get(name) for name in studio_api.VIA_PROXY_HEADERS):
+            return False  # 터널·프록시를 거친 요청은 Host 를 바꿔 보내도 화면을 열지 않는다
         self.unread = int(self.headers.get("Content-Length", "0")) if self.headers.get("Content-Length", "0").isdecimal() else 0
         try:
             reply = studio_api.page(path) if method == "GET" else None

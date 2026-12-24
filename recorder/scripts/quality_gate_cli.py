@@ -88,7 +88,7 @@ def read_wav(path: Path) -> tuple[list[float], int, int]:
             if channels < 1 or rate <= 0:
                 raise ValueError(f"WAV 헤더가 올바르지 않다: {path}")
             raw = wav.readframes(nframes)
-    except (wave.Error, OSError) as exc:
+    except (wave.Error, OSError, EOFError) as exc:  # EOFError: 내용이 없거나 헤더보다 짧은 파일
         raise ValueError(f"WAV 를 읽지 못했다: {path} ({exc})") from exc
 
     total = len(raw) // 2

@@ -52,7 +52,7 @@
     <section>
       <h2>1. 녹음</h2>
       <div class="line"><div><strong>참조 음성</strong> <span id="refCount"></span><div class="muted">합성할 때 목소리의 기준이 됩니다.</div></div><a class="button" href="/recorder/?set=ref">녹음하기</a></div>
-      <div class="line"><div><strong>평가 문장</strong> <span id="evalCount"></span><div class="muted">새 모델이 나아졌는지 비교할 때만 쓰고 학습에는 넣지 않습니다.</div></div><a class="button" href="/recorder/?set=eval">녹음하기</a></div>
+      <div class="line"><div><strong>평가 문장</strong> <span id="evalCount"></span><div class="muted">학습 데이터에는 넣지 않지만, 학습한 모델의 자동 평가와 청취 비교에 쓰이므로 학습 전에 30개를 모두 녹음해야 합니다.</div></div><a class="button" href="/recorder/?set=eval">녹음하기</a></div>
       <div class="line"><div><strong>학습 문장</strong> <span id="trainCount"></span><div class="muted" id="trainHint"></div></div><a class="button" href="/recorder/?set=train">녹음하기</a></div>
     </section>
 
@@ -88,6 +88,7 @@
   const $ = function (id) { return document.getElementById(id); };
   const KIND = { train: '학습', evaluate: '자동 평가' };
   let shown = '';
+  let speaking = ''; // 마지막 합성 안내·결과. 3초마다 다시 그려도 지우지 않는다
 
   function say(text, failed) {
     $('message').hidden = !text;
@@ -181,7 +182,7 @@
     const states = { ok: '합성할 수 있습니다.', loading: '모델을 올리는 중입니다.', paused: '학습이나 평가 때문에 합성을 쉬고 있습니다.' };
     $('serving').textContent = '지금 쓰는 모델: ' + data.serving.prod + ' · ' + (states[health.status] || '');
     $('speakBtn').disabled = health.status !== 'ok' || !data.recordings.ref.done;
-    $('speakNote').textContent = data.recordings.ref.done ? '' : '참조 음성을 녹음하면 학습하기 전에도 들어 볼 수 있습니다.';
+    $('speakNote').textContent = data.recordings.ref.done ? speaking : '참조 음성을 녹음하면 학습하기 전에도 들어 볼 수 있습니다.';
   }
 
   async function refresh() {
@@ -207,7 +208,8 @@
   $('rollbackBtn').addEventListener('click', function () { act($('rollbackBtn'), '/api/rollback', '되돌렸습니다.'); });
   $('speakForm').addEventListener('submit', async function (event) {
     event.preventDefault();
-    $('speakNote').textContent = '읽는 중…';
+    speaking = '읽는 중…';
+    $('speakNote').textContent = speaking;
     try {
       const response = await studio.call('/v1/audio/speech', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -216,8 +218,9 @@
       $('player').src = URL.createObjectURL(await response.blob());
       $('player').hidden = false;
       $('player').play().catch(function () {});
-      $('speakNote').textContent = '읽은 모델: ' + response.headers.get('X-TTS-Model');
-    } catch (error) { $('speakNote').textContent = error.message; }
+      speaking = '읽은 모델: ' + response.headers.get('X-TTS-Model');
+    } catch (error) { speaking = error.message; }
+    $('speakNote').textContent = speaking;
   });
   refresh();
   setInterval(refresh, 3000);
