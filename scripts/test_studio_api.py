@@ -216,11 +216,12 @@ class RecordingTests(StudioTest):
         takes = self.api("GET", "/api/prompts/eval")[1]["takes"][number]
         self.assertEqual([item["accepted"] for item in takes], [True, False])
         self.assertEqual(json.loads((self.studio.voice["human"] / "adopted.json").read_text(encoding="utf-8")), {number: f"read_{number}_take01.wav"})
-        # 새로 녹음하면 이전 선택이 풀리고 새 take 가 반영된다
+        # 새로 녹음하면, 이름이 뒤에 오는 파일을 직접 넣어 두었어도 새 take 가 반영된다
+        (self.studio.voice["human"] / f"zz_{number}.wav").write_bytes(first)
         self.assertEqual(self.record("eval", sentence, self.wav(3))[0], 200)
         takes = self.api("GET", "/api/prompts/eval")[1]["takes"][number]
-        self.assertEqual([item["take"] for item in takes], [1, 2, 3])
-        self.assertEqual([item["accepted"] for item in takes], [False, False, True])
+        self.assertEqual([item["filename"] for item in takes if item["accepted"]], [f"read_{number}_take03.wav"])
+        self.assertEqual(json.loads((self.studio.voice["human"] / "adopted.json").read_text(encoding="utf-8")), {number: f"read_{number}_take03.wav"})
         self.assertEqual(self.ask("GET", f"/api/takes/eval/{number}/99.wav", Host="localhost")[0], 404)
 
     def test_long_evaluation_sentences_are_kept(self) -> None:
@@ -337,6 +338,18 @@ class AccessTests(StudioTest):
         self.assertIn("recorder:select", recorder)
         # 화면에 남긴 대본 목록은 서버 상태 배지를 그린다
         self.assertNotIn("state.takes", script)
+
+    def test_connected_recorder_saves_fresh_take_and_stops_playback(self) -> None:
+        script = (ROOT / "studio" / "connect-recorder.js").read_text(encoding="utf-8")
+        # 버튼으로 녹음을 멈춘 뒤 Enter 를 누르면 다시 녹음하지 않고 저장한다
+        self.assertIn("document.activeElement === $('recordBtn')", script)
+        self.assertIn("const justRecorded =", script)
+        self.assertIn("if (!justRecorded &&", script)
+        # 녹음을 시작하면 앞선 take 재생을 멈추고, 녹음 중에는 틀지 않는다
+        self.assertIn("classList.contains('recording')", script)
+        self.assertIn("['recordBtn', 'rerecordBtn']", script)
+        self.assertIn("player.pause(); }, true)", script)
+        self.assertIn("if (recording()) throw new Error", script)
 
     def test_studio_page_keeps_the_last_speak_note(self) -> None:
         # 3초마다 다시 그려도 방금 합성 결과·오류 문구를 지우지 않는다
