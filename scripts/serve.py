@@ -20,9 +20,27 @@ import registry  # pipeline/ 의 스크립트를 찾을 수 있게 하므로 먼
 import prepare_prompts
 import tts_gateway
 from engine import PRETRAINED
-from registry import ROOT, InputError, Project
+from registry import ROOT, InputError, Project, Rejected
 
 SENTENCES = ROOT / "research" / "data" / "zeroth_unique_sentences.tsv"
+
+
+def ensure_base(project: Project) -> None:
+    """사전학습 모델 base 를 한 번만 등록한다(멱등).
+
+    base 등록 뒤 change_state 전에 끊겨도 다음 기동이 이어서 prod 에 붙일 수 있도록,
+    폴더가 이미 있으면 다시 등록하지 않는다(L1).
+    """
+    base = project.model("base")
+    if base.exists():
+        return
+    print("사전학습 모델을 등록한다. 처음 한 번만 한다.", flush=True)
+    weights = (project.sovits_root / PRETRAINED / name for name in ("s1v3.ckpt", "v2Pro/s2Gv2ProPlus.pth"))
+    try:
+        registry.register(project, "base", *weights, config={"source": "GPT-SoVITS 사전학습 모델"})
+    except Rejected:
+        if not base.exists():  # 동시에 다른 기동이 먼저 등록한 경우가 아니면 실패다
+            raise
 
 
 def prepare(project: Project) -> None:
@@ -33,10 +51,7 @@ def prepare(project: Project) -> None:
             raise InputError(f"학습용 대본을 만들지 못했다: {folder}")
     if registry.load_state(project)["prod"]:
         return
-    if not project.model("base").exists():
-        print("사전학습 모델을 등록한다. 처음 한 번만 한다.", flush=True)
-        weights = (project.sovits_root / PRETRAINED / name for name in ("s1v3.ckpt", "v2Pro/s2Gv2ProPlus.pth"))
-        registry.register(project, "base", *weights, config={"source": "GPT-SoVITS 사전학습 모델"})
+    ensure_base(project)
     registry.change_state(project, "bootstrapped", lambda state: {"prod": state["prod"] or "base"})
 
 

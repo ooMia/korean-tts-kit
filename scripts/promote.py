@@ -247,28 +247,47 @@ def approve(project: Project, args: argparse.Namespace) -> None:
 # --- 보기 ----------------------------------------------------------------------------------
 
 
-def status(project: Project, args: argparse.Namespace) -> None:
-    print(describe(registry.load_state(project)))
+def summarize_requests(project: Project) -> dict[str, dict]:
+    """data/gateway/requests.jsonl 집계: 모델별 요청 수·실패 수·p95(초).
+
+    promote.py status 와 GET /api/serving 이 함께 쓴다."""
     seen: dict[str, list[dict]] = {}
     if project.request_log.exists():
         for line in project.request_log.read_text(encoding="utf-8").splitlines():
-            entry = json.loads(line)
-            seen.setdefault(entry["model"], []).append(entry)
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get("model"), str):
+                seen.setdefault(entry["model"], []).append(entry)
+    summary: dict[str, dict] = {}
+    for model, requests in seen.items():
+        answered = [r["elapsed_sec"] for r in requests if r.get("ok")]
+        summary[model] = {
+            "count": len(requests),
+            "failed": len(requests) - len(answered),
+            "p95_sec": round(p95(answered), 3) if answered else None,
+        }
+    return summary
+
+
+def status(project: Project, args: argparse.Namespace) -> None:
+    print(describe(registry.load_state(project)))
+    summary = summarize_requests(project)
     print("\n| 모델 | 상태 | 데이터 | 자동 평가 | 승인 | 요청 | 실패 | p95 |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for model in registry.manifests(project):
         gate = model["eval_summary"].get("gate")
-        requests = seen.get(model["model_id"], [])
-        answered = [r["elapsed_sec"] for r in requests if r["ok"]]
+        requests = summary.get(model["model_id"], {"count": 0, "failed": 0, "p95_sec": None})
         cells = [
             model["model_id"],
             model["status"],
             model["dataset_version"] or "-",
             "-" if not gate else "통과" if gate["passed"] else "탈락",
             "있음" if model["eval_summary"].get("listening") else "-",
-            str(len(requests)),
-            str(len(requests) - len(answered)),
-            f"{p95(answered):.1f}초" if answered else "-",
+            str(requests["count"]),
+            str(requests["failed"]),
+            f"{requests['p95_sec']:.1f}초" if requests["p95_sec"] is not None else "-",
         ]
         print("| " + " | ".join(cells) + " |")
     print("\n최근 기록")

@@ -2,7 +2,7 @@
 
 한국어 문장을 넣으면 **내 목소리로 읽은 음성**이 나오고, 그 품질을 같은 문장으로 다시 잴 수 있게 하는 프로젝트다.
 
-**지금 상태(2026-12-23):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. **음성은 아직 한 번도 합성하지 않았다.** 첫 할 일은 아래 1번이다.
+**지금 상태(2026-12-25):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. GPU 없는 Linux에서 가짜 엔진과 합성 음성(eSpeak NG)으로 녹음부터 합성까지 돌려 봤고, **실제 GPU·사람 목소리 품질은 아직 확인하지 않았다**(확인 범위는 [`docs/docker.md`](docs/docker.md) 5절). 첫 할 일은 아래 1번이다.
 
 ## 한 번에 쓰기
 
@@ -14,6 +14,8 @@ docker compose logs tts
 ```
 
 연 주소에서 1. 참조 음성과 2. 평가 문장 30개·학습 문장을 녹음하고 → 2. 학습 시작 → 3. 듣고 승인 → 4. 말하기로 이어진다. 녹음 화면은 지금 읽을 문장을 녹음 버튼 위에 크게 보여 주고, 방금 녹음을 바로 들려주며, 저장하면 다음 문장으로 넘어간다(키보드 `Space` 녹음, `Enter` 저장하고 다음 문장). 처음에는 참조 음성만 녹음해도 4. 말하기에서 사전학습 모델(`base`) 소리를 들어 볼 수 있다.
+
+상단의 **`간편 모드 | 심화 워크벤치`** 로 두 화면을 오간다. 간편 모드(`/`)는 위의 녹음→학습→승인→말하기 동선 그대로이고, 심화 워크벤치(`/workbench/`)에는 같은 `9880` 포트에서 **Engine Console** 탭(엔진 헬스·JSON Schema 동적 옵션·프리셋·`/v1/synthesize` 미리듣기)이 먼저 열린다. 나머지 세 탭(`Voice Spec & QC`, `Training & Experiments`, `Eval & Canary`)은 Phase 2에서 열린다.
 
 ## 다음 할 일
 
@@ -30,8 +32,8 @@ docker compose logs tts
 | [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
 | [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
 | [`eval-ui/`](eval-ui/README.md) | 블라인드 튜링(2AFC)·MUSHRA 주관 평가 UI와 평가 세트 매니페스트 준비 스크립트 |
-| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, JSON Schema 동적 옵션 콘솔(`engine-console.html`) |
-| [`engines/`](docs/architecture-boundaries.md) · [`controller/`](docs/architecture-boundaries.md) | 3계층 경계: 서드파티 TTS 래퍼(`engines/`), JSON Schema 동적 옵션 계약, 얇은 HTTP 컨트롤러(`controller/`). 설계는 [`docs/architecture-boundaries.md`](docs/architecture-boundaries.md) |
+| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, 심화 워크벤치(`workbench.html`, Engine Console)와 UI 상태(`ui-state.js`)·스키마(`schema/`) |
+| [`engines/`](docs/architecture-boundaries.md) · [`controller/`](docs/architecture-boundaries.md) | 3계층 경계: 서드파티 TTS 래퍼(`engines/`), JSON Schema 동적 옵션 계약, 얇은 HTTP 컨트롤러(`controller/`). 통합 서버(`9880`)는 컨트롤러의 핵심 함수를 같은 프로세스에 임베드한다. 설계는 [`docs/architecture-boundaries.md`](docs/architecture-boundaries.md) |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |
 | [`scripts/`](docs/canary-mlops.md) | 녹음이 쌓이면 다시 학습하고, 통과한 모델만 카나리로 내보내고, 한 줄로 되돌린다 |

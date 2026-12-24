@@ -3,7 +3,7 @@
 
 tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하지는 않는다.
 
-  GET  /                                통합 화면. /recorder/ 와 /eval/ 은 기존 화면에 연결 스크립트를 붙인 것이다
+  GET  /                                간편 모드. /workbench/ 는 심화 워크벤치, /recorder/ 와 /eval/ 은 기존 화면에 연결 스크립트를 붙인 것이다
   GET  /api/studio                      무엇이 준비됐고, 무엇이 돌고 있고, 어떤 모델이 있는지
   GET  /api/prompts/<ref|eval|train>    읽을 문장과 이미 저장한 문장
   POST /api/recordings/<종류>/<번호>     WAV 본문을 저장한다. 같은 문장을 다시 보내면 새 녹음이 대신한다
@@ -11,9 +11,14 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
   POST /api/stop                        돌고 있는 작업을 멈춘다
   GET  /api/listening/<모델>            청취 평가 세트의 매니페스트와 소리 목록
   POST /api/models/<모델>/evaluate      자동 평가만 다시 한다(gate_check.py)
-  POST /api/models/<모델>/approve       eval-ui 결과로 승인한다
+  POST /api/models/<모델>/approve       eval-ui 결과로 승인한다(검증 뒤에만 eval_results.json 을 바꿔 끼운다)
   POST /api/models/<모델>/promote       승인된 모델을 서비스에 쓴다
   POST /api/rollback                    직전 모델로 되돌린다
+  GET  /api/engines/presets             엔진별 옵션 프리셋 (data/studio/engine-presets.json)
+  POST /api/engines/presets             옵션을 그 엔진 options_schema 로 검증해 저장한다
+  GET  /api/serving                     서빙 상태·최근 이벤트·모델별 요청 통계
+
+- /api/engines · /api/engines/health · /v1/synthesize 는 controller/ 핵심을 임베드한 tts_gateway 쪽에서 답한다.
 
 - 이 PC 의 주소(localhost)로 온 요청에만 답한다. 터널로 게이트웨이를 밖에 열어도 녹음과 학습은 열리지 않는다.
 - 명령은 정해진 것만 실행하고, 요청에서 온 글을 명령에 넣지 않는다. 모델 이름은 형식과 등록 여부를 확인한다.
@@ -37,20 +42,29 @@ from urllib.parse import unquote
 import engine
 import promote
 import registry
+from engines.base import EngineInputError
 from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
 from prepare_prompts import is_rejected_take, load_records, wav_info, write_atomic
 from quality_gate_cli import analyze_wav
 from registry import ROOT, SCRIPTS, Project, Stop
 
-LOOPBACK = ("localhost", "127.0.0.1", "[::1]")
+# 이 PC 의 주소(localhost). ::1 은 Host 헤더를 hostname 으로 정규화한 IPv6 주소다(L6).
+LOOPBACK = ("localhost", "127.0.0.1", "::1", "[::1]")
 # 터널·프록시를 거친 요청에 붙는 헤더. 터널이 Host 를 localhost 로 바꿔 보내더라도 통합 화면은 열지 않는다.
 VIA_PROXY_HEADERS = ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "Forwarded")
 PAGES = {
-    "/": ("studio/app.html", None),
-    "/recorder/": ("recorder/recorder/index.html", "connect-recorder.js"),
-    "/eval/": ("eval-ui/index.html", "connect-eval.js"),
+    # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
+    "/": ("studio/app.html", ()),
+    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "workbench.js")),
+    "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
+    "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
 }
-SHARED = {f"/studio/{name}": f"studio/{name}" for name in ("session.js", "connect-recorder.js", "connect-eval.js")}
+SHARED = {
+    f"/studio/{name}": f"studio/{name}"
+    for name in (
+        "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "engine-console.js", "workbench.js",
+    )
+}
 REFERENCE = {
     "prompt_id": "ref",
     "text": "안녕하세요. 오늘은 조용한 방에서 평소 말하는 속도로 또박또박 글을 읽고 있습니다.",
@@ -60,14 +74,21 @@ MIN_TRAIN = 10  # 이보다 적으면 검증용을 떼고 남는 것이 너무 �
 MAX_AUDIO = 16 * 1024 * 1024
 MAX_JSON = 4 * 1024 * 1024
 LOG_LINES = 40
+ERROR_CODES = {
+    400: "bad_request", 401: "unauthorized", 404: "not_found", 405: "method_not_allowed",
+    409: "conflict", 411: "content_length_required", 413: "payload_too_large",
+    422: "unprocessable", 503: "unavailable",
+}
 
 
 class Problem(Exception):
     """요청을 들어줄 수 없다. status 는 HTTP 상태 코드다."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, code: str | None = None, details: list[str] | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code or ERROR_CODES.get(status, "error")
+        self.details = list(details) if details else []
 
 
 class Reply(NamedTuple):
@@ -83,13 +104,23 @@ def page(path: str) -> Reply | None:
         return Reply((ROOT / SHARED[path]).read_bytes(), "text/javascript; charset=utf-8")
     if path not in PAGES:
         return None
-    file, script = PAGES[path]
+    file, scripts = PAGES[path]
     html = (ROOT / file).read_text(encoding="utf-8")
-    if script:
-        tags = "".join(f'<script src="/studio/{name}"></script>\n' for name in ("session.js", script))
+    if scripts:
+        tags = "".join(f'<script src="/studio/{name}"></script>\n' for name in scripts)
         before, _, after = html.rpartition("</body>")
         html = f"{before}{tags}</body>{after}"
     return Reply(html.encode(), "text/html; charset=utf-8")
+
+
+def quality_gate_summary(report: dict) -> dict:
+    """recording-row.schema.json v1 의 quality_gate: 판정·5항목 검사·사유·임계값 요약."""
+    return {
+        "verdict": report.get("status", "pass"),
+        "checks": report.get("checks", []),
+        "reasons": report.get("reasons", []),
+        "params": report.get("limits", {}),
+    }
 
 
 class Work:
@@ -150,6 +181,9 @@ class Studio:
         self.voice = {key: project.root / path for key, path in project.config["voice"].items()}
         self.work: Work | None = None
         self.busy = threading.Lock()  # 작업을 시작하거나 녹음을 저장하는 동안
+        # 9880 게이트웨이가 임베드 컨트롤러를 붙일 자리.
+        # tts_gateway.Gateway 가 self.controller = Controller(...) 로 채운다.
+        self.controller = None
 
     def close(self) -> None:
         if self.running:
@@ -179,6 +213,9 @@ class Studio:
             ("POST", r"/api/models/([\w.-]+)/approve", lambda model: Reply(self.approve(model, read(MAX_JSON)))),
             ("POST", r"/api/models/([\w.-]+)/promote", lambda model: Reply(self.promote(model))),
             ("POST", r"/api/rollback", lambda: Reply({"message": self._promote("rollback")})),
+            ("GET", r"/api/engines/presets", lambda: Reply(self.presets())),
+            ("POST", r"/api/engines/presets", lambda: Reply(self.save_preset(read(MAX_JSON)))),
+            ("GET", r"/api/serving", lambda: Reply(self.serving())),
         )
         found = [(verb, match, action) for verb, pattern, action in routes if (match := re.fullmatch(pattern, path))]
         for verb, match, action in found:
@@ -204,7 +241,25 @@ class Studio:
     def _rows(self) -> list[dict]:
         path = self.inbox / "recordings.jsonl"
         lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        return [json.loads(line) for line in lines]
+        return [json.loads(line) for line in lines if line.strip()]
+
+    def _train_row_pairs(self) -> list[tuple[Path, dict]]:
+        """data/inbox/*/recordings.jsonl 의 모든 행(L4 공용 기준). 읽지 못하는 파일은 건너뛴다."""
+        pairs: list[tuple[Path, dict]] = []
+        for path in sorted((self.project.data / "inbox").glob("*/recordings.jsonl")):
+            try:
+                rows = load_records(path)
+            except (OSError, ValueError):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and row.get("prompt_id"):
+                    pairs.append((path, row))
+        return pairs
+
+    def _imported_rows(self) -> list[tuple[Path, dict]]:
+        """inbox/studio 밖에서 가져온 녹음 행. 읽기 전용으로 표시하고 take 편집은 하지 않는다."""
+        main = self.inbox / "recordings.jsonl"
+        return [(path, row) for path, row in self._train_row_pairs() if path != main]
 
     def _recorded(self, kind: str) -> list[str]:
         if kind == "ref":
@@ -217,7 +272,12 @@ class Studio:
             ids = list(load_sentences(DEFAULT_SENTENCES))
             found = match_wavs(self.voice["human"], ids)
             return [number for number in ids if number in found]
-        return [row["prompt_id"] for row in self._rows() if not is_rejected_take(row)]
+        ids = [row["prompt_id"] for row in self._rows() if not is_rejected_take(row)]
+        for _path, row in self._imported_rows():
+            number = row.get("prompt_id")
+            if number and not is_rejected_take(row) and number not in ids:
+                ids.append(number)
+        return ids
 
     def prompts(self, kind: str) -> dict:
         keep = ("prompt_id", "text", "license", "check")
@@ -241,9 +301,21 @@ class Studio:
                     "accepted": not is_rejected_take(row),
                     "created_at": row.get("created_at") or "",
                     "duration_sec": row.get("duration_sec"),
+                    "read_only": False,
+                })
+            for path, row in self._imported_rows():
+                number = row.get("prompt_id")
+                out.setdefault(number, []).append({
+                    "take": int(row.get("take") or 1),
+                    "filename": row.get("filename") or row.get("audio") or "",
+                    "accepted": not is_rejected_take(row),
+                    "created_at": row.get("created_at") or "",
+                    "duration_sec": row.get("duration_sec"),
+                    "read_only": True,
+                    "source": path.parent.name,
                 })
             for items in out.values():
-                items.sort(key=lambda item: item["take"])
+                items.sort(key=lambda item: (item["read_only"], item["take"]))
             return out
         if kind == "eval":
             ids = list(load_sentences(DEFAULT_SENTENCES))
@@ -282,7 +354,7 @@ class Studio:
         if unquote(shown) != prompt["text"]:
             raise Problem(409, "화면의 문장이 서버의 대본과 다르다. 화면을 새로 고친 뒤 다시 녹음한다.")
         with self.busy:
-            if kind != "train" and self.running:
+            if self.running:  # 학습·평가 중에는 train 포함 모든 녹음 저장을 막는다(L2)
                 raise Problem(409, "학습이나 평가에 쓰고 있는 녹음이다. 작업이 끝난 뒤에 바꾼다.")
             folder = {"ref": self.voice["ref_audio"].parent, "eval": self.voice["human"], "train": self.inbox}[kind]
             folder.mkdir(parents=True, exist_ok=True)
@@ -291,13 +363,16 @@ class Studio:
             try:
                 with os.fdopen(handle, "wb") as file:
                     file.write(wav)
-                self._inspect(kind, path)
-                saved = getattr(self, f"_keep_{kind}")(prompt, path)
+                report = self._inspect(kind, path)
+                if kind == "train":
+                    saved = self._keep_train(prompt, path, report)
+                else:
+                    saved = getattr(self, f"_keep_{kind}")(prompt, path)
             finally:
                 path.unlink(missing_ok=True)
         return {"saved": saved.relative_to(self.project.root).as_posix(), "recorded": self._recorded(kind)}
 
-    def _inspect(self, kind: str, path: Path) -> None:
+    def _inspect(self, kind: str, path: Path) -> dict:
         """브라우저가 통과시켰어도 다시 검사한다. 평가 문장은 길어서 길이를 따지지 않는다."""
         try:
             report = analyze_wav(path)
@@ -309,6 +384,7 @@ class Studio:
             failed = ["참조 음성은 3–10초여야 한다"]
         if failed:
             raise Problem(422, "다시 녹음한다. " + "; ".join(failed))
+        return report
 
     def _keep_ref(self, prompt: dict, path: Path) -> Path:
         os.replace(path, self.voice["ref_audio"])
@@ -327,8 +403,11 @@ class Studio:
             self._save_adopted_eval(adopted)
         return target
 
-    def _keep_train(self, prompt: dict, path: Path) -> Path:
-        """새 녹음을 적고, 같은 문장의 앞선 녹음은 다음 스냅샷부터 뺀다. 소리 파일은 지우지 않는다."""
+    def _keep_train(self, prompt: dict, path: Path, report: dict | None = None) -> Path:
+        """새 녹음을 적고, 같은 문장의 앞선 녹음은 다음 스냅샷부터 뺀다. 소리 파일은 지우지 않는다.
+
+        recording-row.schema.json v1(N1): channels · quality_gate · sha256 을 함께 적는다.
+        """
         rows, digest = self._rows(), registry.sha256(path)
         same = [row for row in rows if row["prompt_id"] == prompt["prompt_id"]]
         if same and same[-1]["sha256"] == digest:
@@ -338,12 +417,15 @@ class Studio:
         dropped = [row["sha256"] for row in same if not is_rejected_take(row)]
         for row in same:
             row.update(status="rejected", accepted=False)
+        if report is None:
+            report = analyze_wav(path)
         seconds, rate = wav_info(path)
         rows.append({
             "created_at": registry.now(), "prompt_id": prompt["prompt_id"], "purpose": "read", "take": take,
             "filename": target.name, "audio": target.name, "text": prompt["text"], "speaker": SPEAKER, "language": "ko",
-            "duration_sec": round(seconds, 3), "sample_rate": rate, "license": prompt["license"], "sha256": digest,
-            "status": "accepted", "accepted": True,
+            "duration_sec": round(seconds, 3), "sample_rate": rate, "channels": int(report.get("channels") or 1),
+            "license": prompt["license"], "status": "accepted", "accepted": True,
+            "quality_gate": quality_gate_summary(report), "sha256": digest,
         })
         os.replace(path, target)
         write_atomic(self.inbox / "recordings.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
@@ -427,11 +509,8 @@ class Studio:
             found.append("참조 음성 1개")
         if left := len(load_sentences(DEFAULT_SENTENCES)) - len(self._recorded("eval")):
             found.append(f"평가 문장 {left}개")
-        # 녹음기에서 내려받아 직접 넣어 둔 폴더도 센다
-        count = sum(
-            not is_rejected_take(row)
-            for path in (self.project.data / "inbox").glob("*/recordings.jsonl") for row in load_records(path)
-        )
+        # 녹음기에서 내려받아 직접 넣어 둔 폴더도 센다(status.done 과 같은 기준, L4)
+        count = sum(not is_rejected_take(row) for _path, row in self._train_row_pairs())
         if count < MIN_TRAIN:
             found.append(f"학습 문장 {MIN_TRAIN - count}개")
         return found
@@ -478,8 +557,18 @@ class Studio:
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
         return self._start("train", self._command("intake.py"), self._command("retrain_job.py", "--pause-gateway"))
 
+    def _model(self, model: str) -> Path:
+        """등록된 모델 폴더. 없거나 형식이 틀린 모델 id 는 404 다(L5)."""
+        try:
+            folder = self.project.model(model)
+        except registry.InputError as exc:
+            raise Problem(404, f"등록되지 않은 모델이다: {model}", code="not_found") from exc
+        if not (folder / "manifest.json").is_file():
+            raise Problem(404, f"등록되지 않은 모델이다: {model}", code="not_found")
+        return folder
+
     def evaluate(self, model: str) -> dict:
-        registry.load_manifest(self.project, model)
+        self._model(model)
         return self._start("evaluate", self._command("gate_check.py", model, "--pause-gateway"))
 
     def stop(self) -> dict:
@@ -491,6 +580,7 @@ class Studio:
     # --- 듣고 바꾸기 ---
 
     def _gate_folder(self, model: str) -> Path:
+        self._model(model)
         gate = registry.load_manifest(self.project, model)["eval_summary"].get("gate")
         folder = self.project.root / gate["folder"] if gate and gate["passed"] else None
         if not folder or not (folder / "eval_manifest.json").is_file():
@@ -519,13 +609,29 @@ class Studio:
         return result.stdout.strip()
 
     def approve(self, model: str, results: bytes) -> dict:
+        """청취 결과를 검증하고 승인한 뒤에만 eval_results.json 을 바꿔 끼운다(L3)."""
         folder = self._gate_folder(model)
+        try:
+            text = results.decode("utf-8-sig")
+            data = json.loads(text)
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise Problem(422, f"승인 결과 JSON 을 읽을 수 없다: {type(exc).__name__}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise Problem(422, "승인 결과는 JSON 객체여야 한다.")
         path = folder / "eval_results.json"
-        write_atomic(path, results.decode("utf-8", errors="replace"))
-        return {"message": self._promote("approve", model, "--results", str(path))}
+        part = folder / "eval_results.json.part"
+        write_atomic(part, text if text.endswith("\n") else text + "\n")
+        try:
+            message = self._promote("approve", model, "--results", str(part))
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        os.replace(part, path)  # 검증·승인이 끝난 뒤에만 정본을 바꾼다
+        return {"message": message}
 
     def promote(self, model: str) -> dict:
         """승인을 먼저 확인하므로, 카나리는 승격 규칙을 지키려고 잠깐만 거친다."""
+        self._model(model)
         state = registry.load_state(self.project)
         promote.require(self.project, model, state["prod"], "gate", "listening")
         said = []
@@ -533,3 +639,55 @@ class Studio:
             said.append(self._promote("canary", model, "--weight", "10"))
         said.append(self._promote("promote", model))
         return {"message": "\n".join(said)}
+
+    # --- 심화 워크벤치 (Phase 1: 프리셋·서빙 상태) ---
+
+    def presets(self) -> dict:
+        path = self.project.data / "studio" / "engine-presets.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return {"presets": data if isinstance(data, dict) else {}}
+
+    def save_preset(self, body: bytes) -> dict:
+        """엔진 옵션 초안을 그 엔진의 options_schema 로 검증해 data/studio/engine-presets.json 에 둔다."""
+        try:
+            fields = json.loads(body.decode("utf-8-sig"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise Problem(422, f"본문이 JSON 이 아니다: {exc}") from exc
+        if not isinstance(fields, dict):
+            raise Problem(422, "본문은 JSON 객체여야 한다.")
+        unknown = sorted(set(fields) - {"engine_id", "options"})
+        if unknown:
+            raise Problem(422, f"알 수 없는 요청 항목이다: {', '.join(unknown)}")
+        engine_id, options = fields.get("engine_id"), fields.get("options", {})
+        if not isinstance(engine_id, str) or not engine_id:
+            raise Problem(422, "engine_id 는 비어 있지 않은 문자열이어야 한다.")
+        if not isinstance(options, dict):
+            raise Problem(422, "options 는 JSON 객체여야 한다.")
+        engine_obj = self.controller.registry.find(engine_id) if self.controller is not None else None
+        if engine_obj is None:
+            raise Problem(404, f"등록되지 않은 엔진이다: {engine_id}", code="engine_not_found")
+        try:
+            validated = engine_obj.validate_options(options)
+        except EngineInputError as exc:
+            raise Problem(422, str(exc), details=getattr(exc, "details", None)) from exc
+        with self.busy:
+            presets = self.presets()["presets"]
+            presets[engine_id] = validated
+            path = self.project.data / "studio" / "engine-presets.json"
+            write_atomic(path, json.dumps(presets, ensure_ascii=False, indent=1) + "\n")
+        return {"engine_id": engine_id, "options": validated, "saved": True}
+
+    def serving(self) -> dict:
+        state = registry.load_state(self.project)
+        return {
+            "serving": {
+                key: state[key]
+                for key in ("prod", "previous_prod", "canary", "canary_weight", "force_target", "revision")
+            },
+            "events": registry.events(self.project)[-10:],
+            "requests": promote.summarize_requests(self.project),
+            "work": self.work.report() if self.work else None,
+        }

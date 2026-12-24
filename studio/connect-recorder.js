@@ -31,6 +31,11 @@
   let current = null; // 지금 화면에 있는 문장
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (error) { saved = {}; }
+  if (typeof uiState !== 'undefined') { // Phase 1: korean-tts-kit-ui-v1 에서도 읽는다(예전 키 호환 포함)
+    const shared = uiState.sentence(kind);
+    if (shared && shared.prompt_id) saved = { prompt_id: shared.prompt_id, filter: !!shared.filter };
+    else if (shared && shared.filter) saved.filter = true;
+  }
   let filter = !!saved.filter; // 미완료 문장만 보기
 
   function say(message, failed) {
@@ -42,6 +47,7 @@
   function remember(promptId) {
     saved = { prompt_id: promptId || saved.prompt_id || '', filter: filter };
     try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (error) { /* 저장소를 못 쓰면 이 화면에서만 기억한다 */ }
+    if (typeof uiState !== 'undefined') uiState.rememberSentence(kind, saved.prompt_id, filter);
   }
 
   function doneCount() {
@@ -268,21 +274,24 @@
     }
     items.forEach(function (item) {
       const row = document.createElement('div');
-      row.className = 'studio-take' + (item.accepted ? ' adopted' : '');
+      row.className = 'studio-take' + (item.accepted && !item.read_only ? ' adopted' : '');
       const name = document.createElement('span');
       name.className = 'take-name';
       name.textContent = 'take #' + item.take;
       const badge = document.createElement('span');
-      badge.className = 'studio-badge ' + (item.accepted ? 'st-done' : 'st-none');
-      badge.textContent = item.accepted ? '★ 반영됨' : '미채택';
+      badge.className = 'studio-badge ' + (item.read_only ? 'st-none' : item.accepted ? 'st-done' : 'st-none');
+      badge.textContent = item.read_only ? '가져온 녹음' : item.accepted ? '★ 반영됨' : '미채택';
       const meta = document.createElement('span');
       meta.className = 'take-meta';
       const bits = [item.filename];
       if (item.duration_sec) bits.push(Number(item.duration_sec).toFixed(2) + '초');
       if (item.created_at) bits.push(String(item.created_at).replace('T', ' ').replace('Z', ''));
+      if (item.read_only) bits.push('읽기 전용' + (item.source ? ' · ' + item.source + ' 폴더' : ''));
       meta.textContent = bits.join(' · ');
       row.append(name, badge, meta);
-      if (kind !== 'ref') {
+      if (item.read_only) {
+        // 다른 폴더에서 가져온 녹음은 읽기 전용이다(테이크 반영·듣기는 inbox/studio 정본만)
+      } else if (kind !== 'ref') {
         const play = document.createElement('button');
         play.type = 'button';
         play.className = 'small';

@@ -2,16 +2,19 @@
 """GPT-SoVITS api_v2.py HTTP 래퍼 — 서드파티 지식 격리 경계.
 
 - 이 파일 밖의 코드(controller, studio)는 api_v2.py 의 필드 이름을 모른다.
+  api_v2.py 요청 본문(payload)을 만드는 곳은 이 파일의 `build_payload` 함수 하나뿐이다.
 - style 은 중립 필드다. 이 어댑터가 style -> <refs_dir>/<style>.wav (+ <style>.txt) 로 매핑한다.
 - api_v2.py 는 [반갑게] 같은 인라인 감정 태그를 지원하지 않는다(그대로 읽는다).
   감정·말투는 3–10초 참조 음성(ref_audio_path)과 그 대본(prompt_text)에서 전사되므로,
   입력 글의 대괄호 글자 태그를 거절하고 style 필드로 참조 음성을 고르게 한다.
-- 참조 음성 폴더 형식: refs/<style>.wav (3–10초 16-bit PCM WAV) + refs/<style>.txt (UTF-8 대본)
+- 참조 음성 폴더 형식: <refs_dir>/<style>.wav (3–10초 16-bit PCM WAV) + <style>.txt (UTF-8 대본)
+  기본 폴더는 data/eval 이고, 그 안의 ref.wav·ref.txt 가 기본 style "ref" 다(N2 해소).
 
 기존 scripts/engine.py 와의 관계:
   scripts/engine.py 는 api_v2.py 프로세스를 켜고 가중치를 바꾸고 GPU 를 잠그는 관리자다.
-  이 어댑터는 이미 켜진 api_v2.py(기본 http://127.0.0.1:9880)에 HTTP 로만 붙는다.
-  scripts/ 와 tts_gateway.py 는 그대로 두며 서로 중복하지 않는다.
+  이 어댑터는 이미 켜진 api_v2.py 에 HTTP 로만 붙는다.
+  9880 통합 게이트웨이 안에서는 HTTP 대신 `GatewayGSVEngine(gateway_adapter.py)` 이 같은 계약
+  (capabilities · options_schema · build_payload)을 그대로 쓴다.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from array import array
 from pathlib import Path
 from typing import Any
 
-from engines.base import EngineInputError, EngineUpstreamError, SynthesisRequest, TtsEngine
+from engines.base import EngineInputError, EngineReferenceError, EngineUpstreamError, SynthesisRequest, TtsEngine
 
 DEFAULT_API_BASE = "http://127.0.0.1:9880"
 DEFAULT_REF_STYLE = "default"
@@ -44,7 +47,8 @@ MAX_TEXT_LENGTH = 300
 # 목소리가 담긴 요청이 시스템 프록시로 나가지 않게 한다.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_REFS_DIR = REPO_ROOT / "data" / "refs"
+# 참조 음성은 한 곳(data/eval/ref.wav + ref.txt)에서만 온다(scripts/engine.py 의 reference() 와 같은 자리).
+DEFAULT_REFS_DIR = REPO_ROOT / "data" / "eval"
 
 
 def _wav_info(path: Path) -> tuple[float, int, int] | None:
@@ -60,33 +64,33 @@ def _wav_info(path: Path) -> tuple[float, int, int] | None:
 
 
 def resolve_reference(refs_dir: Path, style: str) -> tuple[Path, str]:
-    """style 을 refs/{style}.wav 와 대본 refs/{style}.txt 로 풀고 참조 음성을 검증한다."""
+    """style 을 <refs_dir>/{style}.wav 와 대본 {style}.txt 로 풀고 참조 음성을 검증한다."""
     if not style:
-        raise EngineInputError("스타일 이름이 비어 있다.")
+        raise EngineReferenceError("스타일 이름이 비어 있다.")
     if not STYLE_NAME.match(style):
-        raise EngineInputError(
+        raise EngineReferenceError(
             f"스타일 이름이 규칙에 맞지 않는다: '{style}'. 영문·숫자로 시작하고 영문·숫자·_·- 만 쓴다."
         )
     wav_path = refs_dir / f"{style}.wav"
     if not wav_path.is_file():
         available = ", ".join(list_styles(refs_dir)) or "(없음)"
-        raise EngineInputError(f"참조 음성이 없다: {wav_path}. 쓸 수 있는 스타일: {available}")
+        raise EngineReferenceError(f"참조 음성이 없다: {wav_path}. 쓸 수 있는 스타일: {available}")
     info = _wav_info(wav_path)
     if info is None:
-        raise EngineInputError(f"참조 음성을 WAV 로 읽을 수 없다: {wav_path}")
+        raise EngineReferenceError(f"참조 음성을 WAV 로 읽을 수 없다: {wav_path}")
     seconds, _channels, width = info
     if not MIN_REF_SEC <= seconds <= MAX_REF_SEC:
-        raise EngineInputError(
+        raise EngineReferenceError(
             f"참조 음성은 3–10초 16-bit PCM WAV 여야 한다. 지금 {seconds:.1f}초: {wav_path.name}"
         )
     if width != 2:
-        raise EngineInputError(f"참조 음성은 16-bit PCM WAV 여야 한다(지금 {width * 8}-bit): {wav_path.name}")
+        raise EngineReferenceError(f"참조 음성은 16-bit PCM WAV 여야 한다(지금 {width * 8}-bit): {wav_path.name}")
     txt_path = wav_path.with_suffix(".txt")
     if not txt_path.is_file():
-        raise EngineInputError(f"참조 음성의 대본이 없다: {txt_path}")
+        raise EngineReferenceError(f"참조 음성의 대본이 없다: {txt_path}")
     prompt_text = txt_path.read_text(encoding="utf-8-sig").strip()
     if not prompt_text:
-        raise EngineInputError(f"참조 음성의 대본이 비어 있다: {txt_path}")
+        raise EngineReferenceError(f"참조 음성의 대본이 비어 있다: {txt_path}")
     return wav_path, prompt_text
 
 
@@ -106,28 +110,45 @@ def list_styles(refs_dir: Path) -> list[str]:
     return styles
 
 
-class GPTSoVITSAdapter(TtsEngine):
-    """api_v2.py /tts 에 붙는 엔진 어댑터. 한 번에 한 요청만 보낸다(호출 쪽에서 직렬화)."""
+def build_payload(
+    text: str,
+    ref: tuple[Path | str, str],
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """api_v2.py /tts 요청 본문. api_v2.py 필드 이름을 아는 유일한 곳이다.
+
+    ref 는 (참조 WAV 경로, 그 대본). options 는 검증된 GPT-SoVITS 옵션 또는 합성 설정
+    (scripts/engine.py 의 synthesis 구역)이다. 빠진 값은 스키마 기본값으로 채운다.
+    """
+    audio, prompt_text = ref
+    settings = dict(options or {})
+    return {
+        "text": text,
+        "text_lang": "ko",
+        "ref_audio_path": str(Path(audio).resolve()),
+        "prompt_text": prompt_text,
+        "prompt_lang": "ko",
+        "media_type": "wav",
+        "streaming_mode": bool(settings.get("streaming_mode", False)),
+        "temperature": settings.get("temperature", 1.0),
+        "top_k": settings.get("top_k", 15),
+        "top_p": settings.get("top_p", 1.0),
+        "text_split_method": settings.get("text_split_method", "cut5"),
+        "parallel_infer": bool(settings.get("parallel_infer", True)),
+        "repetition_penalty": settings.get("repetition_penalty", 1.35),
+        "speed_factor": settings.get("speed_factor", 1.0),
+        "seed": settings.get("seed", 42),
+    }
+
+
+class GSVEngineBase(TtsEngine):
+    """GPT-SoVITS 계열 어댑터가 공유하는 메타 계약(capabilities · options_schema · 입력 검사)."""
 
     engine_id = "gpt_sovits"
 
-    def __init__(
-        self,
-        api_base: str = DEFAULT_API_BASE,
-        refs_dir: Path | str | None = None,
-        *,
-        default_style: str = DEFAULT_REF_STYLE,
-        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
-        health_timeout_sec: float = 1.5,
-    ) -> None:
-        base = (api_base or "").strip().rstrip("/")
-        if not base.startswith(("http://", "https://")):
-            raise ValueError("api_base 는 http:// 또는 https:// 로 시작해야 한다.")
-        self.api_base = base
+    def __init__(self, refs_dir: Path | str | None = None, *, default_style: str = DEFAULT_REF_STYLE) -> None:
         self.refs_dir = Path(refs_dir) if refs_dir is not None else DEFAULT_REFS_DIR
         self.default_style = default_style
-        self.timeout_sec = float(timeout_sec)
-        self.health_timeout_sec = float(health_timeout_sec)
 
     # --- 메타 ---------------------------------------------------------------------------
 
@@ -136,7 +157,7 @@ class GPTSoVITSAdapter(TtsEngine):
         chosen_default = self.default_style if self.default_style in styles else (styles[0] if styles else None)
         return {
             "display_name": "GPT-SoVITS (api_v2.py)",
-            "description": "3–10초 참조 음성으로 음색과 말투를 정한다. style 은 refs/<style>.wav 선택이다.",
+            "description": "3–10초 참조 음성으로 음색과 말투를 정한다. style 은 data/eval/<style>.wav 선택이다.",
             "styles": styles,
             "default_style": chosen_default,
             "formats": ["wav"],
@@ -219,6 +240,54 @@ class GPTSoVITSAdapter(TtsEngine):
             },
         }
 
+    # --- 입력 검사 ----------------------------------------------------------------------
+
+    def _prepare(self, request: SynthesisRequest) -> tuple[str, str, dict[str, Any]]:
+        """(검사한 글, 고른 style, 검증·기본값 병합을 마친 options)."""
+        text = request.text.strip() if isinstance(request.text, str) else ""
+        if not text:
+            raise EngineInputError("읽을 글이 없다.")
+        if len(text) > MAX_TEXT_LENGTH:
+            raise EngineInputError(
+                f"글이 {len(text)}자다. GPT-SoVITS 어댑터는 {MAX_TEXT_LENGTH}자까지 받는다. 긴 글은 나눠 보낸다."
+            )
+        tag = INLINE_TAG.search(text)
+        if tag:
+            raise EngineInputError(
+                f"인라인 감정·스타일 태그는 지원하지 않는다: {tag.group(0)!r}. "
+                "GPT-SoVITS api_v2.py 는 대괄호 태그를 글자 그대로 읽는다. style 필드로 참조 음성을 고른다."
+            )
+        options = self.validate_options(request.options)
+        style = (request.style or "").strip()
+        if not style:
+            style = self.capabilities()["default_style"] or ""
+        if not style:
+            raise EngineReferenceError(
+                f"참조 음성이 없어 스타일을 고를 수 없다. {self.refs_dir} 에 <style>.wav 와 <style>.txt 를 둔다."
+            )
+        return text, style, options
+
+
+class GPTSoVITSAdapter(GSVEngineBase):
+    """api_v2.py /tts 에 붙는 엔진 어댑터. 한 번에 한 요청만 보낸다(호출 쪽에서 직렬화)."""
+
+    def __init__(
+        self,
+        api_base: str = DEFAULT_API_BASE,
+        refs_dir: Path | str | None = None,
+        *,
+        default_style: str = DEFAULT_REF_STYLE,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
+        health_timeout_sec: float = 1.5,
+    ) -> None:
+        base = (api_base or "").strip().rstrip("/")
+        if not base.startswith(("http://", "https://")):
+            raise ValueError("api_base 는 http:// 또는 https:// 로 시작해야 한다.")
+        super().__init__(refs_dir, default_style=default_style)
+        self.api_base = base
+        self.timeout_sec = float(timeout_sec)
+        self.health_timeout_sec = float(health_timeout_sec)
+
     def health(self) -> dict[str, Any]:
         styles = list_styles(self.refs_dir)
         reachable, detail = self._probe()
@@ -235,48 +304,9 @@ class GPTSoVITSAdapter(TtsEngine):
     # --- 합성 ---------------------------------------------------------------------------
 
     def synthesize(self, request: SynthesisRequest) -> bytes:
-        text = request.text.strip() if isinstance(request.text, str) else ""
-        if not text:
-            raise EngineInputError("읽을 글이 없다.")
-        if len(text) > MAX_TEXT_LENGTH:
-            raise EngineInputError(
-                f"글이 {len(text)}자다. GPT-SoVITS 어댑터는 {MAX_TEXT_LENGTH}자까지 받는다. 긴 글은 나눠 보낸다."
-            )
-        tag = INLINE_TAG.search(text)
-        if tag:
-            raise EngineInputError(
-                f"인라인 감정·스타일 태그는 지원하지 않는다: {tag.group(0)!r}. "
-                "GPT-SoVITS api_v2.py 는 대괄호 태그를 글자 그대로 읽는다. style 필드로 참조 음성을 고른다."
-            )
-        options = self.validate_options(request.options)
-
-        style = (request.style or "").strip()
-        if not style:
-            style = self.capabilities()["default_style"] or ""
-        if not style:
-            raise EngineInputError(
-                f"참조 음성이 없어 스타일을 고를 수 없다. {self.refs_dir} 에 <style>.wav 와 <style>.txt 를 둔다."
-            )
-        wav_path, prompt_text = resolve_reference(self.refs_dir, style)
-
-        payload = {
-            "text": text,
-            "text_lang": "ko",
-            "ref_audio_path": str(wav_path.resolve()),
-            "prompt_text": prompt_text,
-            "prompt_lang": "ko",
-            "media_type": "wav",
-            "streaming_mode": options["streaming_mode"],
-            "temperature": options["temperature"],
-            "top_k": options["top_k"],
-            "top_p": options["top_p"],
-            "text_split_method": options["text_split_method"],
-            "parallel_infer": options["parallel_infer"],
-            "repetition_penalty": options["repetition_penalty"],
-            "speed_factor": options["speed_factor"],
-            "seed": options["seed"],
-        }
-        wav = self._post_tts(payload)
+        text, style, options = self._prepare(request)
+        ref = resolve_reference(self.refs_dir, style)
+        wav = self._post_tts(build_payload(text, ref, options))
         _check_wav_audio(wav)
         return wav
 

@@ -10,7 +10,8 @@
   GET  /jobs/<id>          queued, running, done, failed
   GET  /jobs/<id>/audio    다 됐으면 소리, 아직이면 409
   GET  /healthz            토큰 없이 본다. 지금 상태로 답할 준비가 됐으면 200
-  --studio 를 붙이면 같은 포트에서 녹음·학습·평가 화면도 연다. 주소는 studio_api.py 에 있다
+  --studio 를 붙이면 같은 포트에서 녹음·학습·평가 화면(/), 심화 워크벤치(/workbench/), 임베드 컨트롤러
+  (GET /api/engines · /api/engines/health, POST /v1/synthesize)도 연다. 주소는 studio_api.py 에 있다
 
 - 무엇을 서비스할지는 models/serving.json 만 보고 정하고 요청마다 새로 읽는다. 그래서 승격과 롤백이 바로 적용된다.
 - prod 와 다음에 필요한 모델(카나리, 없으면 직전 prod)을 엔진 두 개에 미리 올려 둔다.
@@ -51,6 +52,7 @@ from urllib.parse import urlsplit
 import edge
 import registry
 import studio_api
+from controller import app as controller_app
 from engine import Engine, EngineError, pause_requested, reference, take
 from registry import InputError, Lock, NotNow, Project, Rejected
 
@@ -64,10 +66,13 @@ CONTENT_TYPES = {"wav": "audio/wav", "mp3": "audio/mpeg"}
 class Refused(Exception):
     """요청을 들어줄 수 없다. status 는 HTTP 상태 코드다."""
 
-    def __init__(self, status: int, message: str, retry_after: int | None = None) -> None:
+    def __init__(
+        self, status: int, message: str, retry_after: int | None = None, code: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        self.code = code or studio_api.ERROR_CODES.get(status, "error")
 
 
 # --- 요청과 소리 ---------------------------------------------------------------------------
@@ -199,6 +204,32 @@ class Gateway:
         self.slots = threading.BoundedSemaphore(self.settings["max_requests"])
         self.line: queue.Queue[Job] = queue.Queue(self.settings["max_requests"])
         self.jobs: dict[str, Job] = {}
+        # 9880 에 임베드되는 컨트롤러(/api/engines · /v1/synthesize). --studio 일 때만 만든다.
+        self.controller = self._make_controller() if studio is not None else None
+
+    def _make_controller(self):
+        """controller/ 의 HTTP 껍데기 없는 핵심을 같은 프로세스·같은 토큰·같은 엔진 풀에 붙인다."""
+        from controller.app import Controller
+        from engines.registry import build_registry
+
+        engines = build_registry(
+            refs_dir=self.project.data / "eval",
+            default_style="ref",
+            gateway_synthesize=self.synthesize_engine,
+            gateway_status=self.status_summary,
+        )
+        controller = Controller(engines, gateway_status=self.status_summary)
+        if self.studio is not None:
+            self.studio.controller = controller
+        return controller
+
+    def status_summary(self) -> dict:
+        """게이트웨이 상태: ok(합성 가능) | loading(모델 올리는 중) | paused(학습·평가로 쉼)."""
+        state = self.state()
+        status = "paused"
+        if self.awake.is_set():
+            status = "ok" if state["prod"] and self._loaded(state["prod"]) else "loading"
+        return {"status": status, "revision": state["revision"], "prod": state["prod"]}
 
     # --- 켜고 끄기 ---
 
@@ -271,11 +302,8 @@ class Gateway:
         return [model for model in models if model][: len(self.engines)]
 
     def health(self) -> tuple[int, dict]:
-        state = self.state()
-        status = "paused"
-        if self.awake.is_set():
-            status = "ok" if self._loaded(state["prod"]) else "loading"
-        return 200 if status == "ok" else 503, {"status": status, "revision": state["revision"]}
+        info = self.status_summary()
+        return 200 if info["status"] == "ok" else 503, {"status": info["status"], "revision": info["revision"]}
 
     def _loaded(self, model_id: str) -> bool:
         weights = self.project.weights(model_id)
@@ -428,13 +456,58 @@ class Gateway:
             error = exc.kind
             raise
         finally:
-            line = {
-                "at": registry.now(), "model": model_id, "ok": error is None, "error": error,
-                "elapsed_sec": round(time.monotonic() - started, 3), "chars": len(text),
-            }
-            self.project.request_log.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.project.request_log, "a", encoding="utf-8") as log:
-                log.write(json.dumps(line) + "\n")
+            self._log_request(model_id, started, error, len(text))
+
+    def _log_request(self, model_id: str, started: float, error: str | None, chars: int) -> None:
+        line = {
+            "at": registry.now(), "model": model_id, "ok": error is None, "error": error,
+            "elapsed_sec": round(time.monotonic() - started, 3), "chars": chars,
+        }
+        self.project.request_log.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.project.request_log, "a", encoding="utf-8") as log:
+            log.write(json.dumps(line) + "\n")
+
+    def synthesize_engine(self, text: str, style: str, options: dict) -> bytes:
+        """9880 임베드 컨트롤러의 gpt_sovits 엔진(GatewayGSVEngine)이 부르는 함수.
+
+        같은 게이트웨이 엔진 풀(Engine.ensure) · 엔진 잠금 · pause 규칙 · GPU 잠금을 그대로 쓴다.
+        게이트웨이가 쉬는 중이면 kind="paused"(503) 를, 엔진 장애는 EngineError kind 를 올린다.
+        """
+        from engines.base import EngineUpstreamError
+        from engines.gpt_sovits.adapter import resolve_reference
+
+        if self.stopping.is_set():
+            raise EngineUpstreamError("unavailable", "게이트웨이가 꺼지는 중이다.")
+        if not self.awake.is_set() or pause_requested(self.project):
+            raise EngineUpstreamError("paused", "학습이나 평가를 하느라 잠시 합성을 쉽니다. 끝나면 다시 쓸 수 있다.")
+        state = self.state()
+        model_id = state["prod"]
+        if not model_id:
+            raise EngineUpstreamError("unavailable", "서비스할 모델이 없다.")
+        ref = resolve_reference(self.project.data / "eval", style or "ref")
+        budget = self.settings["sync_budget_sec"]
+        deadline = time.monotonic() + budget
+        speaker = self._place(state, model_id)
+        if not speaker.lock.acquire(timeout=min(budget, 10.0)):
+            raise EngineUpstreamError("timeout", "앞선 요청이 끝나지 않았다")
+        error, spoken_at = None, time.monotonic()
+        try:
+            if not self.awake.is_set() or pause_requested(self.project):
+                raise EngineUpstreamError("paused", "학습이나 평가를 하느라 잠시 합성을 쉽니다. 끝나면 다시 쓸 수 있다.")
+            speaker.ensure(self.project.weights(model_id))
+            spoken_at = time.monotonic()
+            return speaker.speak(text, max(0.1, min(budget, deadline - spoken_at)), options=options, ref=ref)
+        except EngineError as exc:
+            if exc.kind in ("timeout", "network"):
+                speaker.stop()
+            error = exc.kind
+            raise EngineUpstreamError(exc.kind, str(exc)) from exc
+        except EngineUpstreamError as exc:
+            error = exc.kind
+            raise
+        finally:
+            speaker.lock.release()
+            self._log_request(model_id, spoken_at, error, len(text))
 
     def _canary_failed(self, model_id: str, exc: EngineError) -> None:
         """연속으로 실패한 카나리를 내리고 알린다."""
@@ -512,7 +585,20 @@ class Handler(BaseHTTPRequestHandler):
 
     @property
     def host(self) -> str:
-        return self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+        """Host 헤더를 소문자 hostname 으로 정규화한다.
+
+        L6: [::1]:9880 · [::1] · ::1 · LOCALHOST:9880 을 모두 같은 주소로 본다.
+        """
+        raw = (self.headers.get("Host") or "").strip()
+        if not raw:
+            return ""
+        try:
+            found = urlsplit("//" + raw).hostname
+        except ValueError:
+            found = None
+        if found:
+            return found.lower()
+        return raw.strip("[]").split("]", 1)[0].lower()
 
     def do_GET(self) -> None:
         if urlsplit(self.path).path == "/healthz":
@@ -536,29 +622,60 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if any(self.headers.get(name) for name in studio_api.VIA_PROXY_HEADERS):
             return False  # 터널·프록시를 거친 요청은 Host 를 바꿔 보내도 화면을 열지 않는다
-        self.unread = int(self.headers.get("Content-Length", "0")) if self.headers.get("Content-Length", "0").isdecimal() else 0
+        length = self.headers.get("Content-Length", "0")
+        self.unread = int(length) if length.isdecimal() else 0
+        engine_route = path in ("/api/engines", "/api/engines/health", "/v1/synthesize")
         try:
             reply = studio_api.page(path) if method == "GET" else None
-            if not reply:
-                if not path.startswith("/api/"):
-                    return False
-                self._check_token()
-                reply = studio.answer(method, path, self.headers, self._read_upload)
+            if reply:
+                self._send(200, reply.body, {"Content-Type": reply.kind, "Cache-Control": "no-store"})
+                return True
+            if not path.startswith("/api/") and not engine_route:
+                return False
+            self._check_token()
+            if engine_route:
+                self._controller(method, path)
+                return True
+            reply = studio.answer(method, path, self.headers, self._read_upload)
             self._send(200, reply.body, {"Content-Type": reply.kind, "Cache-Control": "no-store"})
+        except controller_app.RequestError as exc:
+            self.rfile.read(min(self.unread, studio_api.MAX_AUDIO))
+            error = {"code": exc.code, "message": exc.message}
+            if exc.details:
+                error["details"] = exc.details
+            self._send(exc.status, {"error": error}, exc.headers)
         except (Refused, studio_api.Problem) as exc:
             self.rfile.read(min(self.unread, studio_api.MAX_AUDIO))  # 읽지 않고 끊으면 손님이 답을 받지 못할 수 있다
-            self._send(exc.status, {"error": {"message": str(exc)}})
+            error = {"code": getattr(exc, "code", None) or "error", "message": str(exc)}
+            details = getattr(exc, "details", None)
+            if details:
+                error["details"] = details
+            self._send(exc.status, {"error": error})
         except Exception:
             traceback.print_exc()
-            self._send(500, {"error": {"message": "요청을 처리하지 못했다. 컨테이너의 출력을 확인한다."}})
+            self._send(500, {"error": {"code": "internal_error", "message": "요청을 처리하지 못했다. 컨테이너의 출력을 확인한다."}})
         return True
+
+    def _controller(self, method: str, path: str) -> None:
+        """controller/ 핵심(GET /api/engines · /api/engines/health, POST /v1/synthesize)을 그대로 부른다."""
+        controller = self.gateway.controller
+        if method != "POST":
+            status, payload, extra = controller_app.core_get(controller, path)
+            self._send(status, payload, {"Cache-Control": "no-store", **extra})
+            return
+        if path != "/v1/synthesize":
+            controller_app.core_post(controller, path, b"")  # 405/404 를 만든다(본문을 읽기 전에)
+        body = self._read_upload(controller_app.MAX_BODY_BYTES)
+        status, wav, kind, extra = controller_app.core_post(controller, path, body)
+        self._send(status, wav, {"Content-Type": kind, "Cache-Control": "no-store", **extra})
 
     def _read_upload(self, limit: int) -> bytes:
         length = self.headers.get("Content-Length", "")
         if not length.isdecimal():
             raise Refused(411, "본문의 길이가 필요하다.")
         if int(length) > limit:
-            raise Refused(413, f"본문이 {limit // 1024 // 1024}MB 를 넘는다.")
+            size = f"{limit // 1024 // 1024}MB" if limit >= 1024 * 1024 else f"{limit // 1024}KB"
+            raise Refused(413, f"본문이 {size} 를 넘는다.")
         self.unread = 0
         return self.rfile.read(int(length))
 
@@ -577,6 +694,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _make_speech(self, path: str, body: bytes) -> None:
         gateway, settings = self.gateway, self.gateway.settings
+        if path not in ("/tts", "/v1/audio/speech", "/jobs"):
+            raise Refused(404, "없는 주소다.")
         if gateway.studio:
             try:
                 reference(gateway.project)
@@ -585,8 +704,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/jobs":
             job = gateway.submit(parse(body, path, settings["job_max_chars"]), self.host)
             return self._send(202, {"id": job.id, "status": job.status})
-        if path not in ("/tts", "/v1/audio/speech"):
-            raise Refused(404, "없는 주소다.")
         speech = parse(body, path, settings["sync_max_chars"])
         if not gateway.slots.acquire(blocking=False):
             raise Refused(429, "요청이 많다. 잠시 뒤에 다시 보낸다.", retry_after=5)

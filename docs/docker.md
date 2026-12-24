@@ -44,7 +44,8 @@ docker compose logs tts
 - 녹음 화면에서는 지금 읽을 문장이 녹음 버튼 위에 크게 보인다. 다 읽으면 **Space**(또는 녹음 중지)로 멈추면 방금 녹음이 바로 재생되고, **Enter**(또는 **저장하고 다음 문장**)를 누르면 저장한 뒤 아직 안 녹음한 다음 문장으로 넘어간다.
 - 대본 목록에는 문장마다 **미녹음 / 초안 있음 / 반영 완료** 배지가 붙고, 위에 `N / M 반영 완료` 와 진행 막대가 있다. **미완료 문장만 보기**로 빠진 문장만 골라 보거나 **다음 미완료로**로 바로 찾아갈 수 있다.
 - 한 문장을 여러 번 녹음하면 덮어쓰지 않고 **take #1, #2, …** 로 모아 보여 준다. **★ 반영됨** 한 개가 데이터에 반영되는 take 이고, 다른 take 를 듣거나 **★ 이 take 반영**으로 바꿀 수 있다(학습 문장은 `recordings.jsonl` 의 `accepted` 와 `dropped.txt` 로, 평가 문장은 `data/eval/me/adopted.json` 으로 정한다).
-- 마지막으로 보던 문장과 미완료 필터는 브라우저 저장소에 남아, 다른 탭(통합 화면·평가 화면)을 다녀오거나 새로 고쳐도 그 자리에서 이어 간다.
+- 마지막으로 보던 문장과 미완료 필터는 브라우저 저장소에 남아, 다른 탭(통합 화면·평가 화면)을 다녀오거나 새로 고쳐도 그 자리에서 이어 간다(`korean-tts-kit-ui-v1`, 옛 키 `korean-tts-kit-recorder-v1-<종류>` 도 계속 읽는다).
+- 학습·평가 작업이 도는 동안에는 참조·평가·학습 문장을 가리지 않고 **모든 녹음 저장과 take 반영(adopt)을 409로 막는다.** 진행 중에 스냅샷이 시점에 따라 달라지지 않게 하기 위해서다(작업이 끝나면 다시 저장할 수 있다).
 - 학습하는 동안 합성은 503으로 답한다. 8GB GPU에서 둘을 함께 돌리지 않기 위해서다.
 - 자동 평가의 받아쓰기 모델은 처음 한 번 인터넷에서 `data/huggingface/` 로 내려받는다. 이때 실패해도 학습한 모델은 남으므로 **자동 평가 다시**를 누르면 된다.
 - 학습용 대본을 바꾸려면 첫 녹음 전에 `data/prompts/prompts.jsonl` 을 [`prepare_prompts.py`](../pipeline/README.md#63-대본-프롬프트-만들기) 로 다시 만든다.
@@ -62,10 +63,19 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 주소와 항목은 [부르는 주소](canary-mlops.md#5-부르는-주소)에 있다. 녹음과 학습 화면은 `localhost` 로 온 요청에만 열린다. 터널로 밖에 공개해도 합성 API만 보인다.
 
+### 심화 워크벤치 (`/workbench/`)
+
+같은 `9880` 포트에서 열린다. 간편 모드 상단의 **`심화 워크벤치`** 또는 주소로 들어간다. (`?tab=engine|dataset|training|eval` 로 탭을 바로 열 수 있고, 선택 상태는 브라우저에 저장된다.)
+
+- **① Engine Console** (사용 가능): 엔진 헬스(`GET /api/engines/health`)·엔진/스타일 선택·JSON Schema 동적 옵션 폼(`GET /api/engines`)·옵션 프리셋 저장(`GET/POST /api/engines/presets` → `data/studio/engine-presets.json`)·합성 미리듣기(`POST /v1/synthesize`).
+- **② Voice Spec & QC**, **③ Training & Experiments**, **④ Eval & Canary**: Phase 2에서 열린다(안내 화면만 있다). 지금은 간편 모드의 각 단계와 `GET /api/studio`·`GET /api/serving` 으로 같은 일을 할 수 있다.
+- `POST /v1/synthesize` 는 `{"text","style","engine","options"}` 만 받는다. `gpt_sovits` 엔진은 게이트웨이의 엔진 풀·GPU 잠금·쉼(pause) 규칙을 그대로 쓰고, 학습·평가 중이면 503(`engine_paused`)으로 답한다. 참조 음성이 없으면 409(`reference_missing`). 합성 결과는 `X-TTS-Engine` 헤더로 엔진을 알린다.
+- 이 화면과 `/api/engines*`·`/v1/synthesize` · `/workbench/` 도 간편 모드와 같은 “이 PC 전용”(루프백 + 프록시 헤더 0 + Bearer 토큰) 규칙을 따른다.
+
 ## 4. 이렇게 정한 이유
 
 - **GPT-SoVITS 코드는 이미지에 든 것을 쓴다.** PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞인다. 바탕 이미지는 날짜가 붙은 태그로 고정했다.
-- **입구는 게이트웨이 하나다.** `controller/` 와 GPT-SoVITS WebUI는 켜지 않는다. 말투(style) 고르기는 `controller/` 에만 있어 여기서는 쓸 수 없다.
+- **입구는 게이트웨이 하나다.** `controller/` 와 GPT-SoVITS WebUI 는 따로 켜지 않는다. 9880 통합 서버가 컨트롤러의 핵심 함수를 같은 프로세스에 임베드해 `/api/engines*`·`/v1/synthesize` 로 노출하므로, 말투(style) 고르기와 옵션 실험은 심화 워크벤치의 Engine Console 탭에서 한다.
 - **`data/` 와 `models/` 는 PC에 둔다.** 이미지를 새로 만들어도 녹음과 모델이 남는다. 둘 다 git과 이미지에 들어가지 않으므로 따로 백업한다.
 - **녹음기와 평가 화면은 혼자서도 열린다.** 네트워크 코드는 `studio/connect-*.js` 에만 있고 게이트웨이가 붙여 준다.
 

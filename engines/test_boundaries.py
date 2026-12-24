@@ -46,15 +46,21 @@ from engines import registry as engine_registry  # noqa: E402
 from engines.base import (  # noqa: E402
     EngineError,
     EngineInputError,
+    EngineReferenceError,
     EngineUpstreamError,
     SynthesisRequest,
     TtsEngine,
 )
 from engines.gpt_sovits import adapter as gsv  # noqa: E402
+from engines.gpt_sovits.gateway_adapter import GatewayGSVEngine  # noqa: E402
 from engines.mock import MockEngine  # noqa: E402
 from engines.registry import EngineNotFound, EngineRegistry, build_registry  # noqa: E402
 
 STUDIO_HTML = ROOT / "studio" / "engine-console.html"
+ENGINE_CONSOLE_JS = ROOT / "studio" / "engine-console.js"
+WORKBENCH_HTML = ROOT / "studio" / "workbench.html"
+WORKBENCH_JS = ROOT / "studio" / "workbench.js"
+UI_STATE_JS = ROOT / "studio" / "ui-state.js"
 CONTROLLER_APP = ROOT / "controller" / "app.py"
 
 
@@ -985,19 +991,140 @@ class ControllerAuthTests(ControllerTestBase):
         self.assertEqual(status, 401)
 
 
+# --- 9880 게이트웨이 어댑터·payload 빌더 --------------------------------------------------------
+
+
+class PayloadBuilderTests(unittest.TestCase):
+    def test_build_payload_is_the_one_place_for_api_v2_fields(self) -> None:
+        payload = gsv.build_payload("안녕", (Path("/tmp/ref.wav"), "참조"), {"top_k": 7, "speed_factor": 1.2})
+        self.assertEqual(payload["text"], "안녕")
+        self.assertEqual(payload["prompt_text"], "참조")
+        self.assertEqual(Path(payload["ref_audio_path"]), Path("/tmp/ref.wav").resolve())
+        self.assertEqual((payload["top_k"], payload["temperature"], payload["parallel_infer"]), (7, 1.0, True))
+        self.assertEqual((payload["speed_factor"], payload["streaming_mode"], payload["seed"]), (1.2, False, 42))
+
+    def test_runtime_scripts_do_not_know_api_v2_field_names(self) -> None:
+        for path in (ROOT / "scripts" / "engine.py", ROOT / "scripts" / "tts_gateway.py", ROOT / "scripts" / "studio_api.py"):
+            source = path.read_text(encoding="utf-8")
+            for field in ("ref_audio_path", "prompt_text", "text_split_method", "top_p", "repetition_penalty"):
+                self.assertNotIn(f'"{field}"', source, f"{path.name} 이 서드파티 필드 이름을 안다: {field}")
+        # engine.py 는 페이로드 생성을 build_payload 에 맡긴다
+        self.assertIn("build_payload", (ROOT / "scripts" / "engine.py").read_text(encoding="utf-8"))
+
+
+def _gateway_wav(*_args: object) -> bytes:
+    return make_wav(0.6, frequency=440)
+
+
+class GatewayGSVEngineTests(RefsMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        self.refs = self.make_refs(("ref",))
+        self.calls: list[tuple[str, str, dict]] = []
+        self.status = {"status": "ok", "revision": 3, "prod": "base"}
+
+        def synthesize(text: str, style: str, options: dict) -> bytes:
+            self.calls.append((text, style, options))
+            return _gateway_wav()
+
+        self.engine = GatewayGSVEngine(synthesize, self.refs, status=lambda: self.status)
+
+    def test_shares_capabilities_and_schema_with_the_http_adapter(self) -> None:
+        http_adapter = gsv.GPTSoVITSAdapter("http://127.0.0.1:1", self.refs, default_style="ref")
+        self.assertEqual(self.engine.engine_id, "gpt_sovits")
+        self.assertEqual(self.engine.options_schema(), http_adapter.options_schema())
+        self.assertEqual(self.engine.capabilities()["styles"], ["ref"])
+        self.assertEqual(self.engine.capabilities()["default_style"], "ref")
+        self.assertEqual(self.engine.describe()["engine_id"], "gpt_sovits")
+
+    def test_synthesize_calls_gateway_with_validated_options(self) -> None:
+        wav = self.engine.synthesize(SynthesisRequest(text="안녕하세요.", style="ref", options={"top_k": 5}))
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(len(self.calls), 1)
+        text, style, options = self.calls[0]
+        self.assertEqual((text, style, options["top_k"], options["top_p"]), ("안녕하세요.", "ref", 5, 1.0))
+
+    def test_style_defaults_to_ref_and_bad_input_never_reaches_gateway(self) -> None:
+        self.engine.synthesize(SynthesisRequest(text="안녕"))
+        self.assertEqual(self.calls[0][1], "ref")
+        self.calls.clear()
+        for request in (
+            SynthesisRequest(text="안녕", style="nope"),
+            SynthesisRequest(text="안녕", style="ref", options={"unknown": 1}),
+            SynthesisRequest(text="[반갑게] 안녕", style="ref"),
+        ):
+            with self.subTest(request=request), self.assertRaises(EngineInputError):
+                self.engine.synthesize(request)
+        self.assertEqual(self.calls, [])
+
+    def test_missing_reference_is_a_reference_error(self) -> None:
+        empty = self.refs.parent / "empty-gateway-refs"
+        empty.mkdir()
+        engine = GatewayGSVEngine(_gateway_wav, empty)
+        with self.assertRaises(EngineReferenceError):
+            engine.synthesize(SynthesisRequest(text="안녕"))
+        self.assertFalse(engine.health()["ok"])
+
+    def test_health_reflects_gateway_status(self) -> None:
+        healthy = self.engine.health()
+        self.assertTrue(healthy["ok"])
+        self.assertTrue(healthy["reachable"])
+        self.status = {"status": "paused", "revision": 4, "prod": "base"}
+        paused = self.engine.health()
+        self.assertFalse(paused["ok"])
+        self.assertFalse(paused["reachable"])
+        self.assertIn("쉬고", paused["detail"])
+        self.status = {"status": "loading", "revision": 4, "prod": "base"}
+        loading = self.engine.health()
+        self.assertFalse(loading["ok"])
+        self.assertTrue(loading["reachable"])
+
+    def test_gateway_paused_and_gateway_errors_surface(self) -> None:
+        def paused(*_args: object) -> bytes:
+            raise EngineUpstreamError("paused", "쉬는 중")
+
+        engine = GatewayGSVEngine(paused, self.refs, status=lambda: self.status)
+        with self.assertRaises(EngineUpstreamError) as caught:
+            engine.synthesize(SynthesisRequest(text="안녕", style="ref"))
+        self.assertEqual(caught.exception.kind, "paused")
+
+        with self.assertRaises(EngineUpstreamError) as caught:
+            GatewayGSVEngine(lambda *_: b"not wav", self.refs).synthesize(SynthesisRequest(text="안녕"))
+        self.assertEqual(caught.exception.kind, "audio")
+
+    def test_build_registry_uses_the_gateway_adapter_when_a_synthesizer_is_given(self) -> None:
+        registry = build_registry(
+            refs_dir=self.refs, default_style="ref", gateway_synthesize=_gateway_wav, gateway_status=lambda: self.status
+        )
+        self.assertEqual(registry.ids(), ["mock", "gpt_sovits"])
+        self.assertIsInstance(registry.get("gpt_sovits"), GatewayGSVEngine)
+        self.assertEqual(registry.get("gpt_sovits").capabilities()["default_style"], "ref")
+        self.assertEqual(registry.default_engine_id(), "mock")
+
+
 # --- 동적 옵션 UI 정적 검사 ------------------------------------------------------------------
 
 
 class StudioConsoleStaticTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.assertTrue(STUDIO_HTML.is_file(), f"없는 파일: {STUDIO_HTML}")
+        for path in (STUDIO_HTML, ENGINE_CONSOLE_JS, WORKBENCH_HTML, WORKBENCH_JS, UI_STATE_JS):
+            self.assertTrue(path.is_file(), f"없는 파일: {path}")
         self.html = STUDIO_HTML.read_text(encoding="utf-8")
+        self.js = ENGINE_CONSOLE_JS.read_text(encoding="utf-8")
+        self.workbench = WORKBENCH_HTML.read_text(encoding="utf-8")
+        self.workbench_js = WORKBENCH_JS.read_text(encoding="utf-8")
+        self.ui_state = UI_STATE_JS.read_text(encoding="utf-8")
 
     def test_no_external_cdn_or_build_step(self) -> None:
-        for forbidden in ("https://", "cdn.", "unpkg", "jsdelivr", "googleapis", "type=\"module\""):
-            self.assertNotIn(forbidden, self.html)
-        self.assertNotIn("<script src=", self.html)
-        self.assertNotIn("<link rel=\"stylesheet\" href=\"http", self.html)
+        for name, source in (
+            ("engine-console.html", self.html), ("engine-console.js", self.js),
+            ("workbench.html", self.workbench), ("workbench.js", self.workbench_js), ("ui-state.js", self.ui_state),
+        ):
+            for forbidden in ("https://", "http://cdn", "cdn.", "unpkg", "jsdelivr", "googleapis", 'type="module"'):
+                self.assertNotIn(forbidden, source, f"{name} 에 외부 의존이 있다: {forbidden}")
+        self.assertNotIn('<script src="http', self.html)
+        self.assertIn('<script src="engine-console.js"></script>', self.html)
+        self.assertNotIn("<script src=", self.js)
+        self.assertNotIn('<link rel="stylesheet" href="http', self.html)
         self.assertIn("http://127.0.0.1:8000", self.html)
 
     def test_renders_all_schema_control_kinds_and_advanced_collapse(self) -> None:
@@ -1006,12 +1133,35 @@ class StudioConsoleStaticTests(unittest.TestCase):
             "x-advanced", "x-group", "description", "details", "summary",
             "/api/engines", "/v1/synthesize", "Authorization", "Bearer",
         ):
-            self.assertIn(marker, self.html, f"UI 에 필요한 표시가 없다: {marker}")
+            self.assertIn(marker, self.js, f"UI 에 필요한 표시가 없다: {marker}")
+        for marker in ("/api/engines/health", "/api/engines/presets", "X-TTS-Engine", "/api/engines", "/v1/synthesize"):
+            self.assertIn(marker, self.js, f"콘솔 JS 에 필요한 표시가 없다: {marker}")
+        self.assertIn("healthList", self.html)
+        for element_id in ("healthList", "engineSelect", "styleSelect", "optionsForm", "savePresetBtn", "synthBtn", "audioPlayer"):
+            self.assertIn(f'id="{element_id}"', self.workbench, f"workbench.html 에 Engine Console 요소가 없다: {element_id}")
 
     def test_ui_does_not_know_engine_ids_or_api_v2_fields(self) -> None:
         # UI 는 GET /api/engines 가 준 메타만 보고 폼을 만든다.
-        for engine_specific in ("gpt_sovits", "mock", "api_v2", "temperature", "top_k", "text_split_method", "ref_audio_path"):
-            self.assertNotIn(engine_specific, self.html, f"UI 가 엔진 고유 정보를 알고 있다: {engine_specific}")
+        for name, source in (
+            ("engine-console.html", self.html), ("engine-console.js", self.js),
+            ("workbench.html", self.workbench), ("workbench.js", self.workbench_js), ("ui-state.js", self.ui_state),
+        ):
+            for engine_specific in (
+                "gpt_sovits", "mock", "api_v2", "temperature", "top_k", "text_split_method", "ref_audio_path",
+            ):
+                self.assertNotIn(engine_specific, source, f"{name} 이 엔진 고유 정보를 알고 있다: {engine_specific}")
+
+    def test_workbench_shell_has_tabs_and_ui_state_contract(self) -> None:
+        for marker in ('role="tablist"', "aria-selected", 'role="tab"', "panel-engine", "panel-dataset",
+                       "panel-training", "panel-eval", "간편 모드", "Phase 2", "serverChip"):
+            self.assertIn(marker, self.workbench, f"workbench.html 에 빠졌다: {marker}")
+        for marker in ("ArrowRight", "ArrowLeft", "uiState", "aria-selected", "/api/studio", "/healthz", "engineConsole.mount"):
+            self.assertIn(marker, self.workbench_js, f"workbench.js 에 빠졌다: {marker}")
+        for marker in ("korean-tts-kit-ui-v1", "korean-tts-kit-recorder-v1-", "query('tab')", "query('set')",
+                       "query('model')", "rememberSentence", "localStorage"):
+            self.assertIn(marker, self.ui_state, f"ui-state.js 에 빠졌다: {marker}")
+        self.assertIn("uiState", self.ui_state)
+
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+REPO_ROOT = ROOT.parent
+SCHEMA_PATH = REPO_ROOT / "studio" / "schema" / "recording-row.schema.json"
 sys.path.insert(0, str(HERE))
 
 import generate_bad_examples as gen  # noqa: E402
@@ -51,6 +53,7 @@ const fs = require('fs');
 const vm = require('vm');
 const corePath = process.argv[2];
 const wavOut = process.argv[3];
+const rowOut = process.argv[4];
 const code = fs.readFileSync(corePath, 'utf8');
 const ctx = { console };
 vm.createContext(ctx);
@@ -183,6 +186,8 @@ const row = c.buildManifestRow({
 });
 assert(row.audio === 'read_p0001_take01.wav' && row.status === 'accepted' && row.accepted === true, 'manifest row fields');
 assert(row.quality_gate.status === 'pass' && typeof row.duration_sec === 'number', 'manifest row quality_gate');
+assert(row.quality_gate.checks.length === 5 && Array.isArray(row.quality_gate.reasons), 'manifest row quality gate report');
+if (rowOut) fs.writeFileSync(rowOut, JSON.stringify(row));
 // 대본에 적힌 라이선스가 선택 상자의 값보다 먼저다.
 assert(c.buildManifestRow({ promptLicense: 'CC0-1.0', license: 'CC-BY-4.0' }).license === 'CC0-1.0', 'prompt license wins');
 assert(c.buildManifestRow({ promptLicense: '', license: 'MIT' }).license === 'MIT', 'chosen license fills the blank');
@@ -465,14 +470,25 @@ class RecorderCoreNodeTests(unittest.TestCase):
         harness = self.tmp / "harness.js"
         harness.write_text(NODE_HARNESS, encoding="utf-8")
         wav_out = self.tmp / "encoded.wav"
+        row_out = self.tmp / "row.json"
         proc = subprocess.run(
-            [NODE, str(harness), str(self.core_path), str(wav_out)],
+            [NODE, str(harness), str(self.core_path), str(wav_out), str(row_out)],
             capture_output=True,
             text=True,
             encoding="utf-8",
         )
         self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
         self.assertIn("JS_CORE_OK", proc.stdout)
+        # N1: 독립 녹음기가 쓴 행도 통합 서버와 같은 recording-row 스키마 v1 을 만족한다
+        sys.path.insert(0, str(REPO_ROOT))
+        from controller.schema_validator import validate as validate_schema
+
+        row = json.loads(row_out.read_text(encoding="utf-8"))
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        validate_schema(schema, row)
+        self.assertEqual(row["channels"], 1)
+        self.assertEqual(row["quality_gate"]["status"], "pass")
+        self.assertEqual(len(row["quality_gate"]["checks"]), 5)
         # JS 인코더가 만든 WAV 를 Python 표준 wave 모듈로 열어 헤더·샘플 검증
         with wave.open(str(wav_out), "rb") as wav:
             self.assertEqual(wav.getnchannels(), 1)

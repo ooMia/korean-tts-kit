@@ -34,10 +34,17 @@
   textarea, input { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; }
   pre { margin: 10px 0 0; padding: 12px; background: #101828; color: #e6ebf2; border-radius: 10px; font-size: 0.82rem; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   audio { width: 100%; margin-top: 10px; }
+  .mode-switch { display: flex; gap: 6px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .mode-switch a { font-weight: 600; text-decoration: none; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; background: #fff; }
+  .mode-switch a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 </style>
 </head>
 <body>
 <main>
+  <nav class="mode-switch" aria-label="모드">
+    <a href="/" aria-current="page" id="modeQuick">간편 모드</a>
+    <a href="/workbench/?tab=engine" id="modeWorkbench">심화 워크벤치</a>
+  </nav>
   <h1>내 목소리 TTS 만들기</h1>
   <p class="muted" id="serving">불러오는 중…</p>
   <p id="message" role="status" hidden></p>
@@ -82,6 +89,7 @@
   </div>
 </main>
 <script src="/studio/session.js"></script>
+<script src="/studio/ui-state.js"></script>
 <script>
 (function () {
   'use strict';
@@ -89,6 +97,12 @@
   const KIND = { train: '학습', evaluate: '자동 평가' };
   let shown = '';
   let speaking = ''; // 마지막 합성 안내·결과. 3초마다 다시 그려도 지우지 않는다
+
+  // 모드 스위치: 누르기 전에 지금 모드를 저장한다(간편 ↔ 심화). 주소는 링크로 그대로 이동한다.
+  if (window.uiState) uiState.patch({ mode: 'quick' });
+  $('modeWorkbench').addEventListener('click', function () {
+    if (window.uiState) uiState.patch({ mode: 'workbench' });
+  });
 
   function say(text, failed) {
     $('message').hidden = !text;
@@ -223,7 +237,7 @@
     $('speakNote').textContent = speaking;
   });
   refresh();
-  setInterval(refresh, 3000);
+  setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, 3000);
 })();
 </script>
 </body>

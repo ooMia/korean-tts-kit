@@ -938,6 +938,74 @@ console.log('JS_CORE_OK');
 """
 
 
+class WorkbenchStaticTests(unittest.TestCase):
+    """심화 워크벤치 셸 · 엔진 콘솔 · UI 상태 스크립트 정적 검사 (Phase 1)."""
+
+    def test_workbench_shell_and_scripts_exist(self):
+        for name in ("workbench.html", "workbench.js", "engine-console.js", "ui-state.js"):
+            path = STUDIO / name
+            self.assertTrue(path.is_file(), f"없는 파일: {path}")
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        for marker in (
+            'role="tablist"', "aria-selected", 'role="tab"', "panel-engine", "panel-dataset", "panel-training",
+            "panel-eval", "Engine Console", "Voice Spec", "Training", "Canary", "Phase 2", "간편 모드", "serverChip",
+        ):
+            self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
+        for forbidden in ("https://", "cdn.", "unpkg", "jsdelivr"):
+            self.assertNotIn(forbidden, html)
+
+    def test_ui_state_contract_keys_and_schemas(self):
+        script = (STUDIO / "ui-state.js").read_text(encoding="utf-8")
+        for marker in (
+            "korean-tts-kit-ui-v1", "korean-tts-kit-recorder-v1-", "version", "mode", "tab", "sentence",
+            "prompt_id", "engine", "eval", "localStorage", "rememberSentence", "query('tab')", "query('set')", "query('model')",
+        ):
+            self.assertIn(marker, script, f"ui-state.js 에 빠졌다: {marker}")
+        for tab in ("engine", "dataset", "training", "eval"):
+            self.assertIn(f"'{tab}'", script)
+        schema = json.loads((STUDIO / "schema" / "ui-state.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            set(schema["required"]),
+            {"version", "mode", "tab", "sentence", "model", "baseline", "engine", "eval"},
+        )
+        recording = json.loads((STUDIO / "schema" / "recording-row.schema.json").read_text(encoding="utf-8"))
+        for key in ("created_at", "prompt_id", "purpose", "take", "filename", "audio", "text", "speaker", "language",
+                    "duration_sec", "sample_rate", "channels", "license", "status", "accepted", "quality_gate"):
+            self.assertIn(key, recording["required"])
+        for key in ("sha256", "group_id", "parent_id", "split"):
+            self.assertIn(key, recording["properties"])
+        self.assertNotIn("sha256", recording["required"])  # 독립 녹음기는 sha256 이 선택이다
+
+    def test_quick_mode_has_one_click_mode_switch_and_keeps_pr4_ux(self):
+        html = (STUDIO / "app.html").read_text(encoding="utf-8")
+        self.assertIn('aria-label="모드"', html)
+        self.assertIn("간편 모드", html)
+        self.assertIn("심화 워크벤치", html)
+        self.assertIn("/workbench/?tab=engine", html)
+        self.assertIn("/studio/ui-state.js", html)
+        self.assertIn("mode: 'workbench'", html)
+        # PR #4 UX 보존 표식: 연속 녹음·배지·take 스코핑·말하기 문구·표시 중에만 폴링
+        for marker in ("let speaking = ''", "data.recordings.ref.done ? speaking", "setInterval", "visibilityState"):
+            self.assertIn(marker, html)
+        connect = (STUDIO / "connect-recorder.js").read_text(encoding="utf-8")
+        for marker in (
+            "uiState.rememberSentence", "uiState.sentence", "korean-tts-kit-recorder-v1-",
+            "가져온 녹음", "read_only", "★ 반영됨", "저장하고 다음 문장", "미완료 문장만 보기",
+        ):
+            self.assertIn(marker, connect, f"connect-recorder.js 에서 PR #4 UX 표식이 빠졌다: {marker}")
+
+    def test_engine_console_uses_shared_script(self):
+        html = (STUDIO / "engine-console.html").read_text(encoding="utf-8")
+        self.assertIn('<script src="engine-console.js"></script>', html)
+        self.assertIn("engineConsole.mount({ embedded: false })", html)
+        script = (STUDIO / "engine-console.js").read_text(encoding="utf-8")
+        self.assertIn("engineConsole", script)
+        self.assertIn("embedded", script)
+        self.assertIn("/api/engines/presets", script)
+        self.assertIn("/api/engines/health", script)
+        self.assertIn("/v1/synthesize", script)
+
+
 @unittest.skipUnless(NODE, "Node.js 가 없어 CORE JS 실행 검증을 건너뜁니다")
 class StudioCoreNodeTests(unittest.TestCase):
     def setUp(self):
