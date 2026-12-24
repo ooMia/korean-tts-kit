@@ -1005,6 +1005,59 @@ class WorkbenchStaticTests(unittest.TestCase):
         self.assertIn("/api/engines/health", script)
         self.assertIn("/v1/synthesize", script)
 
+    def test_phase2_tabs_are_real_and_use_workbench_routes(self):
+        # Phase 2: 나머지 3탭이 안내 화면이 아니라 실제 블록과 API 를 갖는다
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        for marker in (
+            "voiceSpec", "qualitySpec", "qcProgress", "takesTable", "takesKind", "snapshotList", "bundleGates",
+            "bundleTable", "importRecordingsInput", "importBundleInput", "bundleRefreshBtn",
+            "trainParams", "trainRunCard", "trainStartBtn", "trainStopBtn", "runTable", "runDetail", "runLog",
+            "학습 파라미터", "실행 이력", "중간 체크포인트 청취는 Phase 3",
+            "modelTable", "modelDetailCard", "gateSummary", "canaryBtn", "promoteBtn", "rollbackBtn",
+            "regressionTable", "baselineSelect", "listeningSummary", "servingSummary", "requestTable",
+        ):
+            self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
+        self.assertNotIn("Phase 2에서 열립니다", html)  # placeholder 안내가 사라졌다
+        script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
+        for marker in (
+            "/api/voice-spec", "/api/dataset/takes?kind=", "/api/dataset/validate", "/api/bundle/import-recordings",
+            "/api/bundle/import", "/api/runs/config", "/api/runs", "/gate", "/regression", "/canary",
+            "/api/serving", "/api/studio", "/api/recordings/", "/api/takes/", "/api/rollback", "/api/train", "/api/stop",
+            "datasetApi", "trainingApi", "evalApi",
+        ):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+        # UI 는 버튼 활성 조건을 다시 계산하지 않고 서버가 준 canary_ready/promote_ready/reasons 를 그대로 쓴다
+        for marker in ("canary_ready", "promote_ready", "canary_reasons", "promote_reasons", "next_canary_weight", "comparable"):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+        # 중간 체크포인트 청취는 Phase 3 이므로 Phase 2 에는 체크포인트 API 호출이 없다
+        self.assertNotIn("/checkpoints", script)
+        self.assertNotIn("/checkpoints", html)
+
+    def test_connect_legacy_script_contract(self):
+        # M6·N4: 서버 모드에서만 주입되는 어댑터가 배너·링크 재배선·JSONL 위임을 맡는다
+        path = STUDIO / "connect-legacy.js"
+        self.assertTrue(path.is_file(), "connect-legacy.js 가 없다")
+        script = path.read_text(encoding="utf-8")
+        for marker in (
+            "legacyBanner", "deprecated", "/workbench/?tab=dataset", "/api/bundle/import-recordings", ".jsonl",
+            "rewireLinks", "../recorder/", "../eval-ui/", "/recorder/", "/eval/", "addEventListener('change'", "stopPropagation",
+        ):
+            self.assertIn(marker, script, f"connect-legacy.js 에 빠졌다: {marker}")
+        for forbidden in ("https://", "cdn.", "unpkg", "jsdelivr", "googleapis"):
+            self.assertNotIn(forbidden, script)
+        # 원본 index.html 은 건드리지 않았다: file:// 오프라인 번들 도구로 그대로 남는다
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        self.assertNotIn("connect-legacy", html)
+        self.assertEqual(html.count("fetch("), 1)
+        self.assertIn("../recorder/recorder/index.html", html)
+        self.assertIn("../eval-ui/index.html", html)
+
+    @unittest.skipUnless(NODE, "Node.js 가 없어 구문 검사를 건너뜁니다")
+    def test_workbench_scripts_syntax_node_check(self):
+        for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js"):
+            proc = subprocess.run([NODE, "--check", str(STUDIO / name)], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
+
 
 @unittest.skipUnless(NODE, "Node.js 가 없어 CORE JS 실행 검증을 건너뜁니다")
 class StudioCoreNodeTests(unittest.TestCase):

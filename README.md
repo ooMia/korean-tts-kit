@@ -15,7 +15,7 @@ docker compose logs tts
 
 연 주소에서 1. 참조 음성과 2. 평가 문장 30개·학습 문장을 녹음하고 → 2. 학습 시작 → 3. 듣고 승인 → 4. 말하기로 이어진다. 녹음 화면은 지금 읽을 문장을 녹음 버튼 위에 크게 보여 주고, 방금 녹음을 바로 들려주며, 저장하면 다음 문장으로 넘어간다(키보드 `Space` 녹음, `Enter` 저장하고 다음 문장). 처음에는 참조 음성만 녹음해도 4. 말하기에서 사전학습 모델(`base`) 소리를 들어 볼 수 있다.
 
-상단의 **`간편 모드 | 심화 워크벤치`** 로 두 화면을 오간다. 간편 모드(`/`)는 위의 녹음→학습→승인→말하기 동선 그대로이고, 심화 워크벤치(`/workbench/`)에는 같은 `9880` 포트에서 **Engine Console** 탭(엔진 헬스·JSON Schema 동적 옵션·프리셋·`/v1/synthesize` 미리듣기)이 먼저 열린다. 나머지 세 탭(`Voice Spec & QC`, `Training & Experiments`, `Eval & Canary`)은 Phase 2에서 열린다.
+상단의 **`간편 모드 | 심화 워크벤치`** 로 두 화면을 오간다. 간편 모드(`/`)는 위의 녹음→학습→승인→말하기 동선 그대로이고, 심화 워크벤치(`/workbench/`)에는 같은 `9880` 포트에서 4탭이 모두 열린다: **Engine Console**(엔진 헬스·JSON Schema 동적 옵션·프리셋·`/v1/synthesize` 미리듣기), **Voice Spec & QC**(화자 스펙·5항목 품질 게이트·take 이력·데이터 스냅샷·`recordings.jsonl` 가져오기와 번들 게이트), **Training & Experiments**(`canary.json` 파라미터 읽기 전용·학습 시작/중지·실행 이력·로그), **Eval & Canary**(모델별 자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·서빙 상태와 요청 통계). 중간 체크포인트 청취는 Phase 3이다. 예전 선형 허브는 `/studio/legacy/`에서 deprecated 배너와 함께 열리며(`file://` 오프라인 번들 도구로는 그대로), 거기 넣은 `recordings.jsonl` 은 서버 번들로 가져온다.
 
 ## 다음 할 일
 
@@ -32,7 +32,7 @@ docker compose logs tts
 | [`pipeline/`](pipeline/README.md) | 전체 흐름, 대본 고르기, 녹음 검사, 학습 목록, 평가. **여기부터 읽는다** |
 | [`recorder/`](recorder/README.md) | 브라우저 녹음기와 불량 녹음 검사 |
 | [`eval-ui/`](eval-ui/README.md) | 블라인드 튜링(2AFC)·MUSHRA 주관 평가 UI와 평가 세트 매니페스트 준비 스크립트 |
-| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, 심화 워크벤치(`workbench.html`, Engine Console)와 UI 상태(`ui-state.js`)·스키마(`schema/`) |
+| [`studio/`](studio/README.md) | 선형 0→5 파이프라인 허브: 단일 HTML UI, 관계형 `pipeline_bundle.json` CLI, 경량 HTTP 브리지, 심화 워크벤치 4탭(`workbench.html`·`workbench.js`), 레거시 어댑터(`connect-legacy.js`)와 UI 상태(`ui-state.js`)·스키마(`schema/`) |
 | [`engines/`](docs/architecture-boundaries.md) · [`controller/`](docs/architecture-boundaries.md) | 3계층 경계: 서드파티 TTS 래퍼(`engines/`), JSON Schema 동적 옵션 계약, 얇은 HTTP 컨트롤러(`controller/`). 통합 서버(`9880`)는 컨트롤러의 핵심 함수를 같은 프로세스에 임베드한다. 설계는 [`docs/architecture-boundaries.md`](docs/architecture-boundaries.md) |
 | [`voice-spec/`](voice-spec/README.md) | 이미 있는 긴 녹음을 자르고 형식을 검사 |
 | [`research/`](research/README.md) | 지금까지의 실험, 원자료, 결과와 재현 명령 |

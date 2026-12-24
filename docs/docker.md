@@ -67,10 +67,13 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 같은 `9880` 포트에서 열린다. 간편 모드 상단의 **`심화 워크벤치`** 또는 주소로 들어간다. (`?tab=engine|dataset|training|eval` 로 탭을 바로 열 수 있고, 선택 상태는 브라우저에 저장된다.)
 
-- **① Engine Console** (사용 가능): 엔진 헬스(`GET /api/engines/health`)·엔진/스타일 선택·JSON Schema 동적 옵션 폼(`GET /api/engines`)·옵션 프리셋 저장(`GET/POST /api/engines/presets` → `data/studio/engine-presets.json`)·합성 미리듣기(`POST /v1/synthesize`).
-- **② Voice Spec & QC**, **③ Training & Experiments**, **④ Eval & Canary**: Phase 2에서 열린다(안내 화면만 있다). 지금은 간편 모드의 각 단계와 `GET /api/studio`·`GET /api/serving` 으로 같은 일을 할 수 있다.
+- **① Engine Console**: 엔진 헬스(`GET /api/engines/health`)·엔진/스타일 선택·JSON Schema 동적 옵션 폼(`GET /api/engines`)·옵션 프리셋 저장(`GET/POST /api/engines/presets` → `data/studio/engine-presets.json`)·합성 미리듣기(`POST /v1/synthesize`).
+- **② Voice Spec & Dataset QC**: 화자 스펙과 5항목 품질 게이트 기준(`GET /api/voice-spec`), take 이력과 품질 결과(`GET /api/dataset/takes?kind=train|eval`, `POST /api/recordings/<종류>/<번호>/adopt/<take>`), 데이터 스냅샷(`GET /api/dataset`), 번들 검증·단계 게이트(`GET /api/bundle`, `POST /api/dataset/validate`), `recordings.jsonl` 가져오기(`POST /api/bundle/import-recordings`, 본문 상한 4MB, `413/422/409`)·번호들 JSON 병합(`POST /api/bundle/import`) → `data/studio/pipeline_bundle.json`.
+- **③ Training & Experiments**: `scripts/canary.json` 학습 파라미터 읽기 전용(`GET /api/runs/config`, 경로·GPU 명령 제외), 학습 시작/중지(`POST /api/train`·`/api/stop`), 실행 이력(`GET /api/runs`)과 로그 꼬리(`GET /api/runs/<id>`, 40줄). 중간 체크포인트 청취는 Phase 3이다.
+- **④ Eval & Canary**: 모델 목록(`GET /api/studio`), 자동 게이트 결과와 버튼 준비 상태(`GET /api/models/<id>/gate`, 게이트 전 `gate: null`, `canary_ready`·`promote_ready`·사유를 서버가 계산), 회귀 지표·청취 요약(`GET /api/models/<id>/regression?baseline=`), 카나리 10→50→100(`POST /api/models/<id>/canary`), 승격·롤백(`POST /api/models/<id>/promote`·`/api/rollback`), 서빙·요청 통계(`GET /api/serving`).
+- **레거시 선형 허브**는 `/studio/legacy/` 에서 연다. deprecated 배너와 링크 재배선이 붙고, 거기서 `recordings.jsonl` 을 Import 하면 서버 번들로 가져온다. 원본 `studio/index.html` 은 `file://` 오프라인 번들 도구로 그대로 남는다.
 - `POST /v1/synthesize` 는 `{"text","style","engine","options"}` 만 받는다. `gpt_sovits` 엔진은 게이트웨이의 엔진 풀·GPU 잠금·쉼(pause) 규칙을 그대로 쓰고, 학습·평가 중이면 503(`engine_paused`)으로 답한다. 참조 음성이 없으면 409(`reference_missing`). 합성 결과는 `X-TTS-Engine` 헤더로 엔진을 알린다.
-- 이 화면과 `/api/engines*`·`/v1/synthesize` · `/workbench/` 도 간편 모드와 같은 “이 PC 전용”(루프백 + 프록시 헤더 0 + Bearer 토큰) 규칙을 따른다.
+- 이 화면과 `/api/engines*`·`/v1/synthesize` · `/workbench/` · `/api/dataset*` · `/api/bundle*` · `/api/runs*` · `/api/voice-spec` · `/studio/legacy/` 도 간편 모드와 같은 “이 PC 전용”(루프백 + 프록시 헤더 0 + Bearer 토큰) 규칙을 따른다.
 
 ## 4. 이렇게 정한 이유
 

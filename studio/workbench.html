@@ -7,7 +7,8 @@
 <style>
   :root {
     --bg: #f4f6f9; --card: #ffffff; --text: #1c2430; --muted: #5d6b7a; --line: #dbe2ea;
-    --accent: #2457d6; --good: #157347; --good-soft: #e3f5ea; --bad: #b42318; --bad-soft: #fde8e6;
+    --accent: #2457d6; --good: #157347; --good-soft: #e3f5ea; --warn: #8a5a00; --warn-soft: #fff3d6;
+    --bad: #b42318; --bad-soft: #fde8e6;
     --radius: 14px; --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.06);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   }
@@ -17,6 +18,8 @@
   body { background: var(--bg); color: var(--text); line-height: 1.55; font-size: 15px; }
   button, input, select, textarea { font: inherit; color: var(--text); }
   a { color: var(--accent); }
+  code { background: #eef2f6; border: 1px solid #dde4ec; border-radius: 6px; padding: 0 5px; font-size: 0.86em; }
+  h3 { margin: 14px 0 8px; font-size: 0.95rem; }
   .top { background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
   .top-inner { max-width: 1020px; margin: 0 auto; padding: 12px 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .mode-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -33,19 +36,26 @@
   main { max-width: 1020px; margin: 0 auto; padding: 14px 16px 56px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; margin: 0 0 14px; }
   .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+  .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
+  .card-head h2 { margin: 0; }
+  .card-head .spacer { flex: 1 1 20px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
   .grow { flex: 1 1 240px; min-width: 0; }
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  label.field.inline { flex-direction: row; align-items: center; gap: 6px; }
+  label.field.inline select { width: auto; }
   input[type="text"], input[type="number"], select, textarea { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; width: 100%; min-width: 0; }
   textarea { resize: vertical; min-height: 76px; line-height: 1.5; }
-  button { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 14px; cursor: pointer; font-weight: 600; }
-  button:hover:not(:disabled) { background: #f3f6fb; border-color: #c5d0de; }
+  button, a.button-link { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 14px; cursor: pointer; font-weight: 600; }
+  a.button-link { text-decoration: none; color: var(--text); display: inline-block; }
+  button:hover:not(:disabled), a.button-link:hover { background: #f3f6fb; border-color: #c5d0de; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary, a.button-link.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .hint { margin: 8px 0 0; color: var(--muted); font-size: 0.86rem; }
   .muted { color: var(--muted); }
+  .small-note { font-weight: 400; font-size: 0.8rem; }
   .hint.good { color: var(--good); }
-  .hint.bad { color: var(--bad); }
+  .hint.bad, .bad { color: var(--bad); }
   .option-group { border: 1px solid var(--line); border-radius: 11px; padding: 10px 14px 14px; margin: 0 0 12px; background: #fbfcfe; min-width: 0; }
   .option-group > legend { font-size: 0.84rem; font-weight: 700; color: #455263; padding: 0 6px; }
   .option-row { padding: 8px 0; border-bottom: 1px dashed #e6ebf2; }
@@ -75,6 +85,42 @@
   .placeholder { border: 1px dashed var(--line); border-radius: 12px; padding: 22px 18px; background: #fbfcfe; }
   .placeholder h2 { margin: 0 0 6px; font-size: 1.05rem; }
   .placeholder ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+  /* ② QC · ③ Training · ④ Eval 공용 표·배지 */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 11px; margin-top: 8px; }
+  table.res { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  table.res th, table.res td { text-align: left; padding: 7px 9px; border-bottom: 1px solid #edf1f6; vertical-align: top; }
+  table.res th { background: #f7f9fc; color: #455263; font-weight: 700; white-space: nowrap; }
+  table.res tr:last-child td { border-bottom: 0; }
+  table.res td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.res td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; }
+  table.res tr.selected td { background: #eef4ff; }
+  .empty-cell { color: var(--muted); text-align: center !important; padding: 14px !important; }
+  .pill { display: inline-block; font-size: 0.72rem; font-weight: 700; border-radius: 999px; padding: 2px 8px; border: 1px solid transparent; white-space: nowrap; }
+  .pill.ok { background: var(--good-soft); color: var(--good); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .pill.neutral { background: #eef2f6; color: #455263; border-color: #d9e0e8; }
+  .gates { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .gate-badge { font-size: 0.76rem; font-weight: 700; border-radius: 999px; padding: 3px 10px; border: 1px solid var(--line); background: #fff; white-space: nowrap; }
+  .gate-badge.ready { background: #eaf1ff; border-color: #b9cdfa; color: #1f47b8; }
+  .gate-badge.done { background: var(--good-soft); border-color: #a9dcbe; color: var(--good); }
+  .gate-badge.skipped { background: #eef2f6; color: var(--muted); }
+  .gate-badge.unmet { background: #fff; color: var(--muted); }
+  .q-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .q-chip { font-size: 0.72rem; border-radius: 7px; padding: 1px 6px; border: 1px solid var(--line); background: #fbfcfe; white-space: nowrap; }
+  .q-chip.pass { color: var(--good); border-color: #bfe3cd; background: #f2fbf6; }
+  .q-chip.warn { color: var(--warn); border-color: #f0dca6; background: #fff9e8; }
+  .q-chip.fail { color: var(--bad); border-color: #f0c0bb; background: #fdf1f0; }
+  .err-list { margin: 8px 0 0; padding-left: 18px; color: var(--bad); font-size: 0.84rem; }
+  .warn-list { margin: 6px 0 0; padding-left: 18px; color: var(--warn); font-size: 0.82rem; }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0 0; font-size: 0.86rem; }
+  dl.kv dt { color: var(--muted); font-weight: 600; }
+  dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  .button-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .action-reasons { margin: 8px 0 0; padding: 8px 10px; background: var(--warn-soft); border: 1px solid #f0dca6; border-radius: 9px; color: var(--warn); font-size: 0.82rem; white-space: pre-line; }
+  .action-reasons:empty { display: none; }
+  .event-line { font-size: 0.82rem; padding: 4px 0; border-bottom: 1px dashed #e6ebf2; color: #33404f; }
+  .event-line:last-child { border-bottom: 0; }
 </style>
 </head>
 <body>
@@ -94,6 +140,7 @@
   </div>
 </header>
 <main>
+  <!-- Phase 2: ② Voice Spec & Dataset QC · ③ Training & Experiments · ④ Eval & Canary 실동작 (중간 체크포인트 청취는 Phase 3) -->
   <section id="panel-engine" role="tabpanel" aria-labelledby="tab-engine">
     <section class="card" id="healthCard">
       <h2>엔진 헬스</h2>
@@ -140,38 +187,186 @@
   </section>
 
   <section id="panel-dataset" role="tabpanel" aria-labelledby="tab-dataset" hidden>
-    <div class="placeholder">
-      <h2>② Voice Spec &amp; Dataset QC — Phase 2에서 열립니다</h2>
-      <p class="muted">화자 스펙 실측, 문장별 take 이력과 5항목 품질 게이트, 데이터 스냅샷, 파이프라인 번들과 게이트, 녹음 가져오기(recordings.jsonl)가 이 탭에 들어옵니다.</p>
-      <ul>
-        <li>화자 스펙: 참조 음성의 길이·샘플레이트·채널·비트와 기준(3.0–10.0초, Mono, 16-bit)</li>
-        <li>녹음 진행·take 이력·품질 검사 결과·데이터 스냅샷·단계별 게이트</li>
-      </ul>
-      <p class="hint">지금은 간편 모드의 녹음 화면과 <a href="/api/studio">/api/studio</a> 로 진행 현황을 볼 수 있습니다.</p>
-    </div>
+    <section class="card" id="voiceSpecCard">
+      <div class="card-head">
+        <h2>② Voice Spec &amp; Dataset QC — 화자 스펙 · 5항목 품질 게이트</h2>
+        <button id="datasetRefreshBtn" type="button">새로고침</button>
+      </div>
+      <div id="voiceSpec"><p class="empty">불러오는 중…</p></div>
+      <h3>5항목 품질 게이트 기준</h3>
+      <div id="qualitySpec"></div>
+      <h3>녹음 진행</h3>
+      <div id="qcProgress"><p class="empty">불러오는 중…</p></div>
+      <p class="hint" id="qcMissing"></p>
+      <div class="button-row">
+        <a class="button-link" href="/recorder/?set=ref">참조 음성 녹음 계속하기</a>
+        <a class="button-link" href="/recorder/?set=eval">평가 문장 녹음 계속하기</a>
+        <a class="button-link" href="/recorder/?set=train" id="qcContinueTrain">학습 문장 녹음 계속하기</a>
+      </div>
+    </section>
+
+    <section class="card" id="takesCard">
+      <div class="card-head">
+        <h2>take 이력</h2>
+        <div class="row">
+          <label class="field inline">종류
+            <select id="takesKind">
+              <option value="train">학습 문장 (train)</option>
+              <option value="eval">평가 문장 (eval)</option>
+            </select>
+          </label>
+          <button id="takesRefreshBtn" type="button">새로고침</button>
+        </div>
+      </div>
+      <p class="hint">반영됨(★) 한 take 가 데이터에 들어갑니다. 각 take 의 5항목 품질 결과는 항목에 마우스를 올리면 수치가 보입니다.</p>
+      <div class="table-wrap">
+        <table class="res" id="takesTable">
+          <thead><tr><th>문장</th><th>take</th><th>파일</th><th>길이</th><th>시각</th><th>상태</th><th>품질(5항목)</th><th>동작</th></tr></thead>
+          <tbody><tr><td colspan="8" class="empty-cell">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint" id="takesStatus" role="status"></p>
+      <audio id="takePlayer" controls hidden></audio>
+    </section>
+
+    <section class="card" id="snapshotCard">
+      <div class="card-head">
+        <h2>데이터 스냅샷 · 파이프라인 번들</h2>
+        <button id="bundleRefreshBtn" type="button">번들 다시 검증</button>
+      </div>
+      <div id="snapshotList"><p class="empty">불러오는 중…</p></div>
+      <h3>작업용 번들 <span class="muted small-note">data/studio/pipeline_bundle.json</span></h3>
+      <div id="bundleSummary"></div>
+      <div id="bundleGates" class="gates"></div>
+      <div id="bundleErrors"></div>
+      <div class="table-wrap">
+        <table class="res" id="bundleTable">
+          <thead><tr><th>prompt_id</th><th>take</th><th>role</th><th>speaker_id</th><th>group_id</th><th>parent_id</th><th>status</th><th>split</th><th>sha256</th></tr></thead>
+          <tbody><tr><td colspan="9" class="empty-cell">아직 가져온 아티팩트가 없습니다.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="importCard">
+      <h2>녹음 · 번들 가져오기</h2>
+      <p class="hint">독립 녹음기로 받아 둔 <code>recordings.jsonl</code> 을 올리면 서버 번들에 병합하고 단계 게이트를 다시 계산합니다(분할 ratio 0.1 · seed 42). <code>pipeline_bundle.json</code> 도 같은 버튼 자리에서 받습니다.</p>
+      <div class="row">
+        <label class="field grow">recordings.jsonl
+          <input type="file" id="importRecordingsInput" accept=".jsonl,application/x-ndjson,text/plain">
+        </label>
+        <label class="field grow">pipeline_bundle.json
+          <input type="file" id="importBundleInput" accept=".json,application/json">
+        </label>
+      </div>
+      <p class="hint" id="importStatus" role="status"></p>
+    </section>
   </section>
 
   <section id="panel-training" role="tabpanel" aria-labelledby="tab-training" hidden>
-    <div class="placeholder">
-      <h2>③ Training &amp; Experiments — Phase 2에서 열립니다</h2>
-      <p class="muted">학습 파라미터(읽기 전용), 학습 시작·중지와 로그, 실행 이력, 데이터 스냅샷과 모델 연결이 이 탭에 들어옵니다. 중간 체크포인트 청취는 Phase 3입니다.</p>
-      <ul>
-        <li>학습 설정 표시, 실행 이력(data/runs), 단계별 소요·GPU 피크</li>
-      </ul>
-      <p class="hint">지금은 간편 모드 2. 학습에서 시작하고 기록을 볼 수 있습니다.</p>
-    </div>
+    <section class="card" id="trainParamsCard">
+      <div class="card-head">
+        <h2>③ Training &amp; Experiments — 학습 파라미터 <span class="muted small-note">읽기 전용 · scripts/canary.json</span></h2>
+        <button id="trainingRefreshBtn" type="button">새로고침</button>
+      </div>
+      <div class="table-wrap">
+        <table class="res" id="trainParams">
+          <thead><tr><th>구획</th><th>항목</th><th>값</th></tr></thead>
+          <tbody><tr><td colspan="3" class="empty-cell">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="trainRunCard">
+      <h2>학습 시작 · 중지</h2>
+      <p id="trainMissing"></p>
+      <p class="hint" id="trainWorkState"></p>
+      <div class="row">
+        <button id="trainStartBtn" class="primary" type="button">학습 시작</button>
+        <button id="trainStopBtn" type="button" hidden>멈추기</button>
+      </div>
+      <p class="hint" id="trainStatus" role="status"></p>
+      <pre class="preview" id="trainLog" hidden tabindex="0" aria-label="작업 기록"></pre>
+      <p class="hint">중간 체크포인트 청취는 Phase 3에서 열립니다. 지금은 실행이 끝난 뒤 자동 평가와 청취 승인으로 확인합니다.</p>
+    </section>
+
+    <section class="card" id="runHistoryCard">
+      <h2>실행 이력 <span class="muted small-note">data/runs/*/job.json</span></h2>
+      <div class="table-wrap">
+        <table class="res" id="runTable">
+          <thead><tr><th>모델</th><th>스냅샷</th><th>상태</th><th>시작</th><th>소요(초)</th><th>GPU 피크(MiB)</th><th>등록</th><th>로그</th></tr></thead>
+          <tbody><tr><td colspan="8" class="empty-cell">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <div id="runDetail" hidden>
+        <h3 id="runDetailTitle"></h3>
+        <div id="runSteps"></div>
+        <pre class="preview" id="runLog" tabindex="0" aria-label="실행 로그"></pre>
+      </div>
+    </section>
   </section>
 
   <section id="panel-eval" role="tabpanel" aria-labelledby="tab-eval" hidden>
-    <div class="placeholder">
-      <h2>④ Eval &amp; Canary — Phase 2에서 열립니다</h2>
-      <p class="muted">모델 목록과 상태, 버전 간 A/B 회귀 지표, 승격 게이트, 카나리 10→50→100, 서빙 상태와 요청 통계, 듣고 승인 링크가 이 탭에 들어옵니다.</p>
-      <ul>
-        <li>자동 게이트 지표(CER·RTF·p95)와 청취 승인 요약</li>
-        <li>서빙 상태·최근 이벤트·요청 통계(<a href="/api/serving">/api/serving</a>)</li>
-      </ul>
-      <p class="hint">지금은 간편 모드 3. 듣고 고르기에서 승인·승격을 할 수 있습니다.</p>
-    </div>
+    <section class="card" id="modelListCard">
+      <div class="card-head">
+        <h2>④ Eval &amp; Canary — 모델 목록</h2>
+        <button id="evalRefreshBtn" type="button">새로고침</button>
+      </div>
+      <div class="table-wrap">
+        <table class="res" id="modelTable">
+          <thead><tr><th>모델</th><th>상태</th><th>학습</th><th>데이터</th><th>자동 게이트</th><th>승인</th><th>지금 쓰는 모델</th><th>선택</th></tr></thead>
+          <tbody><tr><td colspan="8" class="empty-cell">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="hint" id="modelListStatus" role="status"></p>
+    </section>
+
+    <section class="card" id="modelDetailCard" hidden>
+      <h2 id="modelDetailTitle">모델 상세</h2>
+      <p class="hint" id="modelMeta"></p>
+      <div id="gateSummary"></div>
+      <div class="button-row" id="evalActions">
+        <button id="evaluateBtn" type="button">자동 평가 다시</button>
+        <a class="button-link primary" id="listeningLink" href="/eval/">듣고 승인 →</a>
+        <button id="canaryBtn" type="button">카나리</button>
+        <button id="promoteBtn" class="primary" type="button">이 모델 쓰기</button>
+        <button id="rollbackBtn" type="button">되돌리기</button>
+      </div>
+      <div class="action-reasons" id="evalReasons"></div>
+      <p class="hint" id="evalStatus" role="status"></p>
+    </section>
+
+    <section class="card" id="regressionCard" hidden>
+      <div class="card-head">
+        <h2>회귀 지표 (기준 모델 비교)</h2>
+        <label class="field inline">기준
+          <select id="baselineSelect"></select>
+        </label>
+      </div>
+      <p class="hint" id="regressionNote"></p>
+      <div class="table-wrap">
+        <table class="res" id="regressionTable">
+          <thead><tr><th>지표</th><th>기준</th><th>후보</th><th>차이</th><th>기준선</th><th>통과</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div id="regressionFailures"></div>
+      <h3>청취 요약</h3>
+      <div id="listeningSummary"></div>
+    </section>
+
+    <section class="card" id="servingCard">
+      <h2>서빙 상태 · 요청 통계</h2>
+      <div id="servingSummary"></div>
+      <h3>최근 이벤트</h3>
+      <div id="servingEvents"></div>
+      <h3>모델별 요청</h3>
+      <div class="table-wrap">
+        <table class="res" id="requestTable">
+          <thead><tr><th>모델</th><th>요청 수</th><th>실패</th><th>p95(초)</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
   </section>
 </main>
 </body>

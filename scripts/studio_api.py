@@ -17,8 +17,11 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
   GET  /api/engines/presets             엔진별 옵션 프리셋 (data/studio/engine-presets.json)
   POST /api/engines/presets             옵션을 그 엔진 options_schema 로 검증해 저장한다
   GET  /api/serving                     서빙 상태·최근 이벤트·모델별 요청 통계
+  GET  /studio/legacy/                  예전 선형 허브(오프라인 file:// 번들 도구). serve 시 connect-legacy.js 가 배너·링크 재배선·recordings.jsonl 업로드 위임을 붙인다
 
 - /api/engines · /api/engines/health · /v1/synthesize 는 controller/ 핵심을 임베드한 tts_gateway 쪽에서 답한다.
+- 심화 워크벤치의 ② QC · ③ Training · ④ Eval 라우트(/api/dataset* · /api/bundle* · /api/runs* · /api/voice-spec ·
+  /api/models/<id>/gate|regression|canary)는 studio_workbench.py 가 Studio.answer 에서 위임받아 답한다.
 
 - 이 PC 의 주소(localhost)로 온 요청에만 답한다. 터널로 게이트웨이를 밖에 열어도 녹음과 학습은 열리지 않는다.
 - 명령은 정해진 것만 실행하고, 요청에서 온 글을 명령에 넣지 않는다. 모델 이름은 형식과 등록 여부를 확인한다.
@@ -58,11 +61,15 @@ PAGES = {
     "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "workbench.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
+    # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
+    # 서버 모드에서만 connect-legacy.js 가 deprecated 배너·절대 경로 재배선·recordings.jsonl 업로드 위임을 붙인다.
+    "/studio/legacy/": ("studio/index.html", ("session.js", "ui-state.js", "connect-legacy.js")),
 }
 SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
-        "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "engine-console.js", "workbench.js",
+        "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
+        "engine-console.js", "workbench.js",
     )
 }
 REFERENCE = {
@@ -195,7 +202,7 @@ class Studio:
 
     # --- 길 찾기 ---
 
-    def answer(self, method: str, path: str, headers, read: Callable[[int], bytes]) -> Reply:
+    def answer(self, method: str, path: str, headers, read: Callable[[int], bytes], query: str = "") -> Reply:
         routes = (
             ("GET", r"/api/studio", lambda: Reply(self.status())),
             ("GET", r"/api/prompts/(ref|eval|train)", lambda kind: Reply(self.prompts(kind))),
@@ -224,7 +231,12 @@ class Studio:
                     return action(*match.groups())
                 except Stop as exc:
                     raise Problem(409, str(exc)) from exc
-        raise Problem(405 if found else 404, "이 주소에서는 할 수 없는 요청이다." if found else "없는 주소다.")
+        if found:
+            raise Problem(405, "이 주소에서는 할 수 없는 요청이다.")
+        # ② QC · ③ Training · ④ Eval 라우트는 studio_workbench.py 가 맡는다(없는 주소면 그쪽이 404).
+        import studio_workbench
+
+        return studio_workbench.answer(self, method, path, query, headers, read)
 
     # --- 문장과 녹음 ---
 
@@ -523,6 +535,7 @@ class Studio:
             current = bool(gate) and gate["baseline"] == state["prod"]
             models.append({
                 "id": model["model_id"], "status": model["status"], "created_at": model["created_at"],
+                "dataset_version": model["dataset_version"], "parent_model_id": model.get("parent_model_id"),
                 "trained": model["dataset_version"] is not None,
                 "gate": gate and {key: gate.get(key) for key in ("passed", "reasons", "cer", "rtf", "p95_sec")},
                 "current": current,
