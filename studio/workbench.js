@@ -1,14 +1,1069 @@
-/* 심화 워크벤치(/workbench/) 셸: 4탭 전환 · 딥링크(?tab=) · 서버 상태 칩 · Engine Console 마운트.
-   - 탭 전환은 숨김/표시만 하고 다시 요청하지 않는다.
-   - 선택 상태(모드·탭·엔진·옵션)는 uiState(korean-tts-kit-ui-v1)에 남긴다.
+/* 심화 워크벤치(/workbench/) 셸: 4탭 전환 · 딥링크(?tab=) · 서버 상태 칩 · Engine Console 마운트
+   + ② Voice Spec & Dataset QC · ③ Training & Experiments · ④ Eval & Canary 탭(Phase 2 실동작).
+   - 탭은 처음 열 때 한 번 불러오고, 탭 전환만으로 다시 요청하지 않는다(새로고침 버튼·동작 뒤에 갱신).
+   - 선택 상태(모드·탭·엔진·옵션·모델·기준)는 uiState(korean-tts-kit-ui-v1)에 남긴다.
+   - 규칙 판정(게이트·카나리 가능 여부·품질 검사)은 서버가 준 값만 표시하고 UI에서 다시 계산하지 않는다.
    - Engine Console 의 동적 폼·헬스·프리셋·미리듣기는 studio/engine-console.js 가 맡는다. */
 'use strict';
 (function () {
   const TABS = ['engine', 'dataset', 'training', 'eval'];
+  const STAGES = ['0', '0-1', '0-2', '1', '2', '3', '4', '5'];
+  const QUALITY_NAMES = { clipping: '클리핑', volume: '볼륨', duration: '길이', padding: '앞뒤 침묵', snr: '추정 SNR' };
   const $ = function (id) { return document.getElementById(id); };
   const tabButtons = TABS.map(function (name) { return $('tab-' + name); });
   let activeTab = 'engine';
   let consoleApi = null;
+
+  function make(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        const value = attrs[key];
+        if (value === undefined || value === null || value === false) return;
+        if (key === 'text') node.textContent = value;
+        else if (key === 'className') node.className = value;
+        else if (key === 'dataset') Object.assign(node.dataset, value);
+        else if (key === 'style') node.setAttribute('style', String(value));
+        else node.setAttribute(key, String(value));
+      });
+    }
+    if (children !== undefined && children !== null) {
+      (Array.isArray(children) ? children : [children]).forEach(function (child) {
+        if (child === undefined || child === null) return;
+        node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      });
+    }
+    return node;
+  }
+
+  function tbody(id) { return document.querySelector('#' + id + ' tbody'); }
+
+  function emptyRow(cols, text) {
+    return make('tr', null, make('td', { colspan: cols, className: 'empty-cell', text: text }));
+  }
+
+  function errorMessage(error) { return error && error.message ? error.message : String(error); }
+
+  function pill(text, tone) { return make('span', { className: 'pill ' + (tone || 'neutral'), text: text }); }
+
+  async function postJson(path, body) {
+    const options = { method: 'POST' };
+    if (body !== undefined) {
+      options.headers = { 'Content-Type': 'application/json' };
+      options.body = JSON.stringify(body);
+    } else {
+      options.body = '';
+    }
+    return studio.json(path, options);
+  }
+
+  // --- ② Voice Spec & Dataset QC --------------------------------------------------------------
+
+  const datasetApi = (function () {
+    let loaded = false;
+    let takesKind = 'train';
+
+    async function load() {
+      loaded = true;
+      await refreshAll();
+    }
+
+    async function refreshAll() {
+      await Promise.allSettled([loadVoice(), loadProgress(), loadTakes(), loadBundle(), loadSnapshots()]);
+    }
+
+    async function loadVoice() {
+      try {
+        const data = await studio.json('/api/voice-spec');
+        renderVoiceSpec(data);
+        renderQualitySpec(data);
+      } catch (error) {
+        $('voiceSpec').textContent = '화자 스펙을 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderVoiceSpec(spec) {
+      const box = $('voiceSpec');
+      box.replaceChildren();
+      const ref = spec.ref || {};
+      const limits = spec.limits || {};
+      const rows = [];
+      if (ref.exists) {
+        const size = ref.duration_sec !== null && ref.duration_sec !== undefined ? ref.duration_sec + '초' : '길이를 읽지 못함';
+        rows.push(['참조 음성 (실측)', size + ' · ' + (ref.sample_rate || '?') + 'Hz · ' + (ref.channels || '?') + 'ch · ' + (ref.bit_depth || '?') + '-bit']);
+      } else {
+        rows.push(['참조 음성', '아직 없습니다 — /recorder/?set=ref 에서 녹음합니다.']);
+      }
+      rows.push(['기준', limits.min_sec + '–' + limits.max_sec + '초 · Mono(' + limits.channels + 'ch) · ' + limits.bit_depth + '-bit PCM · 목표 샘플레이트 ' + (limits.target_sr || []).join(' / ') + 'Hz']);
+      rows.push(['허용 라이선스', (spec.licenses || []).join(', ')]);
+      rows.push(['화자', spec.speaker || '—']);
+      const dl = make('dl', { className: 'kv' });
+      rows.forEach(function (pair) {
+        dl.appendChild(make('dt', { text: pair[0] }));
+        dl.appendChild(make('dd', { text: pair[1] }));
+      });
+      box.appendChild(dl);
+    }
+
+    function renderQualitySpec(spec) {
+      const t = spec.thresholds || {};
+      const items = [
+        ['clipping', '클리핑', '|샘플| ≥ ' + t.clip_abs + ' 가 하나라도 있으면 불량'],
+        ['volume', '볼륨', 'RMS dBFS — 경고 < ' + t.rms_warn_dbfs + ', 불량 < ' + t.rms_fail_dbfs],
+        ['duration', '길이', t.min_sec + '–' + t.max_sec + '초 밖이면 불량'],
+        ['padding', '앞뒤 침묵', '경고 > ' + t.pad_warn_ms + 'ms, 불량 > ' + t.pad_fail_ms + 'ms'],
+        ['snr', '추정 SNR', '경고 < ' + t.snr_warn_db + 'dB, 불량 < ' + t.snr_fail_db + 'dB']
+      ];
+      const box = $('qualitySpec');
+      box.replaceChildren();
+      const chips = make('div', { className: 'q-chips' });
+      items.forEach(function (item) {
+        chips.appendChild(make('span', { className: 'q-chip', dataset: { quality: item[0] }, text: item[1] }));
+      });
+      box.appendChild(chips);
+      const dl = make('dl', { className: 'kv', style: 'margin-top:8px' });
+      items.forEach(function (item) {
+        dl.appendChild(make('dt', { text: item[1] }));
+        dl.appendChild(make('dd', { text: item[2] }));
+      });
+      box.appendChild(dl);
+    }
+
+    async function loadProgress() {
+      try {
+        const data = await studio.json('/api/studio');
+        renderProgress(data);
+      } catch (error) {
+        $('qcProgress').textContent = '녹음 진행을 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderProgress(data) {
+      const rec = data.recordings || {};
+      const box = $('qcProgress');
+      box.replaceChildren();
+      const dl = make('dl', { className: 'kv' });
+      [['ref', '참조 음성'], ['eval', '평가 문장'], ['train', '학습 문장']].forEach(function (pair) {
+        const item = rec[pair[0]] || { done: 0, total: 0 };
+        dl.appendChild(make('dt', { text: pair[1] }));
+        const dd = make('dd');
+        dd.appendChild(make('span', { text: item.done + ' / ' + item.total }));
+        if (item.total > 0 && item.done >= item.total) dd.appendChild(make('span', { className: 'pill ok', style: 'margin-left:6px', text: '완료' }));
+        dl.appendChild(dd);
+      });
+      box.appendChild(dl);
+      const missing = data.missing || [];
+      $('qcMissing').textContent = missing.length ? '더 녹음할 것: ' + missing.join(', ') : '녹음이 준비됐습니다.';
+      $('qcMissing').className = missing.length ? 'hint' : 'hint good';
+    }
+
+    async function loadTakes() {
+      try {
+        const data = await studio.json('/api/dataset/takes?kind=' + encodeURIComponent(takesKind));
+        renderTakes(data);
+      } catch (error) {
+        const body = tbody('takesTable');
+        body.replaceChildren(emptyRow(8, 'take 를 불러오지 못했다: ' + errorMessage(error)));
+      }
+    }
+
+    function renderTakes(data) {
+      const body = tbody('takesTable');
+      body.replaceChildren();
+      const takes = data.takes || {};
+      const ids = Object.keys(takes).sort();
+      if (!ids.length) {
+        body.appendChild(emptyRow(8, '저장된 take 가 없습니다. /recorder/ 에서 녹음하면 여기에 쌓입니다.'));
+        $('takesStatus').textContent = '';
+        return;
+      }
+      let count = 0;
+      ids.forEach(function (id) {
+        takes[id].forEach(function (item) {
+          count += 1;
+          const row = make('tr', { dataset: { prompt: id, take: String(item.take), kind: data.kind } });
+          row.appendChild(make('td', { className: 'mono', text: id }));
+          row.appendChild(make('td', { className: 'num', text: '#' + item.take }));
+          row.appendChild(make('td', { className: 'mono', text: item.filename || '—' }));
+          row.appendChild(make('td', { className: 'num', text: item.duration_sec !== null && item.duration_sec !== undefined ? Number(item.duration_sec).toFixed(2) + '초' : '—' }));
+          row.appendChild(make('td', { className: 'mono', text: item.created_at || '—' }));
+          const status = make('td');
+          status.appendChild(pill(item.adopted ? '★ 반영됨' : '미채택', item.adopted ? 'ok' : 'neutral'));
+          if (item.read_only) status.appendChild(make('span', { className: 'pill warn', style: 'margin-left:4px', text: '가져온 녹음' }));
+          row.appendChild(status);
+          const qCell = make('td');
+          const q = item.quality || { verdict: 'unknown', checks: [] };
+          const verdict = q.verdict === 'pass' ? ['통과', 'ok'] : q.verdict === 'warn' ? ['경고', 'warn'] : q.verdict === 'fail' ? ['불량', 'bad'] : ['알 수 없음', 'neutral'];
+          qCell.appendChild(pill(verdict[0], verdict[1]));
+          const chips = make('div', { className: 'q-chips', style: 'margin-top:4px' });
+          (q.checks || []).forEach(function (check) {
+            const mark = check.status === 'pass' ? '✓' : check.status === 'warn' ? '!' : '✕';
+            chips.appendChild(make('span', {
+              className: 'q-chip ' + check.status, title: check.detail || '',
+              dataset: { check: check.id }, text: (QUALITY_NAMES[check.id] || check.label || check.id) + ' ' + mark
+            }));
+          });
+          qCell.appendChild(chips);
+          row.appendChild(qCell);
+          const actions = make('td');
+          if (item.read_only) {
+            actions.appendChild(make('span', { className: 'muted', text: '읽기 전용' }));
+          } else {
+            if (!item.adopted) {
+              const adopt = make('button', { type: 'button', dataset: { action: 'adopt' }, text: '반영' });
+              adopt.addEventListener('click', function () { adoptTake(data.kind, id, item.take, adopt); });
+              actions.appendChild(adopt);
+            }
+            const play = make('button', { type: 'button', dataset: { action: 'play' }, text: '듣기', style: 'margin-left:4px' });
+            play.addEventListener('click', function () { playTake(data.kind, id, item.take); });
+            actions.appendChild(play);
+          }
+          row.appendChild(actions);
+          body.appendChild(row);
+        });
+      });
+      $('takesStatus').textContent = count + '개 take · ' + (data.kind === 'train' ? '학습 문장' : '평가 문장');
+      $('takesStatus').className = 'hint';
+    }
+
+    async function adoptTake(kind, id, take, button) {
+      button.disabled = true;
+      try {
+        await postJson('/api/recordings/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id) + '/adopt/' + take);
+        await Promise.allSettled([loadTakes(), loadProgress(), loadBundle()]);
+        $('takesStatus').textContent = id + ' take #' + take + ' 를 반영했습니다.';
+        $('takesStatus').className = 'hint good';
+      } catch (error) {
+        $('takesStatus').textContent = '반영하지 못했다: ' + errorMessage(error);
+        $('takesStatus').className = 'hint bad';
+        button.disabled = false;
+      }
+    }
+
+    async function playTake(kind, id, take) {
+      try {
+        const response = await studio.call('/api/takes/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id) + '/' + take + '.wav');
+        const blob = await response.blob();
+        const player = $('takePlayer');
+        if (player.dataset.url) URL.revokeObjectURL(player.dataset.url);
+        const url = URL.createObjectURL(blob);
+        player.dataset.url = url;
+        player.src = url;
+        player.hidden = false;
+        player.play().catch(function () {});
+      } catch (error) {
+        $('takesStatus').textContent = '소리를 불러오지 못했다: ' + errorMessage(error);
+        $('takesStatus').className = 'hint bad';
+      }
+    }
+
+    async function loadSnapshots() {
+      try {
+        const data = await studio.json('/api/dataset');
+        renderSnapshots(data);
+      } catch (error) {
+        const box = $('snapshotList');
+        box.replaceChildren(make('p', { className: 'hint bad', text: '데이터 스냅샷을 불러오지 못했다: ' + errorMessage(error) }));
+      }
+    }
+
+    function renderSnapshots(data) {
+      const box = $('snapshotList');
+      box.replaceChildren();
+      const snapshots = data.snapshots || [];
+      if (!snapshots.length) {
+        box.appendChild(make('p', { className: 'empty', text: '아직 데이터 스냅샷이 없습니다. 학습을 시작하면 intake 단계가 dataset-vYYYYMMDD 스냅샷을 만듭니다. (학습 대본 ' + (data.prompts_count || 0) + '문장)' }));
+        return;
+      }
+      const table = make('table', { className: 'res', id: 'snapshotTable' });
+      table.appendChild(make('thead', null, make('tr', null, [
+        make('th', { text: '스냅샷' }), make('th', { text: '만든 시각' }), make('th', { text: '학습' }), make('th', { text: '검증' }),
+        make('th', { text: '추가' }), make('th', { text: '제외' }), make('th', { text: '남김' })
+      ])));
+      const tb = make('tbody');
+      snapshots.slice().reverse().forEach(function (snap) {
+        const nameCell = make('td', { className: 'mono' }, [snap.name]);
+        if (snap.name === data.latest) nameCell.appendChild(make('span', { className: 'pill ok', style: 'margin-left:6px', text: '최신' }));
+        tb.appendChild(make('tr', { dataset: { snapshot: snap.name } }, [
+          nameCell,
+          make('td', { className: 'mono', text: snap.created_at || '—' }),
+          make('td', { className: 'num', text: String(snap.train) }),
+          make('td', { className: 'num', text: String(snap.val) }),
+          make('td', { className: 'num', text: String(snap.added) }),
+          make('td', { className: 'num', text: String(snap.removed) }),
+          make('td', { className: 'num', text: String(snap.held_count) })
+        ]));
+      });
+      table.appendChild(tb);
+      const wrap = make('div', { className: 'table-wrap' });
+      wrap.appendChild(table);
+      box.appendChild(wrap);
+    }
+
+    async function loadBundle() {
+      try {
+        const data = await studio.json('/api/bundle');
+        renderBundle(data);
+      } catch (error) {
+        $('bundleSummary').textContent = '번들 상태를 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderBundle(data) {
+      const summary = $('bundleSummary');
+      summary.replaceChildren();
+      if (!data.exists) {
+        summary.appendChild(make('p', { className: 'empty', text: '아직 작업용 번들이 없습니다. 아래에서 recordings.jsonl 을 가져오면 data/studio/pipeline_bundle.json 이 생깁니다.' }));
+      } else {
+        const dl = make('dl', { className: 'kv' });
+        dl.appendChild(make('dt', { text: '상태' }));
+        const dd = make('dd');
+        dd.appendChild(pill(data.valid ? '유효' : '오류 ' + (data.errors || []).length + '건', data.valid ? 'ok' : 'bad'));
+        dd.appendChild(make('span', {
+          className: 'muted', style: 'margin-left:8px',
+          text: '아티팩트 ' + (data.artifacts_count || 0) + '개 · 프롬프트 ' + (data.prompts_count || 0) + '개 · 경고 ' + ((data.warnings || []).length) + '건'
+        }));
+        dl.appendChild(dd);
+        dl.appendChild(make('dt', { text: '경로' }));
+        dl.appendChild(make('dd', { className: 'mono', text: 'data/studio/pipeline_bundle.json' }));
+        summary.appendChild(dl);
+      }
+      const gatesBox = $('bundleGates');
+      gatesBox.replaceChildren();
+      const gates = data.gates || {};
+      STAGES.forEach(function (stage) {
+        const gate = gates[stage] || { gate: 'unmet', label: '미충족' };
+        gatesBox.appendChild(make('span', {
+          className: 'gate-badge ' + gate.gate, dataset: { stage: stage, gate: gate.gate }, text: stage + ' · ' + gate.label
+        }));
+      });
+      const errorsBox = $('bundleErrors');
+      errorsBox.replaceChildren();
+      if (data.errors && data.errors.length) {
+        const ul = make('ul', { className: 'err-list' });
+        data.errors.slice(0, 12).forEach(function (item) {
+          ul.appendChild(make('li', { text: (item.code ? item.code + ': ' : '') + (item.message || JSON.stringify(item)) }));
+        });
+        errorsBox.appendChild(ul);
+      }
+      if (data.warnings && data.warnings.length) {
+        const ul = make('ul', { className: 'warn-list' });
+        data.warnings.slice(0, 6).forEach(function (item) {
+          ul.appendChild(make('li', { text: (item.code ? item.code + ': ' : '') + (item.message || '') }));
+        });
+        errorsBox.appendChild(ul);
+      }
+      const body = tbody('bundleTable');
+      body.replaceChildren();
+      const artifacts = data.artifacts || [];
+      if (!artifacts.length) {
+        body.appendChild(emptyRow(9, '아직 가져온 아티팩트가 없습니다.'));
+        return;
+      }
+      artifacts.slice(0, 300).forEach(function (art) {
+        body.appendChild(make('tr', { dataset: { artifact: art.id || '' } }, [
+          make('td', { className: 'mono', text: art.prompt_id || '—' }),
+          make('td', { className: 'num', text: art.take !== undefined && art.take !== null ? String(art.take) : '—' }),
+          make('td', { text: art.role || '—' }),
+          make('td', { text: art.speaker_id || '—' }),
+          make('td', { className: 'mono', text: art.group_id || '—' }),
+          make('td', { className: 'mono', text: art.parent_id || '—' }),
+          make('td', { text: art.status || '—' }),
+          make('td', { text: art.split || '—' }),
+          make('td', { className: 'mono', text: art.sha256 ? String(art.sha256).slice(0, 12) : '—', title: art.sha256 || '' })
+        ]));
+      });
+      if (artifacts.length > 300) {
+        body.appendChild(emptyRow(9, '아티팩트가 많아 앞 300개만 보여 줍니다(전체 ' + artifacts.length + '개).'));
+      }
+    }
+
+    async function importRecordings(file) {
+      const status = $('importStatus');
+      status.className = 'hint';
+      status.textContent = '가져오는 중… ' + file.name;
+      try {
+        const text = await file.text();
+        const data = await studio.json('/api/bundle/import-recordings?split_ratio=0.1&seed=42', {
+          method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text
+        });
+        status.className = 'hint ' + (data.valid ? 'good' : 'bad');
+        status.textContent = '가져왔습니다: ' + data.rows + '줄 · 추가 ' + data.added + '개 · 동일 ' + data.skipped + '개 · 아티팩트 ' + data.artifacts_count + '개' +
+          (data.valid ? '' : ' · 번들 오류 ' + (data.errors || []).length + '건');
+        await Promise.allSettled([loadBundle(), loadSnapshots(), loadTakes()]);
+      } catch (error) {
+        status.className = 'hint bad';
+        status.textContent = '가져오지 못했습니다: ' + errorMessage(error);
+      }
+    }
+
+    async function importBundle(file) {
+      const status = $('importStatus');
+      status.className = 'hint';
+      status.textContent = '번들을 읽는 중… ' + file.name;
+      try {
+        const text = await file.text();
+        let parsed;
+        try { parsed = JSON.parse(text); } catch (error) { throw new Error('번들 JSON 을 읽을 수 없다: ' + error.message); }
+        const data = await studio.json('/api/bundle/import', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parsed)
+        });
+        status.className = 'hint ' + (data.valid ? 'good' : 'bad');
+        status.textContent = '번들을 병합했습니다: 추가 ' + data.added + '개 · 동일 ' + data.skipped + '개 · 아티팩트 ' + data.artifacts_count + '개';
+        await Promise.allSettled([loadBundle(), loadSnapshots()]);
+      } catch (error) {
+        status.className = 'hint bad';
+        status.textContent = '가져오지 못했습니다: ' + errorMessage(error);
+      }
+    }
+
+    async function validateBundle() {
+      const status = $('importStatus');
+      status.className = 'hint';
+      status.textContent = '번들 다시 검증하는 중…';
+      try {
+        const data = await studio.json('/api/dataset/validate', { method: 'POST', body: '' });
+        status.className = 'hint ' + (data.valid ? 'good' : 'bad');
+        status.textContent = '검증 (' + (data.source || '') + '): ' + (data.valid ? '유효' : '오류 ' + (data.errors || []).length + '건') + ' · 경고 ' + ((data.warnings || []).length) + '건';
+        await loadBundle();
+      } catch (error) {
+        status.className = 'hint bad';
+        status.textContent = '검증하지 못했습니다: ' + errorMessage(error);
+      }
+    }
+
+    function setKind(kind) {
+      takesKind = kind === 'eval' ? 'eval' : 'train';
+      loadTakes();
+    }
+
+    function wire() {
+      if ($('datasetRefreshBtn')) $('datasetRefreshBtn').addEventListener('click', function () { refreshAll(); });
+      if ($('takesKind')) $('takesKind').addEventListener('change', function (event) { setKind(event.target.value); });
+      if ($('takesRefreshBtn')) $('takesRefreshBtn').addEventListener('click', function () { loadTakes(); });
+      if ($('bundleRefreshBtn')) $('bundleRefreshBtn').addEventListener('click', function () { validateBundle(); });
+      if ($('importRecordingsInput')) $('importRecordingsInput').addEventListener('change', function (event) {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (file) importRecordings(file);
+      });
+      if ($('importBundleInput')) $('importBundleInput').addEventListener('change', function (event) {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = '';
+        if (file) importBundle(file);
+      });
+    }
+
+    return { load: load, refreshAll: refreshAll, wire: wire, isLoaded: function () { return loaded; } };
+  })();
+
+  // --- ③ Training & Experiments ---------------------------------------------------------------
+
+  const trainingApi = (function () {
+    let loaded = false;
+    let lastStudio = null;
+    let selectedRun = null;
+    let runsCache = [];
+    const SECTION_NAMES = {
+      retrain: '재학습 (retrain)', engine: '엔진 (engine)', intake: '수집 (intake)',
+      gate: '자동 게이트 기준 (gate)', approval: '청취 승인 기준 (approval)', gateway: '게이트웨이 (gateway)'
+    };
+
+    function showValue(value) {
+      if (value === null || value === undefined) return '—';
+      if (typeof value === 'boolean') return value ? '켜짐 (true)' : '꺼짐 (false)';
+      if (Array.isArray(value)) return value.join(', ');
+      if (typeof value === 'object') return JSON.stringify(value);
+      return String(value);
+    }
+
+    async function load() {
+      loaded = true;
+      await refreshAll();
+    }
+
+    async function refreshAll() {
+      await Promise.allSettled([loadConfig(), loadStudio(), loadRuns()]);
+    }
+
+    async function loadConfig() {
+      try {
+        const data = await studio.json('/api/runs/config');
+        renderConfig(data);
+      } catch (error) {
+        tbody('trainParams').replaceChildren(emptyRow(3, '파라미터를 불러오지 못했다: ' + errorMessage(error)));
+      }
+    }
+
+    function renderConfig(data) {
+      const body = tbody('trainParams');
+      body.replaceChildren();
+      Object.keys(SECTION_NAMES).forEach(function (section) {
+        const block = data[section];
+        if (!block || typeof block !== 'object') return;
+        Object.keys(block).forEach(function (key) {
+          body.appendChild(make('tr', { dataset: { section: section, key: key } }, [
+            make('td', { text: SECTION_NAMES[section] }),
+            make('td', { className: 'mono', text: key }),
+            make('td', { className: 'mono', text: showValue(block[key]) })
+          ]));
+        });
+      });
+      if (!body.children.length) body.appendChild(emptyRow(3, '파라미터가 없다.'));
+    }
+
+    async function loadStudio() {
+      try {
+        const data = await studio.json('/api/studio');
+        renderStudio(data);
+      } catch (error) {
+        $('trainWorkState').textContent = '작업 상태를 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderStudio(data) {
+      lastStudio = data;
+      const missing = data.missing || [];
+      $('trainMissing').textContent = missing.length ? '더 녹음할 것: ' + missing.join(', ') : '녹음이 준비됐습니다.';
+      $('trainMissing').className = missing.length ? '' : 'good';
+      const work = data.work;
+      const running = !!(work && work.running);
+      $('trainStartBtn').disabled = running || missing.length > 0;
+      $('trainStopBtn').hidden = !running;
+      const stateBox = $('trainWorkState');
+      const log = $('trainLog');
+      if (!work) {
+        stateBox.textContent = '아직 이 서버에서 시작한 작업이 없다.';
+        stateBox.className = 'hint';
+        log.hidden = true;
+        return;
+      }
+      const kindName = { train: '학습', evaluate: '자동 평가' }[work.kind] || work.kind;
+      const result = work.running ? '진행 중' : work.stopped ? '멈춤' : work.code === 0 ? '끝남' : '끝까지 하지 못함 (코드 ' + work.code + ')';
+      stateBox.textContent = kindName + ' · ' + result + (work.started_at ? ' · 시작 ' + work.started_at : '');
+      stateBox.className = work.running ? 'hint' : work.code === 0 ? 'hint good' : 'hint';
+      log.hidden = false;
+      const text = work.lines && work.lines.length ? work.lines.join('\n') : '(출력 없음)';
+      if (log.textContent !== text) {
+        log.textContent = text;
+        log.scrollTop = log.scrollHeight;
+      }
+    }
+
+    async function loadRuns() {
+      try {
+        const data = await studio.json('/api/runs');
+        runsCache = data.runs || [];
+        renderRuns();
+        if (selectedRun && runsCache.some(function (run) { return run.id === selectedRun; })) await showRun(selectedRun);
+      } catch (error) {
+        tbody('runTable').replaceChildren(emptyRow(8, '실행 이력을 불러오지 못했다: ' + errorMessage(error)));
+      }
+    }
+
+    function statusTone(status) {
+      return status === 'registered' ? 'ok' : status === 'failed' ? 'bad' : status === 'running' ? 'warn' : 'neutral';
+    }
+
+    function renderRuns() {
+      const body = tbody('runTable');
+      body.replaceChildren();
+      if (!runsCache.length) {
+        body.appendChild(emptyRow(8, '아직 학습 실행 기록이 없습니다. 위에서 학습을 시작하면 data/runs/<모델>/job.json 이 생깁니다.'));
+        return;
+      }
+      runsCache.forEach(function (run) {
+        const row = make('tr', { dataset: { run: run.id }, className: run.id === selectedRun ? 'selected' : null });
+        row.appendChild(make('td', { className: 'mono', text: run.model_id }));
+        row.appendChild(make('td', { className: 'mono', text: run.dataset_version || '—' }));
+        const statusCell = make('td');
+        statusCell.appendChild(pill(run.status, statusTone(run.status)));
+        row.appendChild(statusCell);
+        row.appendChild(make('td', { className: 'mono', text: run.started_at || '—' }));
+        row.appendChild(make('td', { className: 'num', text: run.total_seconds !== undefined ? String(run.total_seconds) : '—' }));
+        row.appendChild(make('td', { className: 'num', text: run.peak_mib !== undefined ? String(run.peak_mib) : '—' }));
+        row.appendChild(make('td', { text: run.registered ? '등록됨' : '—' }));
+        const buttonCell = make('td');
+        const button = make('button', { type: 'button', dataset: { action: 'run-log' }, text: '로그 보기' });
+        button.addEventListener('click', function () { showRun(run.id); });
+        buttonCell.appendChild(button);
+        row.appendChild(buttonCell);
+        body.appendChild(row);
+      });
+    }
+
+    async function showRun(id) {
+      selectedRun = id;
+      renderRuns();
+      try {
+        const data = await studio.json('/api/runs/' + encodeURIComponent(id));
+        const job = data.job || {};
+        const summary = data.summary || {};
+        $('runDetail').hidden = false;
+        $('runDetailTitle').textContent = '실행 ' + id + ' · ' + (job.status || summary.status || '') + (job.error ? ' — ' + job.error : '');
+        const stepsBox = $('runSteps');
+        stepsBox.replaceChildren();
+        const steps = summary.steps || [];
+        if (steps.length) {
+          const table = make('table', { className: 'res' });
+          table.appendChild(make('thead', null, make('tr', null, [
+            make('th', { text: '단계' }), make('th', { text: '소요(초)' }), make('th', { text: 'GPU 피크(MiB)' })
+          ])));
+          const tb = make('tbody');
+          steps.forEach(function (step) {
+            tb.appendChild(make('tr', null, [
+              make('td', { className: 'mono', text: step.name }),
+              make('td', { className: 'num', text: String(step.seconds) }),
+              make('td', { className: 'num', text: String(step.peak_mib) })
+            ]));
+          });
+          table.appendChild(tb);
+          const wrap = make('div', { className: 'table-wrap' });
+          wrap.appendChild(table);
+          stepsBox.appendChild(wrap);
+        } else {
+          stepsBox.appendChild(make('p', { className: 'empty', text: '단계 기록이 없다.' }));
+        }
+        const tail = data.log_tail || [];
+        $('runLog').textContent = tail.length ? tail.join('\n') : '(job.log 가 없거나 비어 있다)';
+      } catch (error) {
+        $('runDetail').hidden = false;
+        $('runDetailTitle').textContent = '실행 ' + id;
+        $('runSteps').replaceChildren();
+        $('runLog').textContent = '불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    async function startTrain() {
+      $('trainStatus').className = 'hint';
+      $('trainStatus').textContent = '학습을 시작하는 중…';
+      try {
+        await postJson('/api/train');
+        $('trainStatus').className = 'hint good';
+        $('trainStatus').textContent = '학습을 시작했습니다. 아래 기록이 흐르고 실행 이력이 생깁니다.';
+        await Promise.allSettled([loadStudio(), loadRuns()]);
+        setTimeout(pollLight, 1200);
+      } catch (error) {
+        $('trainStatus').className = 'hint bad';
+        $('trainStatus').textContent = '학습을 시작하지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    async function stopTrain() {
+      $('trainStatus').className = 'hint';
+      $('trainStatus').textContent = '작업을 멈추는 중…';
+      try {
+        await postJson('/api/stop');
+        $('trainStatus').className = 'hint good';
+        $('trainStatus').textContent = '작업을 멈췄습니다.';
+      } catch (error) {
+        $('trainStatus').className = 'hint bad';
+        $('trainStatus').textContent = '멈추지 못했다: ' + errorMessage(error);
+      }
+      await Promise.allSettled([loadStudio(), loadRuns()]);
+    }
+
+    async function pollLight() {
+      if (!loaded) return;
+      try {
+        await loadStudio();
+        if (lastStudio && lastStudio.work && lastStudio.work.running) await Promise.allSettled([loadRuns()]);
+      } catch (error) { /* 다음 폴링에 다시 시도한다 */ }
+    }
+
+    function wire() {
+      if ($('trainingRefreshBtn')) $('trainingRefreshBtn').addEventListener('click', function () { refreshAll(); });
+      if ($('trainStartBtn')) $('trainStartBtn').addEventListener('click', function () { startTrain(); });
+      if ($('trainStopBtn')) $('trainStopBtn').addEventListener('click', function () { stopTrain(); });
+    }
+
+    return { load: load, refreshAll: refreshAll, pollLight: pollLight, wire: wire };
+  })();
+
+  // --- ④ Eval & Canary ------------------------------------------------------------------------
+
+  const evalApi = (function () {
+    let loaded = false;
+    let studioData = null;
+    let models = [];
+    let serving = null;
+    let selected = null;
+
+    function modelPath(model, suffix) { return '/api/models/' + encodeURIComponent(model) + (suffix || ''); }
+
+    async function load() {
+      loaded = true;
+      await refreshList();
+      await selectModel(preferredModel(), true);
+    }
+
+    async function refreshList() {
+      const results = await Promise.all([studio.json('/api/studio'), studio.json('/api/serving')]);
+      studioData = results[0];
+      models = studioData.models || [];
+      serving = results[1];
+      renderModelTable();
+      renderServing(serving);
+    }
+
+    function preferredModel() {
+      const asked = window.uiState && uiState.model ? uiState.model() : '';
+      if (asked && models.some(function (m) { return m.id === asked; })) return asked;
+      const stored = window.uiState ? uiState.load().eval.model : '';
+      if (stored && models.some(function (m) { return m.id === stored; })) return stored;
+      const prod = serving && serving.serving ? serving.serving.prod : '';
+      if (prod && models.some(function (m) { return m.id === prod; })) return prod;
+      return models.length ? models[0].id : '';
+    }
+
+    function modelStatusTone(status) {
+      return status === 'prod' ? 'ok' : status === 'canary' ? 'warn' : status === 'staging' ? 'neutral' : 'neutral';
+    }
+
+    function renderModelTable() {
+      const body = tbody('modelTable');
+      body.replaceChildren();
+      if (!models.length) {
+        body.appendChild(emptyRow(8, '등록된 모델이 없습니다.'));
+        return;
+      }
+      const state = (serving && serving.serving) || {};
+      models.forEach(function (model) {
+        const row = make('tr', { dataset: { model: model.id }, className: model.id === selected ? 'selected' : null });
+        row.appendChild(make('td', { className: 'mono', text: model.id }));
+        const statusCell = make('td');
+        statusCell.appendChild(pill(model.status, modelStatusTone(model.status)));
+        row.appendChild(statusCell);
+        row.appendChild(make('td', { text: model.trained ? '학습함' : '사전학습' }));
+        row.appendChild(make('td', { className: 'mono', text: model.dataset_version || '—' }));
+        const gateCell = make('td');
+        if (model.gate) gateCell.appendChild(pill(model.gate.passed ? '통과' : '탈락', model.gate.passed ? 'ok' : 'bad'));
+        else gateCell.appendChild(make('span', { className: 'muted', text: '—' }));
+        row.appendChild(gateCell);
+        const approvedCell = make('td');
+        if (model.approved) approvedCell.appendChild(pill('승인됨', 'ok'));
+        else approvedCell.appendChild(make('span', { className: 'muted', text: '—' }));
+        row.appendChild(approvedCell);
+        let servingText = '—';
+        if (state.prod === model.id) servingText = 'prod';
+        else if (state.canary === model.id) servingText = '카나리 ' + (state.canary_weight || 0) + '%';
+        row.appendChild(make('td', { text: servingText }));
+        const chooseCell = make('td');
+        const choose = make('button', { type: 'button', dataset: { action: 'select-model' }, text: model.id === selected ? '선택됨' : '선택' });
+        choose.addEventListener('click', function () { selectModel(model.id, true); });
+        chooseCell.appendChild(choose);
+        row.appendChild(chooseCell);
+        body.appendChild(row);
+      });
+      $('modelListStatus').textContent = models.length + '개 모델 · 지금 쓰는 모델: ' + (state.prod || '—');
+    }
+
+    async function selectModel(id, save) {
+      if (!id) {
+        $('modelDetailCard').hidden = true;
+        $('regressionCard').hidden = true;
+        return;
+      }
+      selected = id;
+      if (save && window.uiState) uiState.patch({ model: id, eval: { model: id } });
+      renderModelTable();
+      await loadModelDetail();
+    }
+
+    async function loadModelDetail() {
+      if (!selected) return;
+      let detail;
+      try {
+        detail = await studio.json(modelPath(selected, '/gate'));
+      } catch (error) {
+        $('modelDetailCard').hidden = false;
+        $('modelDetailTitle').textContent = '모델 상세 · ' + selected;
+        $('gateSummary').textContent = '모델 정보를 불러오지 못했다: ' + errorMessage(error);
+        $('regressionCard').hidden = true;
+        return;
+      }
+      renderModelDetail(detail);
+      await loadRegression();
+    }
+
+    function renderModelDetail(detail) {
+      $('modelDetailCard').hidden = false;
+      $('modelDetailTitle').textContent = '모델 상세 · ' + detail.model_id;
+      const meta = [];
+      meta.push('상태 ' + detail.status);
+      meta.push('데이터 ' + (detail.dataset_version || '사전학습/없음'));
+      if (detail.parent_model_id) meta.push('부모 ' + detail.parent_model_id);
+      if (detail.created_at) meta.push('등록 ' + detail.created_at);
+      if (detail.is_prod) meta.push('지금 쓰는 모델(prod)');
+      if (detail.is_canary) meta.push('카나리 ' + (detail.canary_weight || 0) + '%');
+      $('modelMeta').textContent = meta.join(' · ');
+
+      const box = $('gateSummary');
+      box.replaceChildren();
+      const gate = detail.gate;
+      if (!gate) {
+        box.appendChild(make('p', { className: 'empty', text: '자동 게이트 결과가 아직 없습니다(게이트 전 gate: null). 자동 평가를 실행하면 여기에 CER·RTF·p95 가 표시됩니다.' }));
+      } else {
+        const dl = make('dl', { className: 'kv' });
+        function kv(label, value) {
+          dl.appendChild(make('dt', { text: label }));
+          dl.appendChild(make('dd', null, value));
+        }
+        kv('자동 게이트', [
+          pill(gate.passed ? '통과' : '탈락', gate.passed ? 'ok' : 'bad'),
+          make('span', {
+            className: 'muted', style: 'margin-left:8px',
+            text: '비교 기준 ' + (gate.baseline || '—') + ' · ' + (gate.at || '') + ' · 출처 ' +
+              (detail.gate_source === 'gate.json' ? 'gate.json 파일' : 'manifest 요약')
+          })
+        ]);
+        if (gate.cer) {
+          const interval = Array.isArray(gate.cer.interval) ? ' · 95% 구간 [' + gate.cer.interval[0] + ', ' + gate.cer.interval[1] + ']' : '';
+          const diff = typeof gate.cer.difference === 'number' ? (gate.cer.difference > 0 ? '+' : '') + gate.cer.difference : '—';
+          kv('CER', (gate.cer.baseline !== undefined ? gate.cer.baseline + '% → ' : '') + gate.cer.candidate + '% (차이 ' + diff + '%p' + interval + ')');
+        }
+        kv('RTF', gate.rtf !== undefined && gate.rtf !== null ? String(gate.rtf) : '—');
+        kv('p95', gate.p95_sec !== undefined && gate.p95_sec !== null ? gate.p95_sec + '초' : '—');
+        if (gate.limits) {
+          kv('기준선', 'CER 증가 +' + gate.limits.max_cer_increase + '%p 이내 · RTF ' + gate.limits.max_rtf + ' 이내 · p95 ' + gate.limits.max_p95_sec + '초 이내');
+        }
+        if (gate.folder) kv('게이트 폴더', make('span', { className: 'mono', text: gate.folder }));
+        if (gate.reasons && gate.reasons.length) kv('실패 사유', gate.reasons.join(' / '));
+        const listening = detail.eval_summary && detail.eval_summary.listening;
+        kv('청취 승인', listening ? (listening.passed ? '승인됨 (기준 ' + listening.baseline + ')' : '기록 있음') : '없음');
+        box.appendChild(dl);
+      }
+
+      const running = !!(studioData && studioData.work && studioData.work.running);
+      $('evaluateBtn').disabled = running || detail.is_prod;
+      $('evaluateBtn').title = detail.is_prod ? '지금 쓰는 prod 모델은 자동 평가 대상이 아니다.' : '';
+      const gatePassed = !!(gate && gate.passed);
+      $('listeningLink').href = '/eval/?model=' + encodeURIComponent(detail.model_id);
+      $('listeningLink').hidden = !gatePassed;
+      $('listeningLink').setAttribute('aria-disabled', gatePassed ? 'false' : 'true');
+      const nextWeight = detail.next_canary_weight;
+      $('canaryBtn').textContent = nextWeight ? '카나리 ' + nextWeight + '%' : '카나리';
+      $('canaryBtn').dataset.weight = nextWeight ? String(nextWeight) : '';
+      $('canaryBtn').disabled = !detail.canary_ready;
+      $('canaryBtn').title = detail.canary_ready ? '트래픽의 ' + nextWeight + '% 를 이 모델로 보냅니다.' : (detail.canary_reasons || []).join(' · ');
+      $('promoteBtn').disabled = !detail.promote_ready;
+      $('promoteBtn').title = detail.promote_ready ? '승인된 카나리를 prod 로 바꿉니다.' : (detail.promote_reasons || []).join(' · ');
+      $('rollbackBtn').disabled = !detail.rollback_available;
+      $('rollbackBtn').title = detail.rollback_available ? '카나리를 내리거나 직전 prod 로 되돌립니다.' : '되돌릴 것이 없다.';
+      const reasons = [];
+      if (detail.canary_reasons && detail.canary_reasons.length) reasons.push('카나리: ' + detail.canary_reasons.join(' · '));
+      if (detail.promote_reasons && detail.promote_reasons.length) reasons.push('승격: ' + detail.promote_reasons.join(' · '));
+      $('evalReasons').textContent = reasons.join('\n');
+    }
+
+    async function loadRegression() {
+      if (!selected) return;
+      const baselineSelect = $('baselineSelect');
+      const prod = (serving && serving.serving && serving.serving.prod) || '';
+      const stored = window.uiState ? uiState.load().eval.baseline : '';
+      let chosen = baselineSelect.dataset.touched === 'true' ? baselineSelect.value : (stored || prod);
+      if (!models.some(function (m) { return m.id === chosen; })) chosen = prod;
+      if (!models.some(function (m) { return m.id === chosen; })) chosen = models.length ? models[0].id : '';
+      baselineSelect.replaceChildren();
+      models.forEach(function (model) {
+        baselineSelect.appendChild(make('option', { value: model.id, text: model.id + (model.status ? ' (' + model.status + ')' : '') }));
+      });
+      if (chosen) baselineSelect.value = chosen;
+      const baseline = baselineSelect.value || chosen;
+      let data;
+      try {
+        data = await studio.json(modelPath(selected, '/regression') + (baseline ? '?baseline=' + encodeURIComponent(baseline) : ''));
+      } catch (error) {
+        $('regressionCard').hidden = false;
+        $('regressionNote').className = 'hint bad';
+        $('regressionNote').textContent = '회귀 지표를 불러오지 못했다: ' + errorMessage(error);
+        return;
+      }
+      $('regressionCard').hidden = false;
+      if (data.comparable) {
+        $('regressionNote').className = 'hint good';
+        $('regressionNote').textContent = '기준 ' + data.baseline + ' 과 자동 게이트의 비교 대상이 같습니다.';
+      } else {
+        $('regressionNote').className = 'hint bad';
+        $('regressionNote').textContent = '비교 주의: ' + (data.reason || '기준이 맞지 않는다.');
+      }
+      const body = tbody('regressionTable');
+      body.replaceChildren();
+      (data.rows || []).forEach(function (row) {
+        const passCell = make('td');
+        passCell.appendChild(pill(row.pass ? '통과' : '넘음', row.pass ? 'ok' : 'bad'));
+        body.appendChild(make('tr', { dataset: { metric: row.metric } }, [
+          make('td', { text: row.metric + (row.unit ? ' (' + row.unit + ')' : '') }),
+          make('td', { className: 'num', text: row.baseline === null || row.baseline === undefined ? '—' : String(row.baseline) }),
+          make('td', { className: 'num', text: row.candidate === null || row.candidate === undefined ? '—' : String(row.candidate) }),
+          make('td', { className: 'num', text: row.delta === null || row.delta === undefined ? '—' : (row.delta > 0 ? '+' : '') + row.delta }),
+          make('td', { text: row.limit_label || (row.limit !== null && row.limit !== undefined ? String(row.limit) : '—') }),
+          passCell
+        ]));
+      });
+      if (!(data.rows || []).length) body.appendChild(emptyRow(6, '게이트 결과가 없어 비교표가 비어 있습니다.'));
+      const failBox = $('regressionFailures');
+      failBox.replaceChildren();
+      if (data.failures && data.failures.length) {
+        const ul = make('ul', { className: 'err-list' });
+        data.failures.forEach(function (reason) { ul.appendChild(make('li', { text: reason })); });
+        failBox.appendChild(ul);
+      }
+      renderListening(data.listening, data.listening_comparable);
+    }
+
+    function renderListening(listening, comparable) {
+      const box = $('listeningSummary');
+      box.replaceChildren();
+      if (!listening) {
+        box.appendChild(make('p', { className: 'empty', text: '청취 승인 기록이 없습니다. 자동 게이트를 통과하면 듣고 승인 링크(/eval/?model=…)로 채점합니다.' }));
+        return;
+      }
+      const dl = make('dl', { className: 'kv' });
+      dl.appendChild(make('dt', { text: '승인 여부' }));
+      dl.appendChild(make('dd', null, [
+        pill(listening.passed ? '승인됨' : '미승인', listening.passed ? 'ok' : 'bad'),
+        make('span', { className: 'muted', style: 'margin-left:8px', text: '기준 ' + (listening.baseline || '—') + ' · ' + (listening.at || '') })
+      ]));
+      if (listening.mushra) {
+        dl.appendChild(make('dt', { text: 'MUSHRA' }));
+        dl.appendChild(make('dd', { text: listening.mushra.baseline + '점 → ' + listening.mushra.candidate + '점 · 신뢰 ' + listening.mushra.reliable + '/' + listening.mushra.sentences + '문장' }));
+      }
+      if (listening.turing) {
+        dl.appendChild(make('dt', { text: '튜링' }));
+        dl.appendChild(make('dd', {
+          text: '사람 음성을 맞힌 비율 ' + (listening.turing.accuracy === null || listening.turing.accuracy === undefined ? '—' : listening.turing.accuracy + '%') +
+            ' · ' + listening.turing.sentences + '문장 · 구분 불가 ' + listening.turing.undecided
+        }));
+      }
+      box.appendChild(dl);
+      if (comparable === false) {
+        box.appendChild(make('p', { className: 'hint bad', text: '이 청취 승인은 지금 고른 기준 모델이 아니라 다른 prod 모델과 비교한 것이다.' }));
+      }
+    }
+
+    function renderServing(data) {
+      const state = data.serving || {};
+      const box = $('servingSummary');
+      box.replaceChildren();
+      const dl = make('dl', { className: 'kv' });
+      function kv(label, value) {
+        dl.appendChild(make('dt', { text: label }));
+        dl.appendChild(make('dd', { text: value === null || value === undefined || value === '' ? '—' : String(value) }));
+      }
+      kv('지금 쓰는 모델 (prod)', state.prod);
+      kv('직전 prod', state.previous_prod);
+      kv('카나리', state.canary ? state.canary + ' · ' + (state.canary_weight || 0) + '%' : null);
+      kv('강제 대상', state.force_target);
+      kv('revision', state.revision);
+      box.appendChild(dl);
+      const eventsBox = $('servingEvents');
+      eventsBox.replaceChildren();
+      const events = (data.events || []).slice().reverse();
+      if (!events.length) eventsBox.appendChild(make('p', { className: 'empty', text: '이벤트 기록이 없습니다.' }));
+      events.forEach(function (event) {
+        const bits = [event.at, event.event, event.model_id || '', event.reason || ''];
+        if (event.canary_weight !== undefined && event.canary_weight !== null && event.event === 'canary') bits.push(event.canary_weight + '%');
+        eventsBox.appendChild(make('div', { className: 'event-line', text: bits.filter(Boolean).join(' · ') }));
+      });
+      const body = tbody('requestTable');
+      body.replaceChildren();
+      const requests = data.requests || {};
+      const ids = Object.keys(requests);
+      if (!ids.length) {
+        body.appendChild(emptyRow(4, '아직 요청 기록이 없습니다.'));
+        return;
+      }
+      ids.forEach(function (id) {
+        const item = requests[id] || {};
+        body.appendChild(make('tr', null, [
+          make('td', { className: 'mono', text: id }),
+          make('td', { className: 'num', text: String(item.count) }),
+          make('td', { className: 'num', text: String(item.failed) }),
+          make('td', { className: 'num', text: item.p95_sec === null || item.p95_sec === undefined ? '—' : String(item.p95_sec) })
+        ]));
+      });
+    }
+
+    async function refreshAfterAction() {
+      await refreshList();
+      if (selected) await loadModelDetail();
+      refreshStatus();
+    }
+
+    async function act(suffix, label) {
+      if (!selected) return;
+      $('evalStatus').className = 'hint';
+      $('evalStatus').textContent = label + '…';
+      try {
+        const data = await postJson(modelPath(selected, suffix));
+        $('evalStatus').className = 'hint good';
+        const firstLine = data && data.message ? String(data.message).split('\n')[0] : '';
+        $('evalStatus').textContent = label + ' 완료' + (firstLine ? ': ' + firstLine : '');
+        await refreshAfterAction();
+      } catch (error) {
+        $('evalStatus').className = 'hint bad';
+        $('evalStatus').textContent = label + ' 실패: ' + errorMessage(error);
+      }
+    }
+
+    async function canary() {
+      if (!selected) return;
+      const weight = Number($('canaryBtn').dataset.weight || 0);
+      if (!weight) return;
+      $('evalStatus').className = 'hint';
+      $('evalStatus').textContent = '카나리 ' + weight + '% 로 내보내는 중…';
+      try {
+        const data = await postJson(modelPath(selected, '/canary'), { weight: weight });
+        $('evalStatus').className = 'hint good';
+        $('evalStatus').textContent = '카나리 ' + weight + '% 로 내보냈습니다. ' + String((data && data.message) || '').split('\n')[0];
+        await refreshAfterAction();
+      } catch (error) {
+        $('evalStatus').className = 'hint bad';
+        $('evalStatus').textContent = '카나리 실패: ' + errorMessage(error);
+      }
+    }
+
+    async function pollLight() {
+      if (!loaded) return;
+      try { await refreshList(); } catch (error) { /* 다음 폴링에 다시 시도한다 */ }
+    }
+
+    async function rollback() {
+      $('evalStatus').className = 'hint';
+      $('evalStatus').textContent = '되돌리는 중…';
+      try {
+        const data = await postJson('/api/rollback');
+        $('evalStatus').className = 'hint good';
+        const firstLine = data && data.message ? String(data.message).split('\n')[0] : '';
+        $('evalStatus').textContent = '되돌리기 완료' + (firstLine ? ': ' + firstLine : '');
+        await refreshAfterAction();
+      } catch (error) {
+        $('evalStatus').className = 'hint bad';
+        $('evalStatus').textContent = '되돌리기 실패: ' + errorMessage(error);
+      }
+    }
+
+    function wire() {
+      if ($('evalRefreshBtn')) $('evalRefreshBtn').addEventListener('click', function () { refreshAfterAction(); });
+      if ($('evaluateBtn')) $('evaluateBtn').addEventListener('click', function () { act('/evaluate', '자동 평가'); });
+      if ($('canaryBtn')) $('canaryBtn').addEventListener('click', function () { canary(); });
+      if ($('promoteBtn')) $('promoteBtn').addEventListener('click', function () { act('/promote', '승격'); });
+      if ($('rollbackBtn')) $('rollbackBtn').addEventListener('click', function () { rollback(); });
+      if ($('baselineSelect')) $('baselineSelect').addEventListener('change', function (event) {
+        $('baselineSelect').dataset.touched = 'true';
+        if (window.uiState) uiState.patch({ baseline: event.target.value, eval: { baseline: event.target.value } });
+        loadRegression();
+      });
+    }
+
+    return { load: load, pollLight: pollLight, wire: wire, isLoaded: function () { return loaded; } };
+  })();
+
+  // --- 탭 전환 · 상태 칩 · 폴링 ---------------------------------------------------------------
+
+  const tabLoaders = { dataset: function () { return datasetApi.load(); }, training: function () { return trainingApi.load(); }, eval: function () { return evalApi.load(); } };
+  const tabLoaded = { engine: true, dataset: false, training: false, eval: false };
 
   function showTab(name, save) {
     if (TABS.indexOf(name) < 0) name = 'engine';
@@ -30,6 +1085,14 @@
       }
     }
     if (name === 'engine' && consoleApi) consoleApi.refreshHealth();
+    if (name !== 'engine' && !tabLoaded[name]) {
+      tabLoaded[name] = true;
+      Promise.resolve(tabLoaders[name]()).catch(function () {});
+    } else if (name === 'training' && tabLoaded.training) {
+      trainingApi.pollLight();
+    } else if (name === 'eval' && tabLoaded.eval) {
+      evalApi.pollLight();
+    }
   }
 
   tabButtons.forEach(function (button, index) {
@@ -53,6 +1116,9 @@
 
   // 우선순위: URL 질의(?tab=) > 저장값 > 기본값(engine)
   const initial = (window.uiState && uiState.tab()) || 'engine';
+  datasetApi.wire();
+  trainingApi.wire();
+  evalApi.wire();
   showTab(TABS.indexOf(initial) >= 0 ? initial : 'engine', false);
   if (window.uiState) uiState.patch({ mode: 'workbench', tab: activeTab });
 
@@ -77,9 +1143,15 @@
     if (document.visibilityState !== 'visible') return;
     refreshStatus();
     if (activeTab === 'engine' && consoleApi) consoleApi.refreshHealth();
+    else if (activeTab === 'training') trainingApi.pollLight();
+    else if (activeTab === 'eval') evalApi.pollLight();
   }, 5000);
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') refreshStatus();
+    if (document.visibilityState === 'visible') {
+      refreshStatus();
+      if (activeTab === 'training') trainingApi.pollLight();
+      else if (activeTab === 'eval') evalApi.pollLight();
+    }
   });
 
   if (typeof engineConsole !== 'undefined') consoleApi = engineConsole.mount({ embedded: true });

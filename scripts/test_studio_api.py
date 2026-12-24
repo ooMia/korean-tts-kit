@@ -19,7 +19,7 @@ import tts_gateway
 from controller.schema_validator import ValidationError, validate as validate_schema
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from fakes import SCRIPTS, voice_of, write
-from fixtures import ProjectTest, listening
+from fixtures import ProjectTest, listening, make_snapshot
 from generate_bad_examples import synth_voice, write_mono16_wav
 from registry import ROOT
 from test_tts_gateway import TOKEN, GatewayTest, until
@@ -624,6 +624,470 @@ class ModelErrorTests(StudioTest):
         self.assertEqual(status, 409)
         status, body = self.api("POST", "/api/models/base/promote")
         self.assertEqual(status, 409)
+
+
+class WorkbenchPhase2Tests(StudioTest):
+    """심화 워크벤치 ② QC · ③ Training · ④ Eval 라우트(Phase 2)."""
+
+    GATE_LIMITS_KEYS = ("max_cer_increase", "max_rtf", "max_p95_sec", "clip_run", "asr_model")
+
+    def jsonl_rows(self, prompt_ids: list[str], **overrides) -> str:
+        """독립 녹음기가 쓰는 recordings.jsonl 행(스키마 v1, sha256 선택)."""
+        table = {item["prompt_id"]: item for item in self.api("GET", "/api/prompts/train")[1]["prompts"]}
+        lines = []
+        for number, pid in enumerate(prompt_ids):
+            prompt = table[pid]
+            name = f"read_{pid}_take01.wav"
+            row = {
+                "created_at": registry.now(), "prompt_id": pid, "purpose": "read", "take": 1,
+                "filename": name, "audio": name, "text": prompt["text"], "speaker": studio_api.SPEAKER,
+                "language": "ko", "duration_sec": round(4.5 + 0.05 * number, 2), "sample_rate": 48000, "channels": 1,
+                "license": prompt.get("license", "CC-BY-4.0"), "status": "accepted", "accepted": True,
+                "quality_gate": {"verdict": "pass", "checks": [], "reasons": [], "params": {}},
+            }
+            row.update(overrides)
+            lines.append(json.dumps(row, ensure_ascii=False))
+        return "\n".join(lines) + "\n"
+
+    def post_text(self, path: str, text: str) -> tuple[int, dict]:
+        status, _, body = self.ask("POST", path, text.encode("utf-8"), Host="localhost", Content_Type="text/plain; charset=utf-8")
+        return status, json.loads(body)
+
+    def gate_record(self, model: str = "cand", **changes) -> dict:
+        record = {
+            "passed": True, "baseline": "base", "at": registry.now(),
+            "folder": f"data/gates/20260101-{model}", "limits": dict(self.project.config["gate"]), "reasons": [],
+            "cer": {"baseline": 5.0, "candidate": 5.4, "difference": 0.4, "interval": [-0.5, 1.3]},
+            "rtf": 0.42, "p95_sec": 2.1,
+        }
+        record.update(changes)
+        return record
+
+    def add_candidate(self, model: str = "cand", voice: int = 101, gate: dict | None = None,
+                      gate_file: dict | None = None) -> str:
+        registry.register(self.project, model, *self.weights(model, voice))
+        if gate is not None:
+            registry.record_evaluation(self.project, model, gate=gate)
+        if gate_file is not None:
+            folder = self.project.data / "gates" / f"20260101-{model}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "gate.json").write_text(json.dumps(gate_file), encoding="utf-8")
+            (folder / "eval_manifest.json").write_text(json.dumps({"sentences": []}), encoding="utf-8")
+        return model
+
+    # --- ② Voice Spec & Dataset QC ---
+
+    def test_voice_spec_and_dataset_empty_state(self) -> None:
+        status, spec = self.api("GET", "/api/voice-spec")
+        self.assertEqual(status, 200)
+        self.assertFalse(spec["ref"]["exists"])
+        self.assertEqual((spec["limits"]["min_sec"], spec["limits"]["max_sec"]), (3.0, 10.0))
+        self.assertEqual((spec["limits"]["channels"], spec["limits"]["bit_depth"]), (1, 16))
+        self.assertEqual(spec["limits"]["target_sr"], [24000, 44100])
+        self.assertEqual(spec["quality_ids"], ["clipping", "volume", "duration", "padding", "snr"])
+        self.assertEqual(spec["licenses"], ["Apache-2.0", "MIT", "CC-BY-4.0", "CC0-1.0"])
+        for key in ("clip_abs", "rms_fail_dbfs", "rms_warn_dbfs", "min_sec", "max_sec", "pad_fail_ms", "pad_warn_ms", "snr_fail_db", "snr_warn_db"):
+            self.assertIn(key, spec["thresholds"])
+        # 참조 음성을 녹음하면 파일 헤더를 실제로 읽어 실측을 채운다
+        self.assertEqual(self.record("ref", studio_api.REFERENCE, self.wav())[0], 200)
+        status, spec = self.api("GET", "/api/voice-spec")
+        self.assertTrue(spec["ref"]["exists"] and spec["ref_text"])
+        self.assertAlmostEqual(spec["ref"]["duration_sec"], 5.0, places=1)
+        self.assertEqual((spec["ref"]["sample_rate"], spec["ref"]["channels"], spec["ref"]["bit_depth"]), (48000, 1, 16))
+        # 빈 데이터: 스냅샷 0 · 작업용 번들 없음 · 게이트 모두 unmet
+        status, data = self.api("GET", "/api/dataset")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["snapshots"], data["latest"], data["prompts_count"]), ([], None, 50))
+        self.assertFalse(data["bundle"]["exists"])
+        self.assertEqual(data["bundle"]["gates"]["1"]["gate"], "unmet")
+        status, bundle = self.api("GET", "/api/bundle")
+        self.assertEqual(status, 200)
+        self.assertFalse(bundle["exists"])
+        self.assertEqual((bundle["artifacts"], bundle["artifacts_count"]), ([], 0))
+
+    def test_dataset_snapshot_summary_and_corrupt_snapshot_409(self) -> None:
+        folder = make_snapshot(self.project, 3)
+        status, data = self.api("GET", "/api/dataset")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["snapshots"]), 1)
+        snap = data["snapshots"][0]
+        self.assertEqual(snap["name"], folder.name)
+        self.assertEqual(data["latest"], folder.name)
+        self.assertEqual(snap["train"] + snap["val"], 3)
+        self.assertEqual(snap["added"], 3)
+        self.assertEqual((snap["removed"], snap["held_count"]), (0, 0))
+        self.assertTrue(snap["created_at"])
+        # 빈 본문 검증은 최신 스냅샷 번들을 본다
+        status, _, body = self.ask("POST", "/api/dataset/validate", b"", Host="localhost")
+        validated = json.loads(body)
+        self.assertEqual(status, 200, validated)
+        self.assertTrue(validated["valid"])
+        self.assertEqual(validated["source"], folder.name)
+        self.assertEqual(validated["gates"]["1"]["gate"], "done")
+        self.assertEqual(validated["gates"]["2"]["gate"], "done")
+        self.assertEqual(validated["gates"]["3"]["gate"], "ready")
+        # 스냅샷 파일이 바뀌면 검증 실패로 409 를 돌려준다
+        (folder / "extra.txt").write_text("tampered\n", encoding="utf-8")
+        status, body = self.api("GET", "/api/dataset")
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"]["code"], "conflict")
+
+    def test_dataset_takes_quality_results(self) -> None:
+        prompt = self.api("GET", "/api/prompts/train")[1]["prompts"][0]
+        self.assertEqual(self.record("train", prompt, self.wav(1))[0], 200)
+        self.assertEqual(self.record("train", prompt, self.wav(2))[0], 200)
+        number = next(iter(load_sentences(DEFAULT_SENTENCES)))
+        sentence = load_sentences(DEFAULT_SENTENCES)[number]
+        self.assertEqual(self.record("eval", {"prompt_id": number, "text": sentence["text"]}, self.wav(3))[0], 200)
+        status, data = self.api("GET", "/api/dataset/takes?kind=train")
+        self.assertEqual(status, 200, data)
+        takes = data["takes"][prompt["prompt_id"]]
+        self.assertEqual([item["take"] for item in takes], [1, 2])
+        self.assertEqual([item["adopted"] for item in takes], [False, True])
+        quality = takes[1]["quality"]
+        self.assertEqual(quality["verdict"], "pass")
+        self.assertEqual([check["id"] for check in quality["checks"]], ["clipping", "volume", "duration", "padding", "snr"])
+        for check in quality["checks"]:
+            self.assertEqual(check["status"], "pass")
+            self.assertTrue(check["detail"])
+        self.assertIsNotNone(takes[1]["duration_sec"])
+        self.assertTrue(takes[1]["created_at"])
+        # 기존 행에 저장된 quality_gate 가 있으면 그대로 싣는다
+        rows = [json.loads(line) for line in (self.studio.inbox / "recordings.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows[1]["quality_gate"]["verdict"], "pass")
+        status, data = self.api("GET", "/api/dataset/takes?kind=eval")
+        self.assertEqual(status, 200, data)
+        eval_takes = data["takes"][number]
+        self.assertEqual(len(eval_takes), 1)
+        self.assertEqual(eval_takes[0]["quality"]["verdict"], "pass")
+        self.assertEqual(len(eval_takes[0]["quality"]["checks"]), 5)
+        status, body = self.api("GET", "/api/dataset/takes?kind=bogus")
+        self.assertEqual((status, body["error"]["code"]), (404, "not_found"))
+
+    def test_bundle_import_recordings_valid_and_gates(self) -> None:
+        prompts = [item["prompt_id"] for item in self.api("GET", "/api/prompts/train")[1]["prompts"]]
+        first = self.jsonl_rows(prompts[:3])
+        status, reply = self.post_text("/api/bundle/import-recordings?split_ratio=0&seed=42", first)
+        self.assertEqual(status, 200, reply)
+        self.assertTrue(reply["valid"], reply)
+        self.assertEqual((reply["bundle"], reply["rows"]), ("data/studio/pipeline_bundle.json", 3))
+        self.assertEqual((reply["added"], reply["skipped"], reply["prompts_added"]), (3, 0, 3))
+        self.assertEqual(reply["gates"]["0"]["gate"], "done")
+        self.assertEqual(reply["gates"]["1"]["gate"], "done")
+        self.assertEqual(reply["gates"]["2"]["gate"], "ready")
+        self.assertTrue((self.project.data / "studio" / "pipeline_bundle.json").is_file())
+        # 같은 파일을 다시 올리면 중복 없이 넘어간다
+        status, again = self.post_text("/api/bundle/import-recordings?split_ratio=0&seed=42", first)
+        self.assertEqual(status, 200, again)
+        self.assertEqual((again["added"], again["skipped"], again["prompts_added"]), (0, 3, 0))
+        # GET /api/bundle: 아티팩트 표에 필요한 열이 모두 있다
+        status, bundle = self.api("GET", "/api/bundle")
+        self.assertEqual(status, 200)
+        self.assertTrue(bundle["exists"] and bundle["valid"])
+        self.assertEqual((bundle["artifacts_count"], len(bundle["artifacts"])), (3, 3))
+        artifact = bundle["artifacts"][0]
+        for column in ("prompt_id", "take", "role", "speaker_id", "group_id", "parent_id", "status", "split", "sha256"):
+            self.assertIn(column, artifact)
+        self.assertEqual((artifact["role"], artifact["source_stage"], artifact["split"]), ("me", "1", None))
+        warnings = {item["code"] for item in bundle["warnings"]}
+        self.assertIn("missing_sha256", warnings)  # 독립 녹음기 행에는 sha256 이 선택이다(N1)
+        # GET /api/dataset 도 같은 작업용 번들 상태를 싣는다
+        data = self.api("GET", "/api/dataset")[1]
+        self.assertTrue(data["bundle"]["exists"] and data["bundle"]["valid"])
+        # 빈 본문 검증: 스냅샷은 없으므로 작업용 번들을 검증한다
+        status, _, body = self.ask("POST", "/api/dataset/validate", b"", Host="localhost")
+        validated = json.loads(body)
+        self.assertEqual(status, 200, validated)
+        self.assertTrue(validated["valid"])
+        self.assertEqual(validated["gates"]["2"]["gate"], "ready")
+        # 분할을 켜고 새 문장을 가져오면 2단계까지 끝나고 3단계가 준비된다
+        more = prompts[3:8]
+        status, second = self.post_text("/api/bundle/import-recordings?split_ratio=0.1&seed=42", self.jsonl_rows(more))
+        self.assertEqual(status, 200, second)
+        self.assertEqual((second["added"], second["skipped"], second["prompts_added"]), (5, 0, 5))
+        self.assertEqual(second["gates"]["2"]["gate"], "done")
+        self.assertEqual(second["gates"]["3"]["gate"], "ready")
+        splits = {item["split"] for item in self.api("GET", "/api/bundle")[1]["artifacts"] if item["prompt_id"] in more}
+        self.assertEqual(splits, {"train", "val"})
+        # 질의 값이 잘못되면 422
+        self.assertEqual(self.post_text("/api/bundle/import-recordings?split_ratio=2", first)[0], 422)
+        self.assertEqual(self.post_text("/api/bundle/import-recordings?seed=abc", first)[0], 422)
+
+    def test_bundle_import_recordings_errors_413_422_409(self) -> None:
+        prompt = self.api("GET", "/api/prompts/train")[1]["prompts"][0]
+        pid = prompt["prompt_id"]
+        valid = self.jsonl_rows([pid])
+        self.assertEqual(self.post_text("/api/bundle/import-recordings", valid)[0], 200)
+        # 깨진 JSONL 문법 → 422
+        status, body = self.post_text("/api/bundle/import-recordings", "{not json\n")
+        self.assertEqual((status, body["error"]["code"]), (422, "unprocessable"))
+        # prompt_id 가 없는 행 → 422
+        self.assertEqual(self.post_text("/api/bundle/import-recordings", json.dumps({"text": "x", "take": 1}) + "\n")[0], 422)
+        # 빈 본문 → 422
+        self.assertEqual(self.post_text("/api/bundle/import-recordings", "")[0], 422)
+        # UTF-8 이 아닌 본문 → 422
+        status, _, body = self.ask("POST", "/api/bundle/import-recordings", b"\xff\xfe", Host="localhost")
+        self.assertEqual(status, 422)
+        # 본문 한도(MAX_JSON) 초과 → 413
+        with mock.patch.object(studio_api, "MAX_JSON", 200):
+            status, _, body = self.ask("POST", "/api/bundle/import-recordings", valid.encode("utf-8"), Host="localhost")
+            self.assertEqual(status, 413)
+            self.assertEqual(json.loads(body)["error"]["code"], "payload_too_large")
+        # 같은 (prompt_id, take, role) 의 내용이 다르면 409 충돌
+        conflict = self.jsonl_rows([pid], status="rejected", accepted=False)
+        status, body = self.post_text("/api/bundle/import-recordings", conflict)
+        self.assertEqual((status, body["error"]["code"]), (409, "conflict"))
+        # 실패한 요청은 번들을 바꾸지 않는다
+        self.assertEqual(self.api("GET", "/api/bundle")[1]["artifacts_count"], 1)
+        # 없는 주소·메서드
+        self.assertEqual(self.api("GET", "/api/bundle/import-recordings")[0], 405)
+        self.assertEqual(self.api("GET", "/api/dataset/nope")[0], 404)
+        self.assertEqual(self.api("POST", "/api/voice-spec")[0], 405)
+
+    def test_bundle_import_json_merge_validate_and_conflicts(self) -> None:
+        def bundle_of(prompt_id: str) -> dict:
+            return {
+                "format": "korean-tts-kit-pipeline-bundle", "version": 1,
+                "created_at": registry.now(), "updated_at": registry.now(), "label": "test",
+                "prompts": [{"prompt_id": prompt_id, "text": "테스트 문장", "license": "CC-BY-4.0", "group_id": f"g-{prompt_id}"}],
+                "stages": {stage: {"skipped": False, "completed": False} for stage in ("0", "0-1", "0-2", "1", "2", "3", "4", "5")},
+                "artifacts": [{
+                    "id": f"me:{prompt_id}:t1", "prompt_id": prompt_id, "take": 1, "role": "me", "speaker_id": "speaker1",
+                    "group_id": f"g-{prompt_id}", "source_stage": "1", "sha256": "a" * 64, "parent_id": None,
+                    "status": "accepted", "split": "train",
+                }],
+            }
+
+        status, reply = self.api("POST", "/api/bundle/import", bundle_of("x01"))
+        self.assertEqual(status, 200, reply)
+        self.assertTrue(reply["valid"])
+        self.assertEqual((reply["added"], reply["skipped"]), (1, 0))
+        self.assertEqual(reply["gates"]["1"]["gate"], "done")
+        self.assertEqual(reply["gates"]["2"]["gate"], "done")
+        self.assertEqual(reply["gates"]["3"]["gate"], "ready")
+        # 같은 번들을 다시 → identical 은 skipped
+        status, again = self.api("POST", "/api/bundle/import", bundle_of("x01"))
+        self.assertEqual((status, again["added"], again["skipped"]), (200, 0, 1))
+        # 같은 키에 다른 내용 → 409
+        conflict = bundle_of("x01")
+        conflict["artifacts"][0]["status"] = "rejected"
+        status, body = self.api("POST", "/api/bundle/import", conflict)
+        self.assertEqual((status, body["error"]["code"]), (409, "conflict"))
+        # 형식 오류 → 422 (검증 결과 자체는 200 valid:false)
+        self.assertEqual(self.api("POST", "/api/bundle/import", {"format": "nope"})[0], 422)
+        self.assertEqual(self.api("POST", "/api/bundle/import", [])[0], 422)
+        status, _, _ = self.ask("POST", "/api/bundle/import", b"{broken", Host="localhost")
+        self.assertEqual(status, 422)
+        status, validated = self.api("POST", "/api/dataset/validate", {"bundle": bundle_of("y02")})
+        self.assertEqual(status, 200)
+        self.assertTrue(validated["valid"])
+        broken = bundle_of("y03")
+        broken["artifacts"][0]["role"] = "robot"
+        status, validated = self.api("POST", "/api/dataset/validate", {"bundle": broken})
+        self.assertEqual(status, 200)
+        self.assertFalse(validated["valid"])
+        self.assertTrue(any(item["code"] == "invalid_role" for item in validated["errors"]))
+        self.assertEqual(self.api("POST", "/api/dataset/validate", {"nope": 1})[0], 422)
+        status, _, _ = self.ask("POST", "/api/dataset/validate", b"not json", Host="localhost")
+        self.assertEqual(status, 422)
+        # 번들이 하나도 없을 때 빈 본문 검증은 409
+        (self.project.data / "studio" / "pipeline_bundle.json").unlink()
+        self.assertEqual(self.api("POST", "/api/dataset/validate", b"")[0], 409)
+
+    # --- ③ Training & Experiments ---
+
+    def test_runs_config_history_and_log_detail(self) -> None:
+        status, config = self.api("GET", "/api/runs/config")
+        self.assertEqual(status, 200)
+        self.assertTrue(config["read_only"])
+        self.assertEqual((config["retrain"]["sovits_epochs"], config["retrain"]["gpt_epochs"]), (8, 15))
+        self.assertEqual(config["retrain"]["batch_size"], 1)
+        self.assertEqual(config["retrain"]["text_low_lr_rate"], 0.4)
+        self.assertEqual(config["engine"]["ports"], self.project.config["engine"]["ports"])
+        self.assertEqual((config["intake"]["speaker"], config["intake"]["val_ratio"], config["intake"]["seed"]), ("speaker1", 0.1, 42))
+        self.assertEqual(config["approval"]["min_mushra"], 30)
+        self.assertEqual(config["gate"]["max_cer_increase"], 1.0)
+        # 로컬 경로·GPU 명령은 내보내지 않는다
+        text = json.dumps(config)
+        self.assertNotIn("gpt_sovits_root", text)
+        self.assertNotIn("nvidia-smi", text)
+        self.assertNotIn("query", config["engine"])
+        status, data = self.api("GET", "/api/runs")
+        self.assertEqual((status, data), (200, {"runs": []}))
+        # 실행 기록 파일 하나를 두고 이력·로그 꼬리를 본다
+        folder = self.project.data / "runs" / "ft-20260101-000000"
+        folder.mkdir(parents=True)
+        job = {
+            "model_id": "ft-20260101-000000", "dataset_version": "dataset-v20260101", "started_at": registry.now(),
+            "status": "failed", "error": "s2_train: 종료 코드 1",
+            "steps": {"1-get-text": {"seconds": 1.5, "peak_mib": 100}, "s2_train": {"seconds": 2.25, "peak_mib": 4200}},
+        }
+        (folder / "job.json").write_text(json.dumps(job), encoding="utf-8")
+        (folder / "job.log").write_text("".join(f"line {i}\n" for i in range(1, 61)), encoding="utf-8")
+        status, data = self.api("GET", "/api/runs")
+        self.assertEqual(status, 200)
+        run = data["runs"][0]
+        self.assertEqual((run["id"], run["model_id"], run["status"]), ("ft-20260101-000000", "ft-20260101-000000", "failed"))
+        self.assertEqual((run["dataset_version"], run["error"]), ("dataset-v20260101", "s2_train: 종료 코드 1"))
+        self.assertEqual((run["total_seconds"], run["peak_mib"], run["registered"]), (3.75, 4200, False))
+        self.assertEqual([step["name"] for step in run["steps"]], ["1-get-text", "s2_train"])
+        status, detail = self.api("GET", "/api/runs/ft-20260101-000000")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(detail["log_tail"]), 40)
+        self.assertEqual((detail["log_tail"][0], detail["log_tail"][-1]), ("line 21", "line 60"))
+        self.assertEqual(detail["job"]["error"], "s2_train: 종료 코드 1")
+        self.assertEqual(detail["summary"]["total_seconds"], 3.75)
+        for missing in ("/api/runs/ghost", "/api/runs/..", "/api/runs/ft-20260101-000000/../../x"):
+            self.assertEqual(self.api("GET", missing)[0], 404, missing)
+
+    # --- ④ Eval & Canary ---
+
+    def test_gate_before_evaluation_is_null_and_unknown_model_404(self) -> None:
+        self.add_candidate("cand")
+        status, detail = self.api("GET", "/api/models/cand/gate")
+        self.assertEqual(status, 200, detail)
+        self.assertIsNone(detail["gate"])
+        self.assertIsNone(detail["gate_source"])
+        self.assertEqual(detail["status"], "staging")
+        self.assertFalse(detail["canary_ready"])
+        self.assertEqual(detail["next_canary_weight"], 10)
+        self.assertTrue(any("자동 평가" in reason for reason in detail["canary_reasons"]))
+        self.assertFalse(detail["promote_ready"])
+        self.assertTrue(detail["promote_reasons"])
+        status, body = self.api("GET", "/api/models/ghost/gate")
+        self.assertEqual((status, body["error"]["code"]), (404, "not_found"))
+        status, regression = self.api("GET", "/api/models/cand/regression")
+        self.assertEqual(status, 200, regression)
+        self.assertFalse(regression["comparable"])
+        self.assertEqual(regression["rows"], [])
+        self.assertIn("자동 게이트", regression["reason"])
+        self.assertEqual(self.api("GET", "/api/models/ghost/regression")[0], 404)
+
+    def test_gate_regression_metrics_and_baseline_mismatch(self) -> None:
+        record = self.gate_record("cand")
+        gate_file = {**record, "takes": {"s01": {"elapsed_sec": 2.1, "audio_sec": 5.0}}}
+        self.add_candidate("cand", gate=record, gate_file=gate_file)
+        status, detail = self.api("GET", "/api/models/cand/gate")
+        self.assertEqual(status, 200, detail)
+        self.assertTrue(detail["gate"]["passed"])
+        self.assertEqual(detail["gate_source"], "gate.json")
+        self.assertIn("takes", detail["gate"])
+        self.assertEqual(detail["gate"]["cer"]["difference"], 0.4)
+        self.assertEqual(detail["eval_summary"]["gate"]["passed"], True)
+        self.assertTrue(detail["canary_ready"])
+        self.assertEqual(detail["next_canary_weight"], 10)
+        self.assertEqual(detail["canary_reasons"], [])
+        self.assertFalse(detail["promote_ready"])
+        self.assertEqual(detail["serving_prod"], "base")
+        status, regression = self.api("GET", "/api/models/cand/regression")
+        self.assertEqual(status, 200, regression)
+        self.assertTrue(regression["comparable"])
+        self.assertEqual(regression["baseline"], "base")
+        self.assertEqual([row["metric"] for row in regression["rows"]], ["CER", "RTF", "p95"])
+        cer = regression["rows"][0]
+        self.assertEqual((cer["baseline"], cer["candidate"], cer["delta"]), (5.0, 5.4, 0.4))
+        self.assertEqual(cer["limit"], self.project.config["gate"]["max_cer_increase"])
+        self.assertTrue(all(row["pass"] for row in regression["rows"]))
+        self.assertIsNone(regression["listening"])
+        # 기준 불일치: 게이트의 비교 대상(base)과 요청한 기준이 다르면 comparable:false + 경고
+        self.add_candidate("other", voice=102)
+        status, regression = self.api("GET", "/api/models/cand/regression?baseline=other")
+        self.assertEqual(status, 200)
+        self.assertFalse(regression["comparable"])
+        self.assertIn("other", regression["reason"])
+        self.assertEqual(len(regression["rows"]), 3)
+        self.assertEqual(self.api("GET", "/api/models/cand/regression?baseline=ghost")[0], 404)
+        # 기대에 못 미치는 게이트: CER 증가가 기준을 넘으면 그 행이 pass:false
+        failing = self.gate_record("bad", passed=False, reasons=["CER 이 +2.5%p 달라졌다"],
+                                   cer={"baseline": 5.0, "candidate": 7.5, "difference": 2.5, "interval": [0.2, 4.1]})
+        self.add_candidate("bad", voice=103, gate=failing, gate_file=failing)
+        status, regression = self.api("GET", "/api/models/bad/regression")
+        self.assertEqual(status, 200)
+        self.assertTrue(regression["comparable"])
+        self.assertFalse(regression["rows"][0]["pass"])
+        self.assertTrue(regression["rows"][1]["pass"])
+        self.assertEqual(regression["failures"], ["CER 이 +2.5%p 달라졌다"])
+
+    def test_canary_steps_and_errors(self) -> None:
+        record = self.gate_record("cand")
+        gate_file = {**record, "takes": {}}
+        self.add_candidate("cand", gate=record, gate_file=gate_file)
+        # 잘못된 weight·본문 → 422
+        for bad in ({"weight": 20}, {"weight": "10"}, {"weight": True}, {"weight": 10, "x": 1}, {}):
+            self.assertEqual(self.api("POST", "/api/models/cand/canary", bad)[0], 422, bad)
+        status, _, _ = self.ask("POST", "/api/models/cand/canary", b"{broken", Host="localhost")
+        self.assertEqual(status, 422)
+        self.assertEqual(self.api("POST", "/api/models/ghost/canary", {"weight": 10})[0], 404)
+        # 게이트 전 모델·prod 모델 → 409
+        self.add_candidate("nogate", voice=104)
+        status, body = self.api("POST", "/api/models/nogate/canary", {"weight": 10})
+        self.assertEqual((status, body["error"]["code"]), (409, "conflict"))
+        status, body = self.api("POST", "/api/models/base/canary", {"weight": 10})
+        self.assertEqual((status, body["error"]["code"]), (409, "conflict"))
+        # 단계 건너뜀(10 없이 50) → 409
+        status, body = self.api("POST", "/api/models/cand/canary", {"weight": 50})
+        self.assertEqual((status, body["error"]["code"]), (409, "conflict"))
+        # 10% → 200, 게이트웨이가 따라온다
+        until(lambda: self.health()[0] == 200, 30)
+        status, body = self.api("POST", "/api/models/cand/canary", {"weight": 10})
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["serving"]["canary"], body["serving"]["canary_weight"]), ("cand", 10))
+        detail = self.api("GET", "/api/models/cand/gate")[1]
+        self.assertEqual(detail["next_canary_weight"], 50)
+        self.assertTrue(detail["canary_ready"])
+        # 100 은 청취 승인 전이라 409
+        self.assertEqual(self.api("POST", "/api/models/cand/canary", {"weight": 100})[0], 409)
+        status, body = self.api("POST", "/api/models/cand/canary", {"weight": 50})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["serving"]["canary_weight"], 50)
+        detail = self.api("GET", "/api/models/cand/gate")[1]
+        self.assertEqual(detail["next_canary_weight"], 100)
+        self.assertFalse(detail["canary_ready"])
+        self.assertTrue(any("청취 승인" in reason for reason in detail["canary_reasons"]))
+        # 듣고 승인하면 100 → 승격 가능
+        status, reply = self.api("POST", "/api/models/cand/approve", listening("cand", "base"))
+        self.assertEqual(status, 200, reply)
+        detail = self.api("GET", "/api/models/cand/gate")[1]
+        self.assertTrue(detail["canary_ready"])
+        self.assertEqual(detail["next_canary_weight"], 100)
+        self.assertTrue(detail["promote_ready"])  # 승인되면 promote.py 규칙상 100% 전이라도 승격할 수 있다
+        status, body = self.api("POST", "/api/models/cand/canary", {"weight": 100})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["serving"]["canary_weight"], 100)
+        detail = self.api("GET", "/api/models/cand/gate")[1]
+        self.assertTrue(detail["promote_ready"])
+        self.assertEqual(detail["canary_reasons"], ["이미 카나리 비중이 100% 다."])
+        self.assertFalse(detail["canary_ready"])
+        status, regression = self.api("GET", "/api/models/cand/regression")
+        self.assertTrue(regression["listening"]["passed"])
+        self.assertTrue(regression["listening_comparable"])
+        self.assertEqual(regression["listening"]["mushra"]["candidate"], 80.0)
+
+    # --- M6 · N4 레거시 ---
+
+    def test_legacy_page_route_banner_links_and_jsonl_delegation_scripts(self) -> None:
+        status, headers, html = self.ask("GET", "/studio/legacy/", Host="localhost", Authorization="")
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        page = html.decode()
+        order = [page.index(f"/studio/{name}") for name in ("session.js", "ui-state.js", "connect-legacy.js")]
+        self.assertEqual(order, sorted(order))
+        # 원본 studio/index.html 은 file:// 오프라인 번들 도구 그대로다(상대 링크·네트워크 호출 1개 유지)
+        self.assertIn("../recorder/recorder/index.html", page)
+        self.assertIn("../eval-ui/index.html", page)
+        self.assertEqual(page.count("fetch("), 1)
+        script_status, _, script = self.ask("GET", "/studio/connect-legacy.js", Host="localhost", Authorization="")
+        self.assertEqual(script_status, 200)
+        text = script.decode()
+        for marker in (
+            "legacyBanner", "deprecated", "/workbench/?tab=dataset", "/api/bundle/import-recordings", ".jsonl",
+            "../recorder/", "/recorder/", "../eval-ui/", "/eval/", "rewireLinks", "stopPropagation", "text/plain",
+        ):
+            self.assertIn(marker, text, f"connect-legacy.js 에 빠졌다: {marker}")
+        self.assertNotIn("https://", text)
+        # 레거시 전용 라우트도 이 PC 밖에서는 열리지 않는다
+        self.assertEqual(self.ask("GET", "/studio/legacy/", Host="tts.example.com")[0], 404)
+        self.assertEqual(self.ask("GET", "/studio/connect-legacy.js", Host="localhost")[0], 200)
+        self.assertEqual(self.ask("GET", "/studio/legacy/", Host="localhost")[0], 200)  # 토큰 없이 페이지(공유 JS)는 열린다
 
 
 if __name__ == "__main__":

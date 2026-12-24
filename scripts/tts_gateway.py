@@ -617,7 +617,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _studio(self, method: str) -> bool:
         """통합 화면의 요청이면 답하고 True. 이 PC 의 주소로 오지 않은 요청은 없는 주소로 친다."""
-        studio, path = self.gateway.studio, urlsplit(self.path).path
+        studio, parts = self.gateway.studio, urlsplit(self.path)
+        path = parts.path
         if not studio or self.host not in studio_api.LOOPBACK:
             return False
         if any(self.headers.get(name) for name in studio_api.VIA_PROXY_HEADERS):
@@ -636,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
             if engine_route:
                 self._controller(method, path)
                 return True
-            reply = studio.answer(method, path, self.headers, self._read_upload)
+            reply = studio.answer(method, path, self.headers, self._read_upload, parts.query)
             self._send(200, reply.body, {"Content-Type": reply.kind, "Cache-Control": "no-store"})
         except controller_app.RequestError as exc:
             self.rfile.read(min(self.unread, studio_api.MAX_AUDIO))

@@ -4,7 +4,7 @@
 
 **지금 상태(2026-12-23):** 코드와 테스트, [실패·롤백 훈련 기록](canary-drill.log)까지 있다. GPT-SoVITS와 받아쓰기 모델은 가짜로 대신해 시험했다. **실제 GPU, 실제 목소리, 실제 Cloudflare로는 아직 실행하지 않았다.** 무엇을 어떻게 재야 하는지는 [10절](#10-아직-재지-않은-것)에 있다.
 
-통합 서버(`9880`)의 `/workbench/` Engine Console 탭에서 엔진 옵션을 바꿔 미리 들어 볼 수 있고, 지금 무엇을 서빙하고 요청이 얼마나 있었는지는 `GET /api/serving`([`docs/docker.md`](docker.md)의 심화 워크벤치 절)으로 본다. 이 문서의 명령은 그대로 쓴다.
+통합 서버(`9880`)의 `/workbench/` 에서 세 탭을 쓰면 명령을 대신 부른다: **Training & Experiments** 는 학습 시작·중지·실행 이력·로그, **Eval & Canary** 는 자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·승격/롤백·서빙 상태와 요청 통계(`GET /api/serving`), **Engine Console** 은 엔진 옵션을 바꿔 미리듣기 한다([`docs/docker.md`](docker.md)의 심화 워크벤치 절). 이 문서의 명령은 그대로 쓴다.
 
 ```text
 data/inbox/                    녹음기가 내보낸 녹음, 받은 의견
