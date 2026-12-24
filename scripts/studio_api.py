@@ -43,6 +43,8 @@ from quality_gate_cli import analyze_wav
 from registry import ROOT, SCRIPTS, Project, Stop
 
 LOOPBACK = ("localhost", "127.0.0.1", "[::1]")
+# 터널·프록시를 거친 요청에 붙는 헤더. 터널이 Host 를 localhost 로 바꿔 보내더라도 통합 화면은 열지 않는다.
+VIA_PROXY_HEADERS = ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "Forwarded")
 PAGES = {
     "/": ("studio/app.html", None),
     "/recorder/": ("recorder/recorder/index.html", "connect-recorder.js"),
@@ -75,6 +77,8 @@ class Reply(NamedTuple):
 
 def page(path: str) -> Reply | None:
     """토큰 없이 주는 화면 파일. 비밀은 들어 있지 않다."""
+    if path == "/favicon.ico":  # 브라우저가 토큰 없이 묻는다. 401 을 주면 콘솔에 실패가 남는다
+        return Reply(b"", "image/x-icon")
     if path in SHARED:
         return Reply((ROOT / SHARED[path]).read_bytes(), "text/javascript; charset=utf-8")
     if path not in PAGES:
@@ -163,6 +167,10 @@ class Studio:
             ("GET", r"/api/prompts/(ref|eval|train)", lambda kind: Reply(self.prompts(kind))),
             ("POST", r"/api/recordings/(ref|eval|train)/([\w.-]+)",
              lambda kind, number: Reply(self.record(kind, number, headers.get("X-Prompt-Text", ""), read(MAX_AUDIO)))),
+            ("POST", r"/api/recordings/(train|eval)/([\w.-]+)/adopt/(\d+)",
+             lambda kind, number, take: Reply(self.adopt(kind, number, int(take)))),
+            ("GET", r"/api/takes/(train|eval)/([\w.-]+)/(\d+)\.wav",
+             lambda kind, number, take: self.take_audio(kind, number, int(take))),
             ("POST", r"/api/train", lambda: Reply(self.train())),
             ("POST", r"/api/stop", lambda: Reply(self.stop())),
             ("GET", r"/api/listening/([\w.-]+)", lambda model: Reply(self.listening(model))),
@@ -214,7 +222,58 @@ class Studio:
     def prompts(self, kind: str) -> dict:
         keep = ("prompt_id", "text", "license", "check")
         rows = [{key: row[key] for key in keep if row.get(key)} for row in self._sentences(kind).values()]
-        return {"kind": kind, "prompts": rows, "recorded": self._recorded(kind)}
+        reply = {"kind": kind, "prompts": rows, "recorded": self._recorded(kind)}
+        if kind in ("eval", "train"):
+            reply["takes"] = self._takes(kind)  # 문장마다 저장된 take 와 반영된 한 개
+        return reply
+
+    def _takes(self, kind: str) -> dict[str, list[dict]]:
+        """문장마다 저장된 녹음(take) 목록. accepted 가 지금 데이터에 반영되는 한 개다."""
+        if kind == "train":
+            out: dict[str, list[dict]] = {}
+            for row in self._rows():
+                number = row.get("prompt_id")
+                if not number:
+                    continue
+                out.setdefault(number, []).append({
+                    "take": int(row.get("take") or 1),
+                    "filename": row.get("filename") or row.get("audio") or "",
+                    "accepted": not is_rejected_take(row),
+                    "created_at": row.get("created_at") or "",
+                    "duration_sec": row.get("duration_sec"),
+                })
+            for items in out.values():
+                items.sort(key=lambda item: item["take"])
+            return out
+        if kind == "eval":
+            ids = list(load_sentences(DEFAULT_SENTENCES))
+            adopted = self._adopted_eval()
+            out = {}
+            for number, wavs in match_wavs(self.voice["human"], ids).items():
+                chosen = next((wav for wav in wavs if wav.name == adopted.get(number)), wavs[-1])
+                used: set[int] = set()
+                items = []
+                for wav in wavs:
+                    found = re.search(r"_take(\d+)\.wav$", wav.name)
+                    take = int(found.group(1)) if found else None
+                    if take is None or take in used:
+                        take = max(used, default=0) + 1
+                    used.add(take)
+                    items.append({"take": take, "filename": wav.name, "accepted": wav == chosen, "created_at": "", "duration_sec": None})
+                out[number] = sorted(items, key=lambda item: item["take"])
+            return out
+        return {}
+
+    def _adopted_eval(self) -> dict[str, str]:
+        path = self.voice["human"] / "adopted.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(key): str(value) for key, value in data.items()} if isinstance(data, dict) else {}
+
+    def _save_adopted_eval(self, adopted: dict[str, str]) -> None:
+        write_atomic(self.voice["human"] / "adopted.json", json.dumps(adopted, ensure_ascii=False, indent=1) + "\n")
 
     def record(self, kind: str, number: str, shown: str, wav: bytes) -> dict:
         prompt = self._sentences(kind).get(number)
@@ -257,12 +316,15 @@ class Studio:
         return self.voice["ref_audio"]
 
     def _keep_eval(self, prompt: dict, path: Path) -> Path:
+        """새 take 로 저장한다. 앞선 take 는 남겨 두고, 가장 최근 take 가 기본으로 반영된다."""
         number, folder = prompt["prompt_id"], self.voice["human"]
-        target = folder / f"read_{number}_take01.wav"
         others = match_wavs(folder, list(load_sentences(DEFAULT_SENTENCES))).get(number, [])
-        if others and others[-1].name > target.name:  # 평가는 이름순으로 마지막 녹음을 쓴다
-            target = others[-1]
+        used = {int(found.group(1)) for wav in others if (found := re.search(r"_take(\d+)\.wav$", wav.name))}
+        target = folder / f"read_{number}_take{max(used, default=0) + 1:02d}.wav"
         os.replace(path, target)
+        adopted = self._adopted_eval()
+        if adopted.pop(number, None) is not None:  # 새로 녹음했으니 이전의 '반영' 선택은 풀린다
+            self._save_adopted_eval(adopted)
         return target
 
     def _keep_train(self, prompt: dict, path: Path) -> Path:
@@ -291,6 +353,70 @@ class Studio:
             before += "" if not before or before.endswith("\n") else "\n"
             write_atomic(listed, before + "".join(f"{old}\n" for old in dropped))
         return target
+
+    def _edit_dropped(self, add: list[str], remove: list[str]) -> None:
+        """dropped.txt 에서 remove 한 체크섬을 빼고 add 한 체크섬을 더한다."""
+        path = self.project.data / "approved" / "dropped.txt"
+        lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+        comments = [line for line in lines if line.strip().startswith("#")]
+        entries = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+        kept = [entry for entry in entries if not any(sha and sha.lower().startswith(entry.lower()) for sha in remove)]
+        for sha in add:
+            if sha and not any(sha.lower().startswith(entry.lower()) for entry in kept):
+                kept.append(sha)
+        if kept == entries:
+            return
+        write_atomic(path, "".join(f"{line}\n" for line in [*comments, *kept]))
+
+    def adopt(self, kind: str, number: str, take: int) -> dict:
+        """같은 문장의 여러 take 가운데 데이터에 반영할 한 개를 고른다."""
+        if not self._sentences(kind).get(number):
+            raise Problem(404, f"없는 문장이다: {number}")
+        with self.busy:
+            if self.running:
+                raise Problem(409, "학습이나 평가에 쓰고 있는 녹음이다. 작업이 끝난 뒤에 바꾼다.")
+            if kind == "train":
+                rows = self._rows()
+                same = [row for row in rows if row.get("prompt_id") == number]
+                target = next((row for row in same if int(row.get("take") or 0) == take), None)
+                name = (target.get("filename") or "") if target else ""
+                if target is None or Path(name).name != name or not (self.inbox / name).is_file():
+                    raise Problem(404, f"없는 녹음이다: {number} take {take}")
+                before = [row for row in same if not is_rejected_take(row)]
+                for row in same:
+                    chosen = row is target
+                    row.update(status="accepted" if chosen else "rejected", accepted=chosen)
+                write_atomic(self.inbox / "recordings.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+                self._edit_dropped(
+                    add=[row.get("sha256", "") for row in before if row is not target],
+                    remove=[target.get("sha256", "")],
+                )
+                saved = name
+            elif kind == "eval":
+                item = next((item for item in self._takes("eval").get(number, []) if item["take"] == take), None)
+                if item is None:
+                    raise Problem(404, f"없는 녹음이다: {number} take {take}")
+                adopted = self._adopted_eval()
+                adopted[number] = item["filename"]
+                self._save_adopted_eval(adopted)
+                saved = item["filename"]
+            else:
+                raise Problem(405, "참조 음성은 한 개만 둔다.")
+        return {"adopted": saved, "recorded": self._recorded(kind)}
+
+    def take_audio(self, kind: str, number: str, take: int) -> Reply:
+        """저장된 take 한 개의 소리. 없는 take·폴더 밖 경로는 404."""
+        if kind == "train":
+            folder = self.inbox
+            target = next((row for row in self._rows() if row.get("prompt_id") == number and int(row.get("take") or 0) == take), None)
+            path = folder / (target.get("filename") or "") if target else None
+        else:
+            folder = self.voice["human"]
+            item = next((item for item in self._takes("eval").get(number, []) if item["take"] == take), None)
+            path = folder / item["filename"] if item else None
+        if path is None or path.parent.resolve() != folder.resolve() or not path.is_file():
+            raise Problem(404, "없는 녹음이다.")
+        return Reply(path.read_bytes(), "audio/wav")
 
     # --- 상태 ---
 

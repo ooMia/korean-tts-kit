@@ -265,6 +265,14 @@ class QualityGatePythonTests(unittest.TestCase):
         self.assertEqual(rep["snr"]["status"], "pass")
         self.assertAlmostEqual(rep["duration_sec"], 5.0, delta=0.01)
 
+    def test_empty_or_truncated_wav_is_a_value_error(self):
+        # 내용이 없거나 헤더보다 짧은 파일은 EOFError 가 아니라 ValueError 로 알린다(통합 서버 422 응답)
+        for name, data in (("empty.wav", b""), ("short.wav", b"not a wav"), ("riff.wav", b"RIFF")):
+            path = self.tmp / name
+            path.write_bytes(data)
+            with self.assertRaises(ValueError):
+                qg.analyze_wav(path)
+
     def test_bad_clipping_detected(self):
         rep = self.analyze("bad_clipping.wav")
         self.assertEqual(rep["status"], "fail")
