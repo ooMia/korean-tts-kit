@@ -412,6 +412,15 @@
       <h2>학습 시작 · 중지</h2>
       <p id="trainMissing"></p>
       <p class="hint" id="trainWorkState"></p>
+      <div id="modelVersionBox" hidden>
+        <div class="row">
+          <label for="modelVersion">모델 버전</label>
+          <select id="modelVersion" aria-describedby="modelVersionNote"></select>
+          <button id="modelVersionRegisterBtn" type="button" hidden>학습 없이 후보로 등록</button>
+        </div>
+        <p class="hint" id="modelVersionNote"></p>
+        <p class="hint" id="modelVersionStatus" role="status"></p>
+      </div>
       <div class="row">
         <button id="trainStartBtn" class="primary" type="button">학습 시작</button>
         <button id="trainStopBtn" type="button" hidden>멈추기</button>

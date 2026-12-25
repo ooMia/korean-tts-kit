@@ -122,6 +122,29 @@ Register-ScheduledTask -TaskName korean-tts-kit-retrain -Action (New-ScheduledTa
 
 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다. 원인을 고친 뒤 `--bundle data/approved/<스냅샷>/pipeline_bundle.json` 으로 직접 지정한다. 이미 학습한 녹음을 빼려면 WAV 이름 끝의 12자리를 `data/approved/dropped.txt` 에 한 줄씩 적고 `intake.py` 부터 다시 한다. 매번 사전학습 모델에서 시작하므로 다음 모델에는 그 녹음의 영향이 남지 않는다.
 
+### 모델 버전 고르기 (v2ProPlus · V5)
+
+기본은 지금까지와 같은 v2ProPlus다. GPT-SoVITS에 V5 코드와 가중치가 있으면 V5(`v5turbo`)도 고를 수 있다. 없으면 고를 수 없고, 무엇이 없는지 알려 준다. 이 리포가 대신 내려받지는 않는다.
+
+```bash
+python scripts/promote.py base v5turbo                                    # 학습하지 않은 V5를 후보로 등록한다
+python scripts/retrain_job.py --model-version v5turbo --pause-gateway     # 이번 학습만 V5로 한다
+```
+
+심화 워크벤치 ③의 **모델 버전**에서도 같은 일을 한다. 언제나 V5로 학습하려면 `engine.version` 을 `v5turbo` 로 바꾼다.
+
+| | v2ProPlus | V5 (`v5turbo`) |
+| --- | --- | --- |
+| 학습 | 모델 전체, SoVITS 8 에포크 | LoRA(랭크 32), SoVITS 2 에포크 |
+| 합성 | 32kHz | 48kHz |
+| 사전학습 모델 이름 | `base` | `base-v5turbo` |
+
+- **있어야 하는 것:** V5가 든 GPT-SoVITS 코드(2026-10-06 이후)와 그 코드에 맞는 패키지, `GPT_SoVITS/pretrained_models/gsv-v5-pretrained/` 의 `s2Gv5turbo.pth`, `vocoder.pth`. 받는 곳은 [공식 안내](https://github.com/RVC-Boss/GPT-SoVITS#v5-release-notes)에 있다.
+- **통합 이미지에는 아직 V5가 없다.** 바탕 이미지가 2026-06-17 것이고, 2026-12-25까지 V5가 든 바탕 이미지는 나오지 않았다. V5의 `requirements.txt` 는 `transformers` 를 4.51 이상으로 올렸으므로, 이미지에 새 코드만 덮어쓰면 패키지가 맞지 않을 수 있다.
+- **이미 있는 모델과 체크포인트는 그대로 쓴다.** 어느 버전인지는 매니페스트의 `config.version` 에 적히고, 두 버전의 모델을 함께 등록해 비교하고 되돌릴 수 있다. 한 버전으로 배운 가중치를 다른 버전에 이어서 쓰지는 못한다.
+- **V5를 모르는 GPT-SoVITS로 돌아가면** 등록해 둔 V5 모델은 올리지 않고 멈춘다. 그런 코드는 처음 보는 가중치의 버전을 파일 크기로 짐작해 잘못 읽는다.
+- V5의 학습 값은 `retrain_by_version.v5turbo` 에 있고 `retrain` 의 값을 덮는다. 에포크와 랭크는 GPT-SoVITS WebUI의 기본값이고, `grad_ckpt` 는 8GB GPU를 생각해 켰다. **실제 GPU에서 학습해 보지 않았다.** V5를 바탕으로 한 소량 학습은 제작자 위키도 [아직 시험하지 않았다](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))고 적었으므로, 학습하지 않은 `base-v5turbo` 를 먼저 들어 본다.
+
 ### 중간 체크포인트로 되감기
 
 자동 평가에서 탈락한 원인이 너무 오래 배운 것이라면, 다시 학습하지 않고 앞선 에포크의 가중치로 돌아가 볼 수 있다. 기본은 꺼져 있다(`retrain.checkpoint_every: 0`).

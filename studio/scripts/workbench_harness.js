@@ -149,6 +149,56 @@ async function evalTab() {
   assert.equal(page.$('routingCheckpoint').querySelectorAll('a')[0].href, '/workbench/?tab=training&run=' + RUN);
 }
 
+async function versionSelect() {
+  const v2 = { id: 'v2ProPlus', label: 'v2ProPlus', note: '32kHz.', installed: true, missing: [], base_model_id: 'base', base_registered: true };
+  const v5 = { id: 'v5turbo', label: 'V5 (v5turbo)', note: '48kHz.', installed: false, missing: ['s2Gv5turbo.pth'], base_model_id: 'base-v5turbo', base_registered: false };
+  let work = null;
+  const page = browser('?tab=training', function (method, url) {
+    if (url === '/api/model-versions') return { default: 'v2ProPlus', versions: [v2, v5] };
+    if (url === '/api/model-versions/v5turbo/register') { v5.base_registered = true; return { model_id: 'base-v5turbo', version: 'v5turbo' }; }
+    if (url === '/api/studio') return Object.assign({ work: work }, base['/api/studio']);
+    if (url === '/api/runs') return { runs: [{ id: RUN, model_id: RUN, version: 'v5turbo', status: 'registered', started_at: '' }] };
+    return base[url] || {};
+  });
+  const choose = function (id) { page.$('modelVersion').value = id; page.$('modelVersion').listeners.change.forEach(function (listener) { listener({}); }); };
+  await settle();
+  // 처음에는 기본 버전이 골라져 있고 바로 학습할 수 있다
+  assert.equal(page.$('modelVersionBox').hidden, false);
+  assert.equal(page.$('modelVersion').value, 'v2ProPlus');
+  assert.match(page.$('modelVersion').textContent, /v2ProPlus \(기본\).*V5 \(v5turbo\) \(설치 안 됨\)/);
+  assert.deepEqual([page.$('trainStartBtn').disabled, page.$('modelVersionRegisterBtn').hidden], [false, true]);
+  // 설치되지 않은 버전은 까닭을 보여 주고, 폴링이 상태를 다시 그려도 막아 둔다
+  choose('v5turbo');
+  assert.match(page.$('modelVersionNote').textContent, /없는 파일: s2Gv5turbo\.pth/);
+  assert.equal(page.$('trainStartBtn').disabled, true);
+  page.$('tab-training').click();
+  await settle();
+  assert.equal(page.$('trainStartBtn').disabled, true, '폴링이 설치되지 않은 버전의 학습을 열어 준다');
+  assert.equal(page.$('modelVersionRegisterBtn').hidden, true);
+  // 설치되면 새로고침만으로 쓸 수 있고, 골라 둔 것은 바뀌지 않는다
+  Object.assign(v5, { installed: true, missing: [] });
+  page.$('trainingRefreshBtn').click();
+  await settle();
+  assert.equal(page.$('modelVersion').value, 'v5turbo');
+  assert.deepEqual([page.$('trainStartBtn').disabled, page.$('modelVersionRegisterBtn').hidden], [false, false]);
+  page.$('modelVersionRegisterBtn').click();
+  await settle();
+  assert.equal(page.posts()[0].url, '/api/model-versions/v5turbo/register');
+  assert.equal(page.$('modelVersionStatus').querySelectorAll('a')[0].href, '/workbench/?tab=eval&model=base-v5turbo');
+  assert.equal(page.$('modelVersionRegisterBtn').hidden, true, '이미 등록한 모델을 또 등록할 수 있다');
+  // 학습은 고른 버전으로 한다
+  page.$('trainStartBtn').click();
+  await settle();
+  assert.deepEqual([page.posts()[1].url, page.posts()[1].body], ['/api/train', { model_version: 'v5turbo' }]);
+  assert.match(page.context.document.querySelector('#runTable tbody').textContent, new RegExp(RUN + ' · v5turbo'));
+  // 다른 작업이 도는 동안에는 등록하지 않는다
+  v5.base_registered = false;
+  work = { kind: 'train', running: true, lines: [] };
+  page.$('trainingRefreshBtn').click();
+  await settle();
+  assert.deepEqual([page.$('trainStartBtn').disabled, page.$('modelVersionRegisterBtn').disabled], [true, true]);
+}
+
 async function trainingTab() {
   const pair = function (id, ok) { return { pair_id: id, sovits: 'a.pth', gpt: 'b.ckpt', progress: 0.25, files_present: true, sha_ok: ok }; };
   const run = { id: RUN, model_id: RUN, status: 'registered', started_at: '' };
@@ -198,4 +248,4 @@ async function trainingTab() {
   assert.match(page.$('checkpointNote').textContent, /--checkpoint-every 2로 켤 수 있다 \(이 실행의 checkpoint_every: 0\)/);
 }
 
-evalTab().then(trainingTab).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });
+evalTab().then(trainingTab).then(versionSelect).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });

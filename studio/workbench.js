@@ -825,8 +825,9 @@
     let selectedRun = null;
     let shownCheckpoints = '';  // 폴링이 표를 다시 그려 듣던 소리를 끊지 않게, 지금 그려 둔 실행과 상태를 적어 둔다
     let runsCache = [];
+    let versions = null;  // GET /api/model-versions. 읽지 못했으면 null 이고, 그때는 서버의 기본 버전으로 학습한다
     const SECTION_NAMES = {
-      retrain: '재학습 (retrain)', engine: '엔진 (engine)', intake: '수집 (intake)',
+      retrain: '재학습 (retrain)', retrain_by_version: '버전별 재학습 값 (retrain_by_version)', engine: '엔진 (engine)', intake: '수집 (intake)',
       gate: '자동 게이트 기준 (gate)', approval: '청취 승인 기준 (approval)', gateway: '게이트웨이 (gateway)'
     };
 
@@ -848,7 +849,72 @@
 
     async function refreshAll() {
       shownCheckpoints = '';
-      await Promise.allSettled([loadConfig(), loadStudio(), loadRuns()]);
+      await Promise.allSettled([loadConfig(), loadVersions(), loadStudio(), loadRuns()]);
+    }
+
+    async function loadVersions() {
+      try {
+        versions = await studio.json('/api/model-versions');
+      } catch (error) {
+        versions = null;
+        $('trainStatus').className = 'hint bad';
+        $('trainStatus').textContent = '모델 버전을 불러오지 못했다. 학습하면 기본 버전으로 한다: ' + errorMessage(error);
+      }
+      renderVersions();
+    }
+
+    function chosenVersion() {
+      const listed = (versions && versions.versions) || [];
+      return listed.find(function (item) { return item.id === $('modelVersion').value; }) || null;
+    }
+
+    function renderVersions() {
+      const listed = (versions && versions.versions) || [];
+      $('modelVersionBox').hidden = !listed.length;
+      const select = $('modelVersion');
+      const before = select.value;
+      select.replaceChildren();
+      listed.forEach(function (item) {
+        select.appendChild(make('option', {
+          value: item.id, text: item.label + (item.id === versions.default ? ' (기본)' : '') + (item.installed ? '' : ' (설치 안 됨)')
+        }));
+      });
+      if (listed.length) select.value = listed.some(function (item) { return item.id === before; }) ? before : versions.default;
+      renderVersion();
+    }
+
+    function renderVersion() {
+      const item = chosenVersion();
+      const running = !!(lastStudio && lastStudio.work && lastStudio.work.running);
+      const register = $('modelVersionRegisterBtn');
+      register.hidden = !item || !item.installed || item.base_registered;
+      register.disabled = running;
+      const note = $('modelVersionNote');
+      note.className = item && !item.installed ? 'hint bad' : 'hint';
+      note.textContent = !item ? '' : item.installed ? item.note + (item.base_registered ? ' 학습하지 않은 모델은 ' + item.base_model_id + ' 이다.' : '')
+        : item.note + ' 지금 GPT-SoVITS 에는 없어서 고를 수 없다. 없는 파일: ' + item.missing.join(', ');
+      if (lastStudio) $('trainStartBtn').disabled = running || (lastStudio.missing || []).length > 0 || !!(item && !item.installed);
+    }
+
+    async function registerVersion() {
+      const item = chosenVersion();
+      if (!item) return;
+      const status = $('modelVersionStatus');
+      $('modelVersionRegisterBtn').disabled = true;
+      status.className = 'hint';
+      status.textContent = item.label + ' 을 등록하는 중… 큰 파일을 복사하느라 시간이 걸릴 수 있다.';
+      try {
+        const data = await studio.json('/api/model-versions/' + encodeURIComponent(item.id) + '/register', { method: 'POST', body: '' });
+        status.className = 'hint good';
+        status.replaceChildren(make('span', null, [
+          '새 후보 ', make('code', { text: data.model_id }), ' 를 만들었다. 서비스는 그대로다. ',
+          make('a', { href: '/workbench/?tab=eval&model=' + encodeURIComponent(data.model_id), text: '④ 에서 자동 평가하기' })
+        ]));
+      } catch (error) {
+        status.className = 'hint bad';
+        status.textContent = '등록하지 못했다: ' + errorMessage(error);
+      }
+      await loadVersions();
     }
 
     async function loadConfig() {
@@ -894,6 +960,7 @@
       const work = data.work;
       const running = !!(work && work.running);
       $('trainStartBtn').disabled = running || missing.length > 0;
+      renderVersion();  // 설치되지 않은 버전을 골라 두었으면 다시 막는다
       $('trainStopBtn').hidden = !running;
       const stateBox = $('trainWorkState');
       const log = $('trainLog');
@@ -939,7 +1006,7 @@
       }
       runsCache.forEach(function (run) {
         const row = make('tr', { dataset: { run: run.id }, className: run.id === selectedRun ? 'selected' : null });
-        row.appendChild(make('td', { className: 'mono', text: run.model_id }));
+        row.appendChild(make('td', { className: 'mono', text: run.model_id + (run.version ? ' · ' + run.version : '') }));
         row.appendChild(make('td', { className: 'mono', text: run.dataset_version || '—' }));
         const statusCell = make('td');
         statusCell.appendChild(pill(run.status, statusTone(run.status)));
@@ -1114,7 +1181,8 @@
       $('trainStatus').className = 'hint';
       $('trainStatus').textContent = '학습을 시작하는 중…';
       try {
-        await postJson('/api/train');
+        const version = chosenVersion();
+        await postJson('/api/train', version ? { model_version: version.id } : undefined);
         $('trainStatus').className = 'hint good';
         $('trainStatus').textContent = '학습을 시작했습니다. 아래 기록이 흐르고 실행 이력이 생깁니다.';
         await Promise.allSettled([loadStudio(), loadRuns()]);
@@ -1151,6 +1219,8 @@
       if ($('trainingRefreshBtn')) $('trainingRefreshBtn').addEventListener('click', function () { refreshAll(); });
       if ($('trainStartBtn')) $('trainStartBtn').addEventListener('click', function () { startTrain(); });
       if ($('trainStopBtn')) $('trainStopBtn').addEventListener('click', function () { stopTrain(); });
+      if ($('modelVersion')) $('modelVersion').addEventListener('change', function () { renderVersion(); });
+      if ($('modelVersionRegisterBtn')) $('modelVersionRegisterBtn').addEventListener('click', function () { registerVersion(); });
     }
 
     return { load: load, refreshAll: refreshAll, pollLight: pollLight, wire: wire };
@@ -1211,7 +1281,7 @@
         const statusCell = make('td');
         statusCell.appendChild(pill(model.status, modelStatusTone(model.status)));
         row.appendChild(statusCell);
-        row.appendChild(make('td', { text: model.trained ? '학습함' : '사전학습' }));
+        row.appendChild(make('td', { text: (model.trained ? '학습함' : '사전학습') + (model.version ? ' · ' + model.version : '') }));
         row.appendChild(make('td', { className: 'mono', text: model.dataset_version || '—' }));
         const gateCell = make('td');
         if (model.gate) gateCell.appendChild(pill(model.gate.passed ? '통과' : '탈락', model.gate.passed ? 'ok' : 'bad'));
