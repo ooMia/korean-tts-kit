@@ -657,16 +657,26 @@ class ModelProfileApiTests(StudioTest):
         self.assertEqual((body["default"], body["env_var"]), ("v2ProPlus", "PRETRAINED_MODELS_ROOT"))
         self.assertEqual([item["id"] for item in body["profiles"]], ["v2ProPlus", "v5-turbo", "v5-dev"])
         by_id = {item["id"]: item for item in body["profiles"]}
+        self.assertEqual(body["zero_shot_only_notice_ko"], "Zero-Shot 전용 · 업스트림 파인튜닝 미지원")
         turbo = by_id["v5-turbo"]
-        self.assertTrue(turbo["zero_shot_ready"] and turbo["finetune_ready"])
-        self.assertTrue(turbo["experimental_finetune"])
-        self.assertEqual(turbo["experimental_notice_ko"], "실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요")
+        self.assertTrue(turbo["zero_shot_ready"])
+        self.assertFalse(turbo["finetune_ready"])
+        self.assertFalse(turbo["supports_finetune"])
+        self.assertTrue(turbo["zero_shot_only"])
+        self.assertFalse(turbo["experimental_finetune"])
+        self.assertEqual(turbo["zero_shot_only_notice_ko"], "Zero-Shot 전용 · 업스트림 파인튜닝 미지원")
+        self.assertIsNone(turbo["finetune_plan"])
         self.assertIn("gsv-v5-pretrained", turbo["resolved_dir"])
         self.assertIn("promote.py", " ".join(turbo["zero_shot_plan"]["command"]))
-        self.assertTrue(turbo["finetune_plan"]["experimental"])
-        self.assertEqual(turbo["finetune_plan"]["warning_ko"], turbo["experimental_notice_ko"])
-        self.assertFalse(by_id["v2ProPlus"]["experimental_finetune"])
-        self.assertTrue(by_id["v5-dev"]["experimental_finetune"])
+        v2 = by_id["v2ProPlus"]
+        self.assertTrue(v2["finetune_ready"])
+        self.assertFalse(v2["zero_shot_only"])
+        self.assertFalse(v2["experimental_finetune"])
+        self.assertIsNotNone(v2["finetune_plan"])
+        self.assertEqual(v2["finetune_plan"]["mode"], "finetune")
+        self.assertTrue(by_id["v5-dev"]["zero_shot_only"])
+        self.assertFalse(by_id["v5-dev"]["finetune_ready"])
+        self.assertIsNone(by_id["v5-dev"]["finetune_plan"])
 
         # 누락 가중치 → 친절한 경로 안내 + 체크 명령
         (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/vocoder.pth").unlink()
@@ -711,7 +721,7 @@ class ModelProfileApiTests(StudioTest):
         status, body = self.api("POST", "/api/train", {"model_profile": "v2ProPlus", "mode": "zero-shot"})
         self.assertEqual((status, body["already"], body["model_id"]), (200, True, "base"))
 
-    def test_zero_shot_missing_weights_returns_guidance_and_v5_finetune_runs(self) -> None:
+    def test_zero_shot_missing_weights_returns_guidance_and_v5_finetune_is_400(self) -> None:
         self.record_all("ref")
         (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5turbo.pth").unlink()
         status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "zero-shot"})
@@ -721,21 +731,23 @@ class ModelProfileApiTests(StudioTest):
             self.assertIn(word, message)
         self.assertFalse(self.project.model("base-v5turbo").exists())
 
-        # 가중치를 되돌리고 v5-turbo 로 소수 데이터셋 파인튜닝을 끝까지 돌린다(가짜 학습기·Whisper)
+        # 가중치를 되돌리고 v5-turbo 로 소수 데이터셋 파인튜닝을 요청하면 HTTP 400 + 명확한 한국어 오류
         write(self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5turbo.pth", json.dumps({"voice": 120}))
         self.record_all("eval")
         self.record_all("train", 12)
-        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "finetune"})
-        self.assertEqual((status, body["running"]), (200, True), body)
-        until(lambda: not self.studio.running, 90)
-        self.assertEqual(self.studio.work.code, 0, self.studio.work.report()["lines"])
-        latest = registry.manifests(self.project)[-1]
-        config = latest["config"]
-        self.assertEqual((config["model_profile"], config["mode"]), ("v5-turbo", "finetune"))
-        self.assertEqual((config["version"], config["finetune_maturity"]), ("v5turbo", "experimental"))
-        self.assertIn("vocoder", config["pretrained_sha256"])
-        runs = self.api("GET", "/api/runs")[1]["runs"]
-        self.assertEqual((runs[0]["model_profile"], runs[0]["mode"]), ("v5-turbo", "finetune"))
+        for profile in ("v5-turbo", "v5-dev"):
+            with self.subTest(profile=profile):
+                status, body = self.api("POST", "/api/train", {"model_profile": profile, "mode": "finetune"})
+                self.assertEqual(status, 400, body)
+                message = body["error"]["message"]
+                self.assertIn("Zero-Shot 전용", message)
+                self.assertIn("파인튜닝을 지원하지 않는다", message)
+                self.assertIn("v2ProPlus", message)
+                self.assertFalse(self.studio.running)
+        runs = self.project.data / "runs"
+        self.assertEqual(list(runs.glob("*")) if runs.exists() else [], [])
+        models = self.api("GET", "/api/studio")[1]["models"]
+        self.assertNotIn("v5-turbo", [item.get("model_profile") for item in models])
 
 
 class WorkbenchPhase2Tests(StudioTest):

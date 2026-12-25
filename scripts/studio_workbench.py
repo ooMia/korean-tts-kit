@@ -651,7 +651,9 @@ def model_profiles(studio) -> dict:
     for profile_id in pretrained_models.profile_ids():
         item = pretrained_models.inspect_profile(profile_id, project=project)
         item["zero_shot_plan"] = pretrained_models.command_plan(profile_id, "zero-shot", project=project)
-        item["finetune_plan"] = pretrained_models.command_plan(profile_id, "finetune", project=project)
+        item["finetune_plan"] = (
+            pretrained_models.command_plan(profile_id, "finetune", project=project) if item["supports_finetune"] else None
+        )
         profiles.append(item)
     configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
     try:
@@ -665,7 +667,7 @@ def model_profiles(studio) -> dict:
         "pretrained_models_root": str(root),
         "doc_root_windows": pretrained_models.DOC_ROOT_WINDOWS,
         "v5_doc_dir_windows": pretrained_models.DOC_V5_DIR_WINDOWS,
-        "experimental_notice_ko": pretrained_models.EXPERIMENTAL_NOTICE_KO,
+        "zero_shot_only_notice_ko": pretrained_models.ZERO_SHOT_ONLY_NOTICE_KO,
         "modes": [{"id": mode, "label": pretrained_models.MODE_LABELS_KO[mode]} for mode in pretrained_models.MODES],
         "profiles": profiles,
     }

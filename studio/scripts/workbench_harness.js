@@ -36,7 +36,7 @@ class Node_ {
   }
 }
 
-function browser(search, respond) {
+function browser(search, respond, seeded) {
   const fixed = {};
   const bodies = {};
   for (const found of html.matchAll(/<(\w+)[^>]*\sid="([\w-]+)"[^>]*>/g)) {
@@ -65,7 +65,7 @@ function browser(search, respond) {
     },
     addEventListener: function () {}
   };
-  const store = {};
+  const store = seeded ? Object.assign({}, seeded) : {};
   const location = { search: search, hash: '', href: 'http://localhost/workbench/' + search, pathname: '/workbench/' };
   const context = {
     console, URL, URLSearchParams, document, location, confirmed: [],
@@ -198,4 +198,85 @@ async function trainingTab() {
   assert.match(page.$('checkpointNote').textContent, /--checkpoint-every 2로 켤 수 있다 \(이 실행의 checkpoint_every: 0\)/);
 }
 
-evalTab().then(trainingTab).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });
+async function profileTab() {
+  const notice = 'Zero-Shot 전용 · 업스트림 파인튜닝 미지원';
+  const v2 = {
+    id: 'v2ProPlus', label: 'v2ProPlus (기본)', architecture: 'vits', version: 'v2ProPlus', finetune_maturity: 'stable',
+    supports_zero_shot: true, supports_finetune: true, zero_shot_ready: true, finetune_ready: true, experimental_finetune: false,
+    zero_shot_only: false, zero_shot_only_notice_ko: null, notes_ko: '기본값', inference_steps: null, inference_cfg_rate: null,
+    resolved_dir: '/models', pretrained_dir: '', doc_root_windows: 'F:\\x', v5_doc_dir_windows: 'F:\\x\\gsv-v5-pretrained',
+    check_command: 'ls /models', check_command_windows: 'powershell', missing_zero_shot: [], missing_finetune: [],
+    zero_shot_plan: { summary_ko: 'Zero-Shot 추론: v2ProPlus', command_line: 'python scripts/promote.py register base' },
+    finetune_plan: { summary_ko: '소수 데이터셋 파인튜닝: v2ProPlus', command_line: 'python scripts/retrain_job.py' }
+  };
+  const v5 = {
+    id: 'v5-turbo', label: 'v5-turbo (고속 Zero-Shot 권장)', architecture: 'diffusion', version: 'v5turbo', finetune_maturity: 'unsupported',
+    supports_zero_shot: true, supports_finetune: false, zero_shot_ready: true, finetune_ready: false, experimental_finetune: false,
+    zero_shot_only: true, zero_shot_only_notice_ko: notice, notes_ko: 'v5 diffusion · Zero-Shot 전용', inference_steps: 4, inference_cfg_rate: 0,
+    resolved_dir: '/models/gsv-v5-pretrained', pretrained_dir: 'gsv-v5-pretrained', doc_root_windows: 'F:\\x', v5_doc_dir_windows: 'F:\\x\\gsv-v5-pretrained',
+    check_command: 'ls /models/gsv-v5-pretrained', check_command_windows: 'powershell', missing_zero_shot: [], missing_finetune: [],
+    zero_shot_plan: { summary_ko: 'Zero-Shot 추론: v5-turbo', command_line: 'python scripts/promote.py register base-v5turbo' },
+    finetune_plan: null
+  };
+  const profiles = {
+    default: 'v2ProPlus', zero_shot_only_notice_ko: notice,
+    modes: [{ id: 'zero-shot', label: 'Zero-Shot 추론' }, { id: 'finetune', label: '소수 데이터셋 파인튜닝' }],
+    profiles: [v2, v5]
+  };
+  const respond = function (method, url) {
+    if (url === '/api/models/profiles') return profiles;
+    if (url === '/api/studio') return { models: [], serving: { prod: 'base' }, missing: [] };
+    if (url === '/api/runs') return { runs: [] };
+    if (url === '/api/runs/config') return {};
+    return base[url] || {};
+  };
+  const page = browser('?tab=training', respond);
+  await settle();
+  const fineOption = function (target, suffix) {
+    return target.$('profileMode' + suffix).children.find(function (option) { return option.value === 'finetune'; });
+  };
+  // 기본 선택은 v2ProPlus + 소수 데이터셋 파인튜닝: 옵션이 살아 있고 배지가 숨는다
+  assert.equal(page.$('profileSelectTraining').value, 'v2ProPlus');
+  assert.equal(page.$('profileModeTraining').value, 'finetune');
+  assert.equal(fineOption(page, 'Training').disabled, false);
+  assert.equal(fineOption(page, 'Eval').disabled, false);
+  assert.equal(page.$('experimentalBadgeTraining').hidden, true);
+  assert.equal(page.$('trainStartBtn').textContent, '학습 시작');
+
+  // v5-turbo 를 고르면: 소수 데이터셋 파인튜닝 옵션 disabled + Zero-Shot 자동 전환 + 안내 배지 + 저장
+  const select = page.$('profileSelectTraining');
+  select.value = 'v5-turbo';
+  select.listeners.change.forEach(function (listener) { listener({ target: select }); });
+  await settle();
+  assert.equal(page.$('profileModeTraining').value, 'zero-shot');
+  assert.equal(page.$('profileModeEval').value, 'zero-shot');
+  assert.equal(fineOption(page, 'Training').disabled, true, 'v5 에서 파인튜닝 옵션이 살아 있다');
+  assert.equal(fineOption(page, 'Eval').disabled, true);
+  assert.equal(page.$('experimentalBadgeTraining').hidden, false);
+  assert.equal(page.$('experimentalBadgeTraining').textContent, notice);
+  assert.equal(page.$('experimentalBadgeEval').textContent, notice);
+  assert.deepEqual(JSON.parse(page.context.localStorage.getItem('korean-tts-kit-model-selection-v1')), { profile: 'v5-turbo', mode: 'zero-shot' });
+  assert.equal(page.$('trainStartBtn').textContent, 'Zero-Shot 모델 등록');
+  assert.equal(page.$('trainStartBtn').disabled, false);
+  assert.match(page.$('profileStatusTraining').textContent, /파인튜닝 미지원 · Zero-Shot 전용/);
+
+  // 저장값이 v5 + finetune 이어도 불러올 때 Zero-Shot 으로 전환된다
+  const restored = browser('?tab=training', respond, {
+    'korean-tts-kit-model-selection-v1': JSON.stringify({ profile: 'v5-turbo', mode: 'finetune' })
+  });
+  await settle();
+  assert.equal(restored.$('profileModeTraining').value, 'zero-shot');
+  assert.equal(restored.$('profileModeTraining').children.find(function (option) { return option.value === 'zero-shot'; }).disabled, false);
+  assert.equal(fineOption(restored, 'Training').disabled, true);
+  assert.equal(restored.$('experimentalBadgeTraining').hidden, false);
+  assert.equal(restored.$('experimentalBadgeTraining').textContent, notice);
+
+  // v2ProPlus 로 되돌리면 파인튜닝 옵션이 다시 열리고 배지가 숨는다
+  select.value = 'v2ProPlus';
+  select.listeners.change.forEach(function (listener) { listener({ target: select }); });
+  await settle();
+  assert.equal(fineOption(page, 'Training').disabled, false);
+  assert.equal(page.$('experimentalBadgeTraining').hidden, true);
+}
+
+evalTab().then(trainingTab).then(profileTab).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });

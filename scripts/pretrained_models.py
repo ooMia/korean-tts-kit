@@ -11,10 +11,12 @@ RVC-Boss/GPT-SoVITS config.py · webui.py):
 - v5-turbo: diffusion(CFM) 아키텍처(48kHz). gsv-v5-pretrained/s2Gv5turbo.pth + vocoder.pth, GPT s1v3.ckpt 공용.
   dev 의 4스텝 no-CFG DMD 증류판 — 사용자가 고속 Zero-Shot 추론에 쓸 때 권장.
 - v5-dev: 같은 diffusion·48kHz. gsv-v5-pretrained/s2Gv5dev.pth + vocoder.pth. 32스텝 CFG — 연구/벤치마크용.
-- v5 기반 소량 샘플 파인튜닝은 공식 위키에서 아직 연구·검증되지 않았다(실험적 experimental).
-  그래도 사용자가 명시적으로 고를 수 있게 막지 않고 UI·CLI·메타데이터에 실험적 안내를 표시한다.
-- v5 LoRA 파인튜닝은 GPT_SoVITS/s2_train_v3_lora.py + GPT_SoVITS/configs/s2.json,
-  v2Pro/v2ProPlus 는 GPT_SoVITS/s2_train.py + GPT_SoVITS/configs/s2{version}.json 이다.
+- v5 는 Zero-Shot 전용이다. 업스트림 고정 커밋 e91506f 의 s2_train_v3_lora.py · s2_train_v3.py 에는
+  v5 · v5turbo · v5dev · models_v5 · vocoder 참조가 0건이라 v5 파인튜닝 경로가 아예 없다.
+  그래서 v5-turbo · v5-dev 는 supports_finetune=False(finetune_maturity="unsupported")이고,
+  소수 데이터셋 파인튜닝은 v2ProPlus(GPT_SoVITS/s2_train.py + GPT_SoVITS/configs/s2v2ProPlus.json) 전용이다.
+- v5 코드는 추론(TTS.py)에만 있고, TTS.py 는 참조 음성을 16kHz 로 바꿀 때 resampy 를 부른다(모델 버전 무관).
+  Dockerfile 이 resampy==0.4.3 을 설치한다.
 
 사전 학습 모델 폴더(root) 기본값은 <sovits_root>/GPT_SoVITS/pretrained_models 다.
 Windows PC 에서 gpt_sovits_root 가 F:\\FDE\\GPT-SOVITS 라면 같은 폴더가
@@ -33,7 +35,8 @@ ENV_ROOT = "PRETRAINED_MODELS_ROOT"
 DEFAULT_RELATIVE_ROOT = ("GPT_SoVITS", "pretrained_models")
 DOC_ROOT_WINDOWS = r"F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS"
 DOC_V5_DIR_WINDOWS = DOC_ROOT_WINDOWS + r"\gsv-v5-pretrained"
-EXPERIMENTAL_NOTICE_KO = "실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요"
+ZERO_SHOT_ONLY_NOTICE_KO = "Zero-Shot 전용 · 업스트림 파인튜닝 미지원"
+ZERO_SHOT_ONLY_NOTES_KO = "Zero-Shot 전용 (업스트림 e91506f의 s2_train_v3_lora.py·s2_train_v3.py는 v5 파인튜닝 미지원)"
 MODES = ("zero-shot", "finetune")
 MODE_LABELS_KO = {"zero-shot": "Zero-Shot 추론", "finetune": "소수 데이터셋 파인튜닝"}
 
@@ -65,6 +68,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "s2_trainer": "GPT_SoVITS/s2_train.py",
         "notes_ko": "기본값 · VITS(32kHz) 계열 · 현재 플로우 그대로 소수 데이터셋 파인튜닝(검증됨). GPT s1v3.ckpt 공용.",
         "experimental_notice_ko": None,
+        "zero_shot_only_notice_ko": None,
     },
     "v5-turbo": {
         "id": "v5-turbo",
@@ -79,14 +83,15 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "vocoder_weights": "gsv-v5-pretrained/vocoder.pth",
         "needs_sv": False,
         "supports_zero_shot": True,
-        "supports_finetune": True,
-        "finetune_maturity": "experimental",
+        "supports_finetune": False,
+        "finetune_maturity": "unsupported",
         "inference_steps": 4,
         "inference_cfg_rate": 0.0,
-        "s2_config": "GPT_SoVITS/configs/s2.json",
-        "s2_trainer": "GPT_SoVITS/s2_train_v3_lora.py",
-        "notes_ko": "v5 diffusion(48kHz) · dev의 4스텝 no-CFG DMD 증류판 — 실사용 고속 Zero-Shot 권장. v5 소량 파인튜닝은 공식 미검증(실험적).",
-        "experimental_notice_ko": EXPERIMENTAL_NOTICE_KO,
+        "s2_config": None,
+        "s2_trainer": None,
+        "notes_ko": "v5 diffusion(48kHz) · dev의 4스텝 no-CFG DMD 증류판 — 실사용 고속 Zero-Shot 권장. " + ZERO_SHOT_ONLY_NOTES_KO + ".",
+        "experimental_notice_ko": None,
+        "zero_shot_only_notice_ko": ZERO_SHOT_ONLY_NOTICE_KO,
     },
     "v5-dev": {
         "id": "v5-dev",
@@ -101,14 +106,15 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "vocoder_weights": "gsv-v5-pretrained/vocoder.pth",
         "needs_sv": False,
         "supports_zero_shot": True,
-        "supports_finetune": True,
-        "finetune_maturity": "experimental",
+        "supports_finetune": False,
+        "finetune_maturity": "unsupported",
         "inference_steps": 32,
         "inference_cfg_rate": 1.3,
-        "s2_config": "GPT_SoVITS/configs/s2.json",
-        "s2_trainer": "GPT_SoVITS/s2_train_v3_lora.py",
-        "notes_ko": "v5 diffusion(48kHz) · 32스텝 CFG — 연구/벤치마크용(일반 사용엔 느림). v5 소량 파인튜닝은 공식 미검증(실험적).",
-        "experimental_notice_ko": EXPERIMENTAL_NOTICE_KO,
+        "s2_config": None,
+        "s2_trainer": None,
+        "notes_ko": "v5 diffusion(48kHz) · 32스텝 CFG — 연구/벤치마크용(일반 사용엔 느림). " + ZERO_SHOT_ONLY_NOTES_KO + ".",
+        "experimental_notice_ko": None,
+        "zero_shot_only_notice_ko": ZERO_SHOT_ONLY_NOTICE_KO,
     },
 }
 PROFILES = _PROFILES  # 읽기 전용으로 본다
@@ -145,6 +151,15 @@ def resolve_profile_id(value: str | None = None) -> str:
 
 def profile(profile_id: str | None = None) -> dict[str, Any]:
     return dict(_PROFILES[resolve_profile_id(profile_id)])
+
+
+def finetune_unsupported_message(profile_id: str | None = None) -> str:
+    """v5 처럼 Zero-Shot 전용인 프로필로 파인튜닝을 요청했을 때의 오류 문구."""
+    item = profile(profile_id)
+    return (
+        f"{item['id']} 는 Zero-Shot 전용이라 소수 데이터셋 파인튜닝을 지원하지 않는다. "
+        f"{ZERO_SHOT_ONLY_NOTES_KO}. 파인튜닝은 v2ProPlus 에서만 된다."
+    )
 
 
 def check_profile(profile_id: str | None = None) -> dict[str, Any]:
@@ -231,20 +246,21 @@ def inspect_profile(
 ) -> dict[str, Any]:
     """로컬 가중치 파일 존재 여부와 누락 목록을 GPU 없이 진단한다."""
     item = profile(profile_id)
+    supports_finetune = bool(item["supports_finetune"])
     paths = resolved_paths(item["id"], project=project, root=root, environ=environ)
     entries: list[tuple[str, Path | None, str | None, bool, bool, bool, str]] = []
 
     def add(role: str, path: Path | None, relative: str | None, kind: str, zero: bool, finetune: bool) -> None:
         entries.append((role, path, relative, kind == "dir", zero, finetune, kind))
 
-    add("gpt", paths["gpt"], item["gpt_weights"], "file", True, True)
-    add("sovits", paths["sovits"], item["sovits_weights"], "file", True, True)
-    add("vocoder", paths["vocoder"], item.get("vocoder_weights"), "file", True, True)
-    add("sovits_discriminator", paths["sovits_d"], item.get("sovits_discriminator"), "file", False, True)
-    add("bert", paths["bert"], BERT_DIR, "dir", True, True)
-    add("hubert", paths["hubert"], HUBERT_DIR, "dir", True, True)
+    add("gpt", paths["gpt"], item["gpt_weights"], "file", True, supports_finetune)
+    add("sovits", paths["sovits"], item["sovits_weights"], "file", True, supports_finetune)
+    add("vocoder", paths["vocoder"], item.get("vocoder_weights"), "file", True, supports_finetune)
+    add("sovits_discriminator", paths["sovits_d"], item.get("sovits_discriminator"), "file", False, supports_finetune)
+    add("bert", paths["bert"], BERT_DIR, "dir", True, supports_finetune)
+    add("hubert", paths["hubert"], HUBERT_DIR, "dir", True, supports_finetune)
     if paths["sv"] is not None:
-        add("sv", paths["sv"], SV_WEIGHTS, "file", True, True)
+        add("sv", paths["sv"], SV_WEIGHTS, "file", True, supports_finetune)
 
     files: list[dict[str, Any]] = []
     missing_zero_shot: list[str] = []
@@ -272,6 +288,8 @@ def inspect_profile(
 
     folder = paths["pretrained_dir"]
     experimental = item["finetune_maturity"] == "experimental"
+    zero_shot_ready = not missing_zero_shot
+    finetune_ready = supports_finetune and not missing_finetune
     return {
         "id": item["id"],
         "version": item["version"],
@@ -297,14 +315,16 @@ def inspect_profile(
         "notes_ko": item["notes_ko"],
         "experimental_finetune": experimental,
         "experimental_notice_ko": item["experimental_notice_ko"],
+        "zero_shot_only": not supports_finetune,
+        "zero_shot_only_notice_ko": item.get("zero_shot_only_notice_ko"),
         "files": files,
-        "missing": missing_finetune,
+        "missing": missing_zero_shot if not supports_finetune else missing_finetune,
         "missing_zero_shot": missing_zero_shot,
         "missing_finetune": missing_finetune,
         "missing_paths": missing_paths,
-        "zero_shot_ready": not missing_zero_shot,
-        "finetune_ready": not missing_finetune,
-        "ok": not missing_finetune,
+        "zero_shot_ready": zero_shot_ready,
+        "finetune_ready": finetune_ready,
+        "ok": zero_shot_ready if not supports_finetune else finetune_ready,
         "check_target": str(folder),
         "check_command": check_command(folder),
         "check_command_windows": windows_check_command(item["id"]),
@@ -339,7 +359,7 @@ def command_plan(profile_id: str | None, mode: str, *, project: Any = None, root
     if mode == "zero-shot" and not item["supports_zero_shot"]:
         raise ProfileError(f"이 프로필은 Zero-Shot 을 지원하지 않는다: {item['id']}")
     if mode == "finetune" and not item["supports_finetune"]:
-        raise ProfileError(f"이 프로필은 파인튜닝을 지원하지 않는다: {item['id']}")
+        raise ProfileError(finetune_unsupported_message(item["id"]))
     experimental = mode == "finetune" and item["finetune_maturity"] == "experimental"
     if mode == "zero-shot":
         model_id = zero_shot_model_id(item["id"])
@@ -355,7 +375,7 @@ def command_plan(profile_id: str | None, mode: str, *, project: Any = None, root
         "mode": mode,
         "mode_label_ko": MODE_LABELS_KO[mode],
         "experimental": experimental,
-        "warning_ko": EXPERIMENTAL_NOTICE_KO if experimental else None,
+        "warning_ko": None,
         "command": command,
         "command_line": " ".join(shlex.quote(part) for part in command),
         "summary_ko": summary,
@@ -364,7 +384,7 @@ def command_plan(profile_id: str | None, mode: str, *, project: Any = None, root
         "inference_steps": item["inference_steps"],
         "finetune_maturity": item["finetune_maturity"],
         "s2_trainer": item["s2_trainer"] if mode == "finetune" else None,
-        "uses_lora": mode == "finetune" and "lora" in item["s2_trainer"],
+        "uses_lora": mode == "finetune" and "lora" in (item["s2_trainer"] or ""),
     }
     if project is not None or root is not None:
         plan["resolved_dir"] = str(resolved_paths(item["id"], project=project, root=root)["pretrained_dir"])
@@ -402,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc))
         return 2
     print(json.dumps(inspected, ensure_ascii=False, indent=2))
-    return 0 if inspected["finetune_ready"] else 1
+    return 0 if inspected["ok"] else 1
 
 
 if __name__ == "__main__":

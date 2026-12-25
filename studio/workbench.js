@@ -247,9 +247,35 @@
 
     function badgeText() {
       const profile = selectedProfile();
+      if (profile && !profile.supports_finetune) {
+        return profile.zero_shot_only_notice_ko || (data && data.zero_shot_only_notice_ko) || 'Zero-Shot 전용 · 업스트림 파인튜닝 미지원';
+      }
       return profile && profile.experimental_finetune && mode === 'finetune'
-        ? (profile.experimental_notice_ko || (data && data.experimental_notice_ko) || '실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요')
+        ? (profile.experimental_notice_ko || (data && data.experimental_notice_ko) || '')
         : '';
+    }
+
+    function normalizeMode() {
+      // v5-turbo·v5-dev 는 Zero-Shot 전용이다. 저장값이나 URL 로 finetune 이 들어와도 Zero-Shot 으로 넘긴다.
+      const profile = selectedProfile();
+      if (profile && !profile.supports_finetune && mode === 'finetune') {
+        mode = 'zero-shot';
+        writeSaved();
+      }
+    }
+
+    function renderModeOptions(modeSelect, profile) {
+      if (!modeSelect) return;
+      const finetuneAllowed = !!(profile && profile.supports_finetune);
+      const zero = document.createElement('option');
+      zero.value = 'zero-shot';
+      zero.textContent = 'Zero-Shot 추론';
+      const fine = document.createElement('option');
+      fine.value = 'finetune';
+      fine.textContent = finetuneAllowed ? '소수 데이터셋 파인튜닝' : '소수 데이터셋 파인튜닝 (미지원)';
+      fine.disabled = !finetuneAllowed;
+      modeSelect.replaceChildren(zero, fine);
+      modeSelect.value = finetuneAllowed ? mode : 'zero-shot';
     }
 
     function statusText(profile) {
@@ -261,6 +287,7 @@
       }
       if (profile.supports_zero_shot) bits.push('Zero-Shot 가능');
       if (profile.supports_finetune) bits.push(profile.finetune_maturity === 'experimental' ? '파인튜닝 실험적(experimental)' : '파인튜닝 검증됨(stable)');
+      else bits.push('Zero-Shot 전용 · 파인튜닝 미지원');
       return bits.join(' · ');
     }
 
@@ -287,8 +314,8 @@
       });
       select.replaceChildren.apply(select, list);
       select.value = profileId;
-      if (modeSelect) modeSelect.value = mode;
       if (!profile) return;
+      renderModeOptions(modeSelect, profile);
 
       const ready = mode === 'zero-shot' ? profile.zero_shot_ready : profile.finetune_ready;
       const missing = mode === 'zero-shot' ? (profile.missing_zero_shot || []) : (profile.missing_finetune || []);
@@ -305,7 +332,9 @@
       paths.replaceChildren();
       const status = make('div', { className: 'profile-status', id: 'profileStatus' + suffix });
       status.appendChild(pill('Zero-Shot ' + (profile.zero_shot_ready ? '준비됨' : '가중치 부족'), profile.zero_shot_ready ? 'ok' : 'bad'));
-      status.appendChild(pill('파인튜닝 ' + (profile.finetune_ready ? '준비됨' : '가중치 부족') + (profile.experimental_finetune ? ' · 실험적' : ''), profile.finetune_ready ? (profile.experimental_finetune ? 'warn' : 'ok') : 'bad'));
+      status.appendChild(profile.supports_finetune
+        ? pill('파인튜닝 ' + (profile.finetune_ready ? '준비됨' : '가중치 부족') + (profile.experimental_finetune ? ' · 실험적' : ''), profile.finetune_ready ? (profile.experimental_finetune ? 'warn' : 'ok') : 'bad')
+        : pill('파인튜닝 미지원 · Zero-Shot 전용', 'neutral'));
       status.appendChild(make('span', { className: 'muted small-note', text: '프로필 ' + profile.id + ' · 버전 ' + profile.version + ' · 아키텍처 ' + profile.architecture }));
       paths.appendChild(status);
 
@@ -332,6 +361,7 @@
     }
 
     function render() {
+      normalizeMode();
       renderOne('Training');
       renderOne('Eval');
       refreshTrainStartButton();
@@ -358,11 +388,14 @@
         }
       } else {
         button.textContent = '학습 시작';
-        const ready = !!(profile && profile.finetune_ready);
+        const ready = !!(profile && profile.supports_finetune && profile.finetune_ready);
+        const unsupported = !!(profile && !profile.supports_finetune);
         button.disabled = !!state.running || (state.missing || []).length > 0 || !profile || !ready;
         const box = $('trainMissing');
         if (box) {
-          box.textContent = state.missingText || '';
+          box.textContent = unsupported
+            ? 'Zero-Shot 전용 프로필이라 소수 데이터셋 파인튜닝을 지원하지 않는다. Zero-Shot 추론으로 전환한다.'
+            : (state.missingText || '');
           box.className = state.missingClass || '';
         }
       }
@@ -401,6 +434,7 @@
       const matched = items.find(function (item) { return item.id === wanted; });
       profileId = matched ? matched.id : (items[0] ? items[0].id : '');
       if (saved && (saved.mode === 'zero-shot' || saved.mode === 'finetune')) mode = saved.mode;
+      normalizeMode();
       render();
     }
 

@@ -1125,6 +1125,16 @@ class WorkbenchStaticTests(unittest.TestCase):
         self.assertNotIn("https://", client)
 
     @unittest.skipUnless(NODE, "Node.js 가 없어 화면 동작 검증을 건너뜁니다")
+    def test_v5_zero_shot_only_ui_disables_finetune_and_shows_badge(self):
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
+        self.assertIn("Zero-Shot 전용 · 업스트림 파인튜닝 미지원", html)
+        for marker in (
+            "supports_finetune", "zero_shot_only_notice_ko", "normalizeMode", "renderModeOptions",
+            "소수 데이터셋 파인튜닝 (미지원)", "파인튜닝 미지원 · Zero-Shot 전용",
+        ):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+
     def test_phase_b_buttons_work_in_a_stub_browser(self):
         proc = subprocess.run([NODE, str(HERE / "workbench_harness.js"), str(STUDIO)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")

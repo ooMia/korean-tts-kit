@@ -101,12 +101,13 @@ GPT-SoVITS 사전 학습 모델의 경로·버전·파일명은 `scripts/pretrai
 
 | 프로필 id | 버전 문자열 | 아키텍처 | SoVITS·vocoder | 추론 | 파인튜닝 |
 | --- | --- | --- | --- | --- | --- |
-| `v2ProPlus` (기본) | `v2ProPlus` | `vits` (32kHz) | `v2Pro/s2Gv2ProPlus.pth` (+ `s2Dv2ProPlus.pth`) | VITS 단일 패스 | 검증됨(`stable`) |
-| `v5-turbo` | `v5turbo` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5turbo.pth` + `vocoder.pth` | 4스텝 no-CFG DMD | **실험적(`experimental`)** |
-| `v5-dev` | `v5dev` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5dev.pth` + `vocoder.pth` | 32스텝 CFG | **실험적(`experimental`)** |
+| `v2ProPlus` (기본) | `v2ProPlus` | `vits` (32kHz) | `v2Pro/s2Gv2ProPlus.pth` (+ `s2Dv2ProPlus.pth`) | VITS 단일 패스 | 검증됨(`stable`) · 파인튜닝 유일 지원 |
+| `v5-turbo` | `v5turbo` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5turbo.pth` + `vocoder.pth` | 4스텝 no-CFG DMD | **미지원(`unsupported`) — Zero-Shot 전용** |
+| `v5-dev` | `v5dev` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5dev.pth` + `vocoder.pth` | 32스텝 CFG | **미지원(`unsupported`) — Zero-Shot 전용** |
 
-- 공식 위키 [GPT-SoVITS-features(Latest-Including-v5)](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))(2026-10-07): **v5-turbo** 4스텝 no-CFG DMD 증류판은 실사용 고속 Zero-Shot 권장, **v5-dev** 32스텝 CFG는 연구·벤치마크용(일반 사용엔 느림). **v5 기반 소량 샘플 파인튜닝은 공식 미검증**이다 → UI·CLI·매니페스트·`job.json` 에 `실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요` 안내를 달고, 선택은 막지 않는다.
-- v5 도 GPT 가중치는 `s1v3.ckpt` 를 공용하고, `vocoder.pth` 가 필요하며 speaker verification(`sv/`)은 쓰지 않는다. v5 파인튜닝은 `GPT_SoVITS/s2_train_v3_lora.py`(LoRA, `retrain.lora_rank: 32`) + `GPT_SoVITS/configs/s2.json`, v2ProPlus 는 `s2_train.py` + `configs/s2v2ProPlus.json` 이다.
+- 공식 위키 [GPT-SoVITS-features(Latest-Including-v5)](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))(2026-10-07): **v5-turbo** 4스텝 no-CFG DMD 증류판은 실사용 고속 Zero-Shot 권장, **v5-dev** 32스텝 CFG는 연구·벤치마크용(일반 사용엔 느림).
+- **v5 는 Zero-Shot 전용이고 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이다(2026-12-25 정정).** 고정한 업스트림 커밋 `e91506f` 의 `GPT_SoVITS/s2_train_v3_lora.py` · `GPT_SoVITS/s2_train_v3.py` 에는 `v5` · `v5turbo` · `v5dev` · `models_v5` · `vocoder` 참조가 전부 0건이라 v5 파인튜닝 경로가 아예 없다. 그래서 `v5-turbo` · `v5-dev` 는 `supports_finetune: false` · `finetune_maturity: "unsupported"` 이고, UI·CLI·매니페스트·`job.json` 에 `Zero-Shot 전용 · 업스트림 파인튜닝 미지원` 안내를 단다. `v5` 프로필로 파인튜닝을 요청하면 `retrain_job.py` 는 종료 코드 2, `POST /api/train` 은 HTTP 400 으로 거절한다.
+- v5 도 GPT 가중치는 `s1v3.ckpt` 를 공용하고, `vocoder.pth` 가 필요하며 speaker verification(`sv/`)은 쓰지 않는다. v2ProPlus 파인튜닝은 `GPT_SoVITS/s2_train.py` + `configs/s2v2ProPlus.json` 이다.
 - 로컬 파일(MIT): `gsv-v5-pretrained/` 아래 `s2Gv5dev.pth`·`s2Gv5turbo.pth`·`vocoder.pth` (합계 약 1.59GB).
 
 ### 사전 학습 모델 폴더(root)
@@ -125,16 +126,18 @@ python scripts/pretrained_models.py --check v5-turbo
 
 ### 선택과 기록
 
-- **Zero-Shot 추론**: 워크벤치 ③/④ → 모델 프로필·모드에서 프로필과 `Zero-Shot 추론`을 고르고 ③의 **Zero-Shot 모델 등록**을 누른다(또는 `python scripts/promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot`). 학습 없이 사전 학습 가중치를 `base-v5turbo`(`v5-dev` 는 `base-v5dev`, `v2ProPlus` 는 기존 `base`) 모델로 staging 등록하고, ④에서 자동 평가·승인·승격한다.
-- **소수 데이터셋 파인튜닝**: 모드에서 `소수 데이터셋 파인튜닝`을 고르고 ③의 **학습 시작**, 또는 `python scripts/retrain_job.py --dry-run --model-profile v5-turbo` 로 명령을 먼저 확인한 뒤 `--model-profile v5-turbo --pause-gateway` 로 실행한다. v5 를 고르면 "실험적" 배지가 뜬다(선택 차단 아님).
+- **Zero-Shot 추론**(`v2ProPlus` · `v5-turbo` · `v5-dev` 모두): 워크벤치 ③/④ → 모델 프로필·모드에서 프로필과 `Zero-Shot 추론`을 고르고 ③의 **Zero-Shot 모델 등록**을 누른다(또는 `python scripts/promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot`). 학습 없이 사전 학습 가중치를 `base-v5turbo`(`v5-dev` 는 `base-v5dev`, `v2ProPlus` 는 기존 `base`) 모델로 staging 등록하고, ④에서 자동 평가·승인·승격한다. 대부분의 경우 이 Zero-Shot 등록만으로 충분하다(`v5-turbo` 는 고속 Zero-Shot 권장).
+- **소수 데이터셋 파인튜닝**(`v2ProPlus` 전용): 모드에서 `소수 데이터셋 파인튜닝`을 고르고 ③의 **학습 시작**, 또는 `python scripts/retrain_job.py --dry-run` 로 명령을 먼저 확인한 뒤 `--pause-gateway` 로 실행한다. `v5-turbo`/`v5-dev` 를 고르면 워크벤치가 `소수 데이터셋 파인튜닝` 옵션을 비활성화하고 `Zero-Shot 추론`으로 자동 전환하며 배지를 띄운다. `retrain_job.py --model-profile v5-turbo` 는 종료 코드 2 로 거절한다.
 - 매니페스트 `config`·`job.json`·`gate.json`·`models/events.jsonl` 에 `model_profile` 과 `mode`(`zero-shot` | `finetune`)가 additive 로 남는다. 기존 기록은 `config.model_profile` 이 없으면 기본 `v2ProPlus`, `mode` 는 `dataset_version` 유무로 정한다(학습한 모델이면 `finetune`, 아니면 `zero-shot`).
-- `GET /api/models/profiles` 는 프로필 목록과 함께 로컬 가중치 존재 여부(`zero_shot_ready` · `finetune_ready` · `missing_*`), 경로, 체크 명령, 실험적 안내, 명령 계획을 돌려준다. 누락이 있으면 워크벤치 카드에 누락 파일·경로·확인 명령이 보인다.
+- `GET /api/models/profiles` 는 프로필 목록과 함께 로컬 가중치 존재 여부(`zero_shot_ready` · `finetune_ready` · `missing_*`), 경로, 체크 명령, `zero_shot_only` · `zero_shot_only_notice_ko`, 명령 계획을 돌려준다. `supports_finetune: false` 인 프로필은 `finetune_ready: false` 이고 `finetune_plan` 은 `null`, `ok` 는 `zero_shot_ready` 를 따른다. 누락이 있으면 워크벤치 카드에 누락 파일·경로·확인 명령이 보인다.
 
 ## 3. 주기적으로 다시 학습하기
 
 [녹음기](../recorder/README.md)가 내보낸 WAV와 `recordings.jsonl` 을 `data/inbox/<아무 이름>/` 에 함께 둔다. 밖에서 받은 의견도 같은 형식으로 넣는다. 소리가 없는 의견은 학습에 쓰지 않고 수집함에 남는다.
 
 손으로 할 때:
+
+> 아래 `python scripts/...` 명령은 호스트 WSL 이 아니라 반드시 컨테이너 안에서 `docker compose exec tts python scripts/...` 로 실행한다(호스트에서 직접 돌리면 `PermissionError`·가중치 미탐지가 난다).
 
 ```bash
 python scripts/intake.py
