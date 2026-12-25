@@ -122,6 +122,19 @@ Register-ScheduledTask -TaskName korean-tts-kit-retrain -Action (New-ScheduledTa
 
 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다. 원인을 고친 뒤 `--bundle data/approved/<스냅샷>/pipeline_bundle.json` 으로 직접 지정한다. 이미 학습한 녹음을 빼려면 WAV 이름 끝의 12자리를 `data/approved/dropped.txt` 에 한 줄씩 적고 `intake.py` 부터 다시 한다. 매번 사전학습 모델에서 시작하므로 다음 모델에는 그 녹음의 영향이 남지 않는다.
 
+### 중간 체크포인트로 되감기
+
+자동 평가에서 탈락한 원인이 너무 오래 배운 것이라면, 다시 학습하지 않고 앞선 에포크의 가중치로 돌아가 볼 수 있다. 기본은 꺼져 있다(`retrain.checkpoint_every: 0`).
+
+```bash
+python scripts/retrain_job.py --checkpoint-every 2 --pause-gateway
+```
+
+- 중간 가중치와 목록(`index.json`)이 `data/runs/<model_id>/checkpoints/` 에 남는다. 등록하는 것은 그대로 마지막 한 쌍이다. 저절로 지우지 않으므로 필요 없으면 폴더를 지운다.
+- 심화 워크벤치 ③에서 실행을 펼치면 쌍마다 **미리듣기**(GPU, 등록하지 않음)와 **이 체크포인트로 후보 만들기**가 있다. 만든 후보는 `parent_model_id` 가 원래 모델인 새 staging 모델이고, 자동 평가부터 다시 거친다.
+- **학습기는 에포크가 간격의 배수일 때만 저장한다.** 지금 설정(SoVITS 8, GPT 15)에 간격 2를 쓰면 GPT의 마지막 15 에포크는 저장되지 않고 14 에포크가 등록된다. 시작할 때 알려 주고 `job.json` 의 `registered_epochs` 에 적는다. 마지막까지 쓰려면 `retrain.gpt_epochs` 를 간격의 배수로 맞춘다.
+- 간격이 에포크 수보다 길면 아무것도 저장되지 않으므로 학습하기 전에 거절한다.
+
 ## 4. 내보내고, 듣고, 승격하고, 되돌리기
 
 **내보내기.** 요청이 쌓이면 `status` 에서 요청 수, 실패 수, p95를 보고 비중을 올린다.

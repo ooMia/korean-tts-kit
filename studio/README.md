@@ -12,11 +12,12 @@
 | [`scripts/bundle_cli.py`](scripts/bundle_cli.py) | `pipeline_bundle.json` CLI(Python 3 표준 라이브러리). `init`·`add`·`import-recordings`·`export-stage`·`merge`·`validate`·`plan-commands`. |
 | [`bridge.py`](bridge.py) | 선택적 경량 HTTP 브리지(`http.server`만 사용). `/health`, `/api/plan`, `/api/validate-bundle`, `/api/gsv/status`. 기본 `127.0.0.1` 바인딩, 명령 미실행. |
 | [`engine-console.html`](engine-console.html) | 독립 동적 옵션 패널. 컨트롤러 `GET /api/engines`의 `capabilities` + JSON Schema만으로 폼을 그리고 엔진을 바꾸면 통째로 다시 그린다. 외부 CDN·빌드 0. 폼 로직은 [`engine-console.js`](engine-console.js) 를 워크벤치와 공유한다. 경계 설계는 [`docs/architecture-boundaries.md`](../docs/architecture-boundaries.md) |
-| [`workbench.html`](workbench.html) · [`workbench.js`](workbench.js) | 심화 워크벤치(9880 `/workbench/`). 4탭 셀(`?tab=engine|dataset|training|eval`): ① Engine Console(엔진 헬스·동적 옵션·프리셋·미리듣기), ② Voice Spec & Dataset QC(화자 스펙·품질(11항목)·take 이력·스냅샷·번들 게이트·`recordings.jsonl` 가져오기), ③ Training & Experiments(`canary.json` 파라미터 읽기 전용·학습 시작/중지·실행 이력·로그), ④ Eval & Canary(자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·승격/롤백·서빙·요청 통계). 중간 체크포인트 청취는 Phase 3 |
+| [`workbench.html`](workbench.html) · [`workbench.js`](workbench.js) | 심화 워크벤치(9880 `/workbench/`). 4탭 셀(`?tab=engine|dataset|training|eval`): ① Engine Console(엔진 헬스·동적 옵션·프리셋·미리듣기), ② Voice Spec & Dataset QC(화자 스펙·품질(11항목)·take 이력·스냅샷·번들 게이트·`recordings.jsonl` 가져오기), ③ Training & Experiments(`canary.json` 파라미터 읽기 전용·학습 시작/중지·실행 이력·로그·중간 체크포인트 미리듣기와 되감기), ④ Eval & Canary(자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·승격/롤백·서빙·요청 통계·권장 회귀 조치와 1클릭 GPU 프로브). GPU를 쓰는 버튼은 사람이 누를 때만 돈다 |
+| [`run-checkpoints.js`](run-checkpoints.js) | ③ 체크포인트 표가 쓰는 API 호출(`GET /api/runs/<id>/checkpoints`, `POST …/<쌍>/preview`·`/rewind`) |
 | [`connect-legacy.js`](connect-legacy.js) | 서버 모드 `/studio/legacy/` 에서만 주입되는 어댑터. deprecated 배너, 상대 링크 재배선(`../recorder/`→`/recorder/`, `../eval-ui/`→`/eval/`, N4), `recordings.jsonl` Import 를 `POST /api/bundle/import-recordings` 로 서버에 위임(M6). 원본 `index.html` 은 패치하지 않는다(`file://` 오프라인 번들 도구 보존) |
 | [`ui-state.js`](ui-state.js) | 두 모드·녹음기·평가 화면이 공유하는 UI 상태(`localStorage["korean-tts-kit-ui-v1"]`, 옛 `korean-tts-kit-recorder-v1-<종류>` 읽기 호환). 계약: [`schema/ui-state.schema.json`](schema/ui-state.schema.json) |
 | [`schema/`](schema/) | 공유 데이터 계약 문서: `recording-row.schema.json`(recordings.jsonl 행 v1) · `ui-state.schema.json` |
-| [`scripts/test_studio.py`](scripts/test_studio.py) | `unittest` 36개. CLI·브리지·HTML 정적 검사 + Node.js가 있으면 CORE 순수 함수·구문 검증. |
+| [`scripts/test_studio.py`](scripts/test_studio.py) | `unittest` 39개. CLI·브리지·HTML 정적 검사 + Node.js가 있으면 CORE 순수 함수·구문 검증과 ③·④ 버튼 동작(`scripts/workbench_harness.js`, 가짜 DOM). |
 | [`.gitignore`](.gitignore) | `__pycache__/`, `*.pyc`, `*.wav`, `data/` |
 
 ### 왜 Gradio·Starlette를 피했나

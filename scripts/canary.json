@@ -40,7 +40,12 @@
     "gpt_epochs": 15,
     "text_low_lr_rate": 0.4,
     "grad_ckpt": false,
-    "timeout_hours": 8
+    "timeout_hours": 8,
+    "checkpoint_every": 0
+  },
+  "routing": {
+    "auto_probe": "saved_only",
+    "loop_limit": 2
   },
   "gate": {
     "max_cer_increase": 1.0,

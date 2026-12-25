@@ -65,6 +65,16 @@ class RegisterTests(PromoteTest):
         self.run_ok("register", "first", "--gpt", gpt, "--sovits", sovits, "--prod")
         self.assertEqual((self.state["prod"], self.status_of("first")), ("first", "prod"))
 
+    def test_the_lineage_can_be_recorded(self) -> None:
+        gpt, sovits = self.weights("next", 100)
+        self.run_ok("register", "next", "--gpt", gpt, "--sovits", sovits, "--parent", "base", "--dataset-version", "dataset-v20260101")
+        manifest = registry.load_manifest(self.project, "next")
+        self.assertEqual((manifest["parent_model_id"], manifest["dataset_version"]), ("base", "dataset-v20260101"))
+        self.assertEqual(manifest["config"]["source"], [str(gpt), str(sovits)])
+        self.run_ok("register", "plain", "--gpt", gpt, "--sovits", sovits)
+        manifest = registry.load_manifest(self.project, "plain")
+        self.assertEqual((manifest["parent_model_id"], manifest["dataset_version"]), (None, None))
+
     def test_later_models_cannot_skip_the_canary(self) -> None:
         gpt, sovits = self.weights("next", 7)
         self.refused("register", "next", "--gpt", gpt, "--sovits", sovits, "--prod")

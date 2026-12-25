@@ -37,9 +37,10 @@ RATE = 16000
 # --- 합성음 --------------------------------------------------------------------------------
 
 
-def make_wav(text: str, voice: int = 100, seconds: float | None = None, *, level: float = 1.0, clipped: bool = False) -> bytes:
-    """말한 글과 목소리 번호가 들어 있는 200Hz 신호음. 앞뒤 0.25초는 무음이다."""
-    cycle = array("h", (round(8000 * level * math.sin(2 * math.pi * i / 80)) for i in range(80)))
+def make_wav(text: str, voice: int = 100, seconds: float | None = None, *, level: float = 1.0, clipped: bool = False,
+             bright: bool = False) -> bytes:
+    """말한 글과 목소리 번호가 들어 있는 200Hz 신호음. 앞뒤 0.25초는 무음이다. bright 는 고역(4kHz)도 섞는다."""
+    cycle = array("h", (round(8000 * level * (math.sin(2 * math.pi * i / 80) + bright * 0.2 * math.sin(math.pi * i / 2))) for i in range(80)))
     if clipped:
         cycle = array("h", (32767 if i < 40 else -32768 for i in range(80)))
     total = round(RATE * (seconds if seconds is not None else 0.6 + 0.08 * len(text)))
@@ -165,7 +166,7 @@ class FakeEngineHandler(BaseHTTPRequestHandler):
             return self.reply(200, b"", "audio/wav")
         if mode == "mumble":
             text = re.sub(r"[가-힣]", lambda m: "" if m.start() % 4 == 0 else m[0], text)
-        self.reply(200, make_wav(text, voice, clipped=mode == "clipped"), "audio/wav")
+        self.reply(200, make_wav(text, voice, clipped=mode == "clipped", bright=mode == "bright"), "audio/wav")
 
     def log_message(self, *_args) -> None: ...
 
@@ -265,14 +266,22 @@ def run_train(script: str) -> None:
     if failure == "unsaved":  # 저장에 실패해도 메시지만 찍고 정상 종료한다
         return print("Traceback: No space left on device")
     config_path = Path(sys.argv[-1])
-    model = json.dumps({"voice": 201, "mode": failure or "ok"})
+
+    def save(folder: str, name: str, epochs: int, interval: int) -> None:
+        """interval 의 배수마다, 그리고 마지막 에포크에 저장한다. 실제 학습기는 마지막도 배수일 때만 저장한다."""
+        for epoch in range(1, epochs + 1):
+            if epoch == epochs or epoch % interval == 0:
+                text = json.dumps({"voice": 201, "mode": failure or "ok", "epoch": epoch})
+                write(Path(folder) / name.format(epoch=epoch, step=30 * epoch), text)
+
     if Path(script).name == "s2_train.py":
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        write(Path(config["save_weight_dir"]) / f"{config['name']}_e{config['train']['epochs']}_s240.pth", model)
+        train = config["train"]
+        save(config["save_weight_dir"], config["name"] + "_e{epoch}_s{step}.pth", train["epochs"], train["save_every_epoch"])
     else:
         text = config_path.read_text(encoding="utf-8")
         value = lambda key: json.loads(re.search(rf"^\s*{key}: (.+)$", text, re.M)[1])  # noqa: E731
-        write(Path(value("half_weights_save_dir")) / f"{value('exp_name')}-e{value('epochs')}.ckpt", model)
+        save(value("half_weights_save_dir"), value("exp_name") + "-e{epoch}.ckpt", value("epochs"), value("save_every_n_epoch"))
 
 
 BASE = ("GPT_SoVITS/pretrained_models/s1v3.ckpt", "GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth")

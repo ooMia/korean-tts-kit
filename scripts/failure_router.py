@@ -3,8 +3,9 @@
 
 읽기 전용이 기본이고, 상태를 바꾸는 것은 `data/studio/routing_log.jsonl`(append-only)과
 `data/studio/routing_hold.json`(모델별 차단 상태)뿐이다. `models/`·`serving.json`·`manifest.json` 은
-건드리지 않는다. GPU 프로브(P1·P2·P4·P5)는 Phase B 이고, 여기서 자동 실행하는 것은 0-GPU 프로브
-(P0_SAVED_WAV · P3_REF_QC · P6_BASELINE_GUARD · P7_LATENCY_DECOMP)뿐이다(D1).
+건드리지 않는다. 여기서 자동 실행하는 것은 0-GPU 프로브(P0_SAVED_WAV · P3_REF_QC · P6_BASELINE_GUARD ·
+P7_LATENCY_DECOMP)뿐이다(D1). 사람이 눌러 돌린 GPU 프로브(P1_BASE_REPRO · P2_CKPT_PREVIEW, `gpu_probes.py`)는
+원장에 남은 결과만 읽어 분기에 반영한다. P4·P5 는 아직 없다.
 
 분류·우선순위·루프 계산은 `failure_codes.py` 의 순수 함수가 맡는다 — 이 모듈은 파일 I/O 와 오케스트레이션만 한다.
 """
@@ -20,6 +21,7 @@ import urllib.parse
 from pathlib import Path
 
 import registry  # noqa: F401  (pipeline/recorder/eval-ui sys.path 를 먼저 잡는다)
+import checkpoints
 import engine
 import failure_codes
 import gate_check
@@ -42,6 +44,13 @@ _P0_MUFFLED_BRANCH = {
     "fallback_node": failure_codes.N0_MIC,
     "route_params": {"probe_id": "P4_BASE_NEWREF", "next_action": "probe"},
 }
+
+# 사람이 1클릭으로 돌리는 GPU 프로브
+P1_BASE_REPRO = "P1_BASE_REPRO"
+P2_CKPT_PREVIEW = "P2_CKPT_PREVIEW"
+# 기준(base)의 소리로 원인을 가르는 코드. 재학습하기 전에 P1 으로 기준을 직접 확인한다
+_BASE_CHECKED_CODES = ("SILENT_OUTPUT", "CLIPPING")
+_RETRAIN_BLOCKED = "프로브 결과를 확인한 뒤 활성화"
 
 _NODE_LINK_LABEL = {
     failure_codes.N0_ENGINE: "① Engine Console 보기",
@@ -171,6 +180,14 @@ def load_gate(project: Project, model_id: str, manifest: dict) -> tuple[dict | N
         merged["reference"] = sidecar.get("reference")
         return merged, gate_path, "legacy_mapped", sidecar
     return gate, gate_path, "unclassified", None
+
+
+def failed_sentences(gate: dict) -> list[str]:
+    """실패 코드가 가리키는 문장. 대표 코드의 문장이 앞에 온다."""
+    codes = [item for item in gate.get("failure_codes") or [] if isinstance(item, dict)]
+    primary, secondary = failure_codes.select_primary(codes)
+    found = [pid for item in ([primary] if primary else []) + secondary for pid in (item.get("scope") or {}).get("sentences") or []]
+    return list(dict.fromkeys(found))
 
 
 def metrics_evaluated(gate: dict) -> dict:
@@ -472,7 +489,7 @@ def build_links(model_id: str, primary: dict | None, effective_primary: dict | N
             first = sentences[0] if sentences else "s03"
             add("engine", failure_codes.N0_ENGINE,
                 f"① base로 {first} 재현 (GPU ~10초)", code, sentences, "P1_BASE_REPRO")
-        if probe and probe.get("id") == "P0_SAVED_WAV" and probe.get("result") == "base_muffled":
+        if probe and probe.get("id") in ("P0_SAVED_WAV", P1_BASE_REPRO) and probe.get("result") == "base_muffled":
             add("engine", failure_codes.N0_MIC,
                 "① Engine Console / 녹음기 보기 (마이크 거리·게인 확인)", code, sentences, None)
         if code == "REF_STALE":
@@ -497,6 +514,7 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
     parts: list[str] = []
     code = primary.get("code") if primary else None
     sentences = list(primary.get("scope", {}).get("sentences") or []) if primary else []
+    asked = "P1" if probe and probe.get("id") == P1_BASE_REPRO else "P0"
     takes = gate.get("takes") if isinstance(gate.get("takes"), dict) else {}
     total = len(takes) + len(sentences) if code else len(takes)
     if status == "hold_blocked" and hold:
@@ -515,9 +533,12 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
                 "base_silent": "기준도 무음 → 참조·엔진 확인",
                 "base_muffled": "기준도 먹먹함(고역 부족) → 참조 교체(N1_REF)·마이크 확인(N0_MIC), 재학습 불필요",
                 "base_missing": "기준 WAV 없음 → 기준 합성 기록 손상",
+                "base_clipped": "기준도 클리핑 → 참조·엔진 확인",
             }.get(probe.get("result"), probe.get("result"))
-            parts.append(f"P0 기준({base}) {probe.get('result')}: {verdict}")
-        if effective and effective.get("target_node") == failure_codes.N3_TRAIN:
+            parts.append(f"{asked} 기준({base}) {probe.get('result')}: {verdict}")
+        if effective and effective.get("checkpoint_branch") == "all_checkpoints_bad":
+            parts.append("이전 체크포인트도 모두 불량 → ③ Training / ② Dataset 검토")
+        elif effective and effective.get("target_node") == failure_codes.N3_TRAIN:
             parts.append("체크포인트 없음 → ③ Training / ② Dataset 검토")
     elif code == "CLIPPING":
         evidence = primary.get("evidence") or {}
@@ -527,7 +548,7 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
                 "base_normal": "기준은 정상 → 후보 특이적 클리핑",
                 "base_muffled": "기준도 먹먹함(고역 부족) → 참조 교체(N1_REF)·마이크 확인(N0_MIC)",
             }.get(probe.get("result"))
-            parts.append(f"P0 기준 {probe.get('result')}" + (f": {verdict}" if verdict else ""))
+            parts.append(f"{asked} 기준 {probe.get('result')}" + (f": {verdict}" if verdict else ""))
     elif code == "REF_STALE":
         parts.append(reference.get("message") or "참조 음성이 게이트 때와 다르다. 재평가 필요.")
     elif code == "CER_REGRESSION":
@@ -574,8 +595,66 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
 
 # --- 라우팅 진입점 ----------------------------------------------------------------------------
 
-def _checkpoint_available(project: Project, model_id: str) -> bool:
-    return (project.data / "runs" / model_id / "checkpoints" / "index.json").is_file()
+def _checkpoints(project: Project, manifest: dict) -> dict:
+    """이 모델을 학습한 실행이 남긴 체크포인트. available 은 체크섬이 맞는 쌍이 하나라도 있다는 뜻이다."""
+    run_id = manifest["model_id"]  # 학습한 모델의 이름은 실행 이름과 같다
+    reply: dict = {"available": False, "run_id": run_id, "pairs": [], "suggested": None}
+    try:
+        index = checkpoints.load(project, run_id)
+    except checkpoints.Broken as exc:
+        return {**reply, "error": str(exc)}
+    if index is None:
+        return reply
+    registered = manifest.get("weights_sha256") or {}
+    for pair in checkpoints.state(project, index):
+        items = checkpoints.recorded(index, pair)
+        reply["pairs"].append({
+            "pair_id": pair["pair_id"], "progress": pair["progress"], "sha_ok": pair["sha_ok"],
+            "is_final": all(items[kind]["sha256"] == registered.get(kind) for kind in items),
+        })
+    reply["available"] = any(pair["sha_ok"] for pair in reply["pairs"])
+    return reply
+
+
+def _manual_probes(events: list[dict], model_id: str, gate_folder: str | None, ref_sha256: str | None) -> tuple[dict | None, dict[str, dict]]:
+    """사람이 돌린 프로브 가운데 이 게이트와 지금 참조 음성에 대한 것. (P1 결과, 쌍마다 P2 결과)
+
+    엔진이 실패한 것(engine_error)은 원인을 가르지 못하므로, 결과가 나온 것이 있으면 그것을 앞세운다.
+    """
+    base: dict | None = None
+    previews: dict[str, dict] = {}
+    for event in events:
+        probe = event.get("probe") if event.get("event") == "probe" and event.get("model_id") == model_id else None
+        if not isinstance(probe, dict) or probe.get("gate_folder") != gate_folder or probe.get("ref_sha256") != ref_sha256:
+            continue
+        found = {**probe, "at": event.get("at")}
+        failed = probe.get("result") == "engine_error"
+        if probe.get("id") == P1_BASE_REPRO:
+            if not failed or base is None or base["result"] == "engine_error":
+                base = found
+        elif probe.get("id") == P2_CKPT_PREVIEW and probe.get("pair_id"):
+            before = previews.get(probe["pair_id"])
+            if not failed or before is None or before["result"] == "engine_error":
+                previews[probe["pair_id"]] = found
+    return base, previews
+
+
+def _weigh_previews(found: dict, previews: dict[str, dict]) -> str | None:
+    """미리듣기 결과를 쌍에 적고, 되감을 쌍(suggested)과 분기를 정한다.
+
+    마지막 쌍은 게이트에서 탈락한 바로 그 가중치라, 앞선 쌍이 있으면 그것들만 본다.
+    """
+    for pair in found["pairs"]:
+        pair["preview"] = (previews.get(pair["pair_id"]) or {}).get("result")
+    usable = [pair for pair in found["pairs"] if pair["sha_ok"]]
+    earlier = [pair for pair in usable if not pair["is_final"]] or usable
+    good = [pair for pair in earlier if pair["preview"] == "checkpoint_ok"]
+    untried = [pair for pair in earlier if pair["preview"] != "checkpoint_bad"]
+    best = (good or untried or [None])[-1]  # 더 배운 쪽
+    found["suggested"] = best and best["pair_id"]
+    if good:
+        return "checkpoint_ok"
+    return "all_checkpoints_bad" if earlier and not untried else None
 
 
 def _branch_token(code: str, probe: dict | None) -> str | None:
@@ -584,7 +663,8 @@ def _branch_token(code: str, probe: dict | None) -> str | None:
     result = probe.get("result")
     if code == "SILENT_OUTPUT":
         return {"base_normal": "base_normal", "base_muffled": "base_muffled",
-                "base_silent": "base_silent_or_missing", "base_missing": "base_missing"}.get(result)
+                "base_silent": "base_silent_or_missing", "base_missing": "base_missing",
+                "base_clipped": "base_silent_or_missing"}.get(result)  # 기준도 정상이 아니다
     if code == "CLIPPING":
         if result == "base_muffled":
             return "base_muffled"
@@ -628,6 +708,7 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
         "baseline_guard": None, "reference": None, "metrics_evaluated": None, "metrics_not_evaluated": [],
         "sentences": [], "primary": None, "secondary": [], "probe": None, "probes": [],
         "effective": None, "links": [], "hold": None, "count": 0, "evidence_token": None, "headline": "",
+        "checkpoints": _checkpoints(project, manifest), "manual_probe": None, "retrain": {"allowed": True, "reason": None},
     }
     if gate is None:
         reply["headline"] = "자동 게이트 결과가 아직 없다. ④ Eval & Canary 에서 자동 평가를 실행한다."
@@ -743,8 +824,19 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
                 )
                 secondary = failure_codes.sort_failure_codes([*secondary, auxiliary])
 
+    # --- 사람이 돌린 GPU 프로브: 방금 합성한 기준음(P1)이 저장된 기준음(P0)보다 앞선다 ---
+    base_probe, previews = _manual_probes(events, model_id, gate_folder, reference.get("current_sha256"))
+    probes += [item for item in (base_probe, *previews.values()) if item]
+    code = primary.get("code") if primary else None
+    confirmed = bool(base_probe) and base_probe["result"] != "engine_error"
+    if confirmed and code in _BASE_CHECKED_CODES:
+        probe = base_probe
+    checkpoint_branch = _weigh_previews(reply["checkpoints"], previews)
+
     # --- 프로브 결과로 유효 분기 결정 ---
-    branch_token = _branch_token(primary.get("code"), probe) if primary else None
+    branch_token = _branch_token(code, probe) if primary else None
+    if primary and (primary.get("disambiguation_probe") or {}).get("probe_id") == P2_CKPT_PREVIEW:
+        branch_token = checkpoint_branch
     effective_primary = failure_codes.with_effective_branch(primary, branch_token) if primary else None
     if effective_primary is not None:
         _apply_muffled_branch(effective_primary, branch_token)
@@ -753,18 +845,24 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
         target = effective_primary.get("target_node")
         fallback = effective_primary.get("fallback_node")
         note = None
-        # Phase A: 체크포인트 인덱스가 없는 run 은 N3_CKPT 대신 fallback(N3_TRAIN)로 내려간다
-        if target == failure_codes.N3_CKPT and not _checkpoint_available(project, model_id):
-            target = failure_codes.N3_TRAIN
-            note = "체크포인트 없음(checkpoint_every=0) → N3_TRAIN"
-        if branch_token is None and target == failure_codes.N3_CKPT and not _checkpoint_available(project, model_id):
-            target = failure_codes.N3_TRAIN
-            note = "체크포인트 없음(checkpoint_every=0) → N3_TRAIN"
+        if target != failure_codes.N3_CKPT and branch_token != checkpoint_branch:
+            checkpoint_branch = None  # 체크포인트를 묻지 않는 처방이다
+        params = dict(effective_primary.get("route_params") or {})
+        if target == failure_codes.N3_CKPT:
+            # 되감을 체크포인트가 없거나 들어 본 것이 모두 나쁘면 fallback(N3_TRAIN)으로 내려간다
+            if not reply["checkpoints"]["available"]:
+                target = failure_codes.N3_TRAIN
+                note = "쓸 수 있는 체크포인트 없음 → N3_TRAIN" if reply["checkpoints"].get("error") or reply["checkpoints"]["pairs"] \
+                    else "체크포인트 없음(checkpoint_every=0) → N3_TRAIN"
+            elif checkpoint_branch == "all_checkpoints_bad":
+                target = failure_codes.N3_TRAIN
+                note = "이전 체크포인트가 모두 불량 → N3_TRAIN"
+            else:
+                params.update(probe_id=P2_CKPT_PREVIEW, next_action="probe")
         effective_primary["target_node"] = target
         effective_primary["fallback_node"] = fallback
         effective_primary["effective_target_node"] = target
         effective_primary["effective_fallback_node"] = fallback
-        params = dict(effective_primary.get("route_params") or {})
         if note:
             params["note"] = note
         effective_primary["route_params"] = params
@@ -772,12 +870,27 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
             "target_node": target,
             "fallback_node": fallback,
             "branch": branch_token,
+            "checkpoint_branch": checkpoint_branch,
             "probe_id": (probe or {}).get("id") or (primary.get("disambiguation_probe") or {}).get("probe_id"),
             "note": note,
             "route_params": params,
         }
 
+    # 기준이 정상인지 직접 확인하지 않은 채 재학습(15분 이상)으로 넘어가지 않게, 먼저 P1(약 10초)을 권한다
+    target = effective["target_node"] if effective else None
+    if code in _BASE_CHECKED_CODES and sentences and gate_folder and not confirmed and branch_token != "base_muffled":
+        reply["manual_probe"] = {
+            "probe_id": P1_BASE_REPRO, "gate_folder": gate_folder, "sentences": sentences[:1],
+            "last_error": base_probe.get("error") if base_probe else None,
+        }
+        if target == failure_codes.N3_TRAIN and checkpoint_branch != "all_checkpoints_bad":
+            reply["retrain"] = {"allowed": False, "reason": _RETRAIN_BLOCKED}
+
     links = build_links(model_id, primary, effective_primary, gate, secondary, probe, dataset_version)
+    if not reply["retrain"]["allowed"]:
+        for link in links:
+            if link["node"] == failure_codes.N3_TRAIN:
+                link.update(disabled=True, disabled_reason=_RETRAIN_BLOCKED)
 
     # --- 루프 차단기 (routing_log.jsonl + routing_hold.json) ---
     holds = load_holds(project)

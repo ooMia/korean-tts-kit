@@ -469,6 +469,7 @@
     let loaded = false;
     let lastStudio = null;
     let selectedRun = null;
+    let shownCheckpoints = '';  // 폴링이 표를 다시 그려 듣던 소리를 끊지 않게, 지금 그려 둔 실행과 상태를 적어 둔다
     let runsCache = [];
     const SECTION_NAMES = {
       retrain: '재학습 (retrain)', engine: '엔진 (engine)', intake: '수집 (intake)',
@@ -485,10 +486,14 @@
 
     async function load() {
       loaded = true;
+      // ④ 에서 넘어오면 그 모델을 학습한 실행을 펼친다(?run=, 없으면 ?model=. 학습한 모델과 실행은 이름이 같다)
+      const from = routingContext();
+      selectedRun = (window.uiState && uiState.query('run')) || (from && from.model) || null;
       await refreshAll();
     }
 
     async function refreshAll() {
+      shownCheckpoints = '';
       await Promise.allSettled([loadConfig(), loadStudio(), loadRuns()]);
     }
 
@@ -632,12 +637,123 @@
         }
         const tail = data.log_tail || [];
         $('runLog').textContent = tail.length ? tail.join('\n') : '(job.log 가 없거나 비어 있다)';
+        await loadCheckpoints(id, job.status || '');
       } catch (error) {
         $('runDetail').hidden = false;
         $('runDetailTitle').textContent = '실행 ' + id;
         $('runSteps').replaceChildren();
         $('runLog').textContent = '불러오지 못했다: ' + errorMessage(error);
       }
+    }
+
+    // --- 중간 체크포인트: 들어 보고(미리듣기) 새 후보로 만든다(되감기) ---
+
+    async function loadCheckpoints(run, status) {
+      const key = run + '|' + status;
+      if (key === shownCheckpoints || selectedRun !== run) return;
+      shownCheckpoints = key;
+      $('checkpointPreview').hidden = true;
+      $('checkpointPreview').replaceChildren();
+      $('checkpointWrap').hidden = true;
+      $('checkpointNote').className = 'hint';
+      $('checkpointNote').textContent = '체크포인트를 확인하는 중…';
+      try {
+        const data = await runCheckpoints.list(run);
+        if (selectedRun === run) renderCheckpoints(run, data);
+      } catch (error) {
+        if (selectedRun !== run) return;
+        shownCheckpoints = '';
+        $('checkpointNote').className = 'hint bad';
+        $('checkpointNote').textContent = '체크포인트를 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderCheckpoints(run, data) {
+      const pairs = data.pairs || [];
+      const every = data.checkpoint_every || 0;
+      $('checkpointWrap').hidden = !pairs.length;
+      $('checkpointNote').textContent = pairs.length
+        ? 'checkpoint_every ' + every + ' · ' + pairs.length + '쌍. 미리듣기는 GPU를 쓰므로 게이트웨이가 잠시 쉰다. 되감으면 새 후보가 생기고, 서비스는 그대로다.'
+        : (data.note || '체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다') + ' (이 실행의 checkpoint_every: ' + every + ')';
+      const body = tbody('checkpointTable');
+      body.replaceChildren();
+      pairs.forEach(function (pair) {
+        const listen = make('button', { type: 'button', id: 'previewBtn-' + pair.pair_id, dataset: { action: 'checkpoint-preview' }, text: '미리듣기' });
+        listen.addEventListener('click', function () { previewCheckpoint(run, pair.pair_id); });
+        const rewind = make('button', { type: 'button', id: 'rewindBtn-' + pair.pair_id, dataset: { action: 'checkpoint-rewind' }, text: '이 체크포인트로 후보 만들기', style: 'margin-left:8px' });
+        rewind.addEventListener('click', function () { rewindCheckpoint(run, pair.pair_id); });
+        listen.disabled = rewind.disabled = !pair.sha_ok;
+        const check = pair.sha_ok ? pill('sha_ok', 'ok') : pill(pair.files_present ? '체크섬 다름' : '파일 없음', 'bad');
+        body.appendChild(make('tr', { dataset: { pair: pair.pair_id, usable: pair.sha_ok ? 'true' : 'false' } }, [
+          make('td', { className: 'mono', text: pair.pair_id }),
+          make('td', { className: 'num', text: Math.round((pair.progress || 0) * 100) + '%' }),
+          make('td', { className: 'mono', text: pair.sovits }),
+          make('td', { className: 'mono', text: pair.gpt }),
+          make('td', null, check),
+          make('td', null, [listen, rewind])
+        ]));
+      });
+    }
+
+    /* 한 번에 하나만 돌린다. 끝나면 쓸 수 있는 쌍의 버튼만 다시 켠다. */
+    async function withCheckpoint(run, message, work) {
+      const buttons = Array.from(tbody('checkpointTable').querySelectorAll('button'));
+      const were = buttons.map(function (button) { return button.disabled; });
+      const box = $('checkpointPreview');
+      buttons.forEach(function (button) { button.disabled = true; });
+      box.hidden = false;
+      box.replaceChildren(make('p', { className: 'hint', role: 'status', text: message }));
+      let shown;
+      try {
+        shown = await work();
+      } catch (error) {
+        shown = [make('p', { className: 'hint bad', role: 'status', text: errorMessage(error) })];
+      }
+      buttons.forEach(function (button, index) { button.disabled = were[index]; });
+      if (selectedRun === run) box.replaceChildren.apply(box, shown);
+    }
+
+    function measuredText(measured) {
+      const bits = [];
+      if (typeof measured.rms_dbfs === 'number') bits.push('RMS ' + measured.rms_dbfs.toFixed(1) + ' dBFS');
+      if (typeof measured.audio_sec === 'number') bits.push(measured.audio_sec.toFixed(1) + '초');
+      if (typeof measured.high_ratio_db === 'number') {
+        bits.push('고역 ' + measured.high_ratio_db.toFixed(1) + ' dB' +
+          (typeof measured.base_high_ratio_db === 'number' ? ' (기준 ' + measured.base_high_ratio_db.toFixed(1) + ')' : ''));
+      }
+      return bits.join(' · ') || '측정값 없음';
+    }
+
+    function previewCheckpoint(run, pair) {
+      return withCheckpoint(run, pair + ' 로 실패 문장을 읽는 중… (GPU 10~20초, 게이트웨이가 쉴 때까지 더 걸릴 수 있다)', async function () {
+        const data = await runCheckpoints.preview(run, pair);
+        const probe = data.probe || {};
+        const tone = { checkpoint_ok: 'ok', checkpoint_bad: 'bad' };
+        const shown = [make('p', null, [
+          make('strong', { text: pair + ' ' }), pill(probe.result, tone[probe.result] || 'warn'),
+          make('span', { className: 'muted', style: 'margin-left:8px', text: data.cached ? '앞서 들어 본 결과(캐시)' : '방금 합성했다' })
+        ])];
+        if (probe.error) shown.push(make('p', { className: 'hint bad', text: '엔진 오류: ' + probe.error + ' — 체크포인트가 나쁘다는 뜻은 아니다. 다시 눌러 본다.' }));
+        (probe.preview || []).forEach(function (item) {
+          shown.push(make('p', { dataset: { sentence: item.sentence } }, [
+            make('code', { text: item.sentence }), ' ', pill(item.result, tone[item.result] || 'warn'),
+            make('span', { className: 'muted', style: 'margin-left:8px', text: measuredText(item.measured || {}) })
+          ]));
+          if (item.audio_wav_base64) shown.push(make('audio', { controls: '', src: 'data:audio/wav;base64,' + item.audio_wav_base64 }));
+        });
+        return shown;
+      });
+    }
+
+    function rewindCheckpoint(run, pair) {
+      if (!window.confirm(pair + ' 를 새 후보 모델로 등록할까요?\n원래 모델과 서비스는 그대로이고, 새 후보는 ④에서 자동 평가부터 다시 거칩니다.')) return Promise.resolve();
+      return withCheckpoint(run, pair + ' 를 새 후보로 등록하는 중…', async function () {
+        const data = await runCheckpoints.rewind(run, pair);
+        return [make('p', { className: 'hint good', id: 'rewindResult', role: 'status' }, [
+          '새 후보 ', make('code', { text: data.model_id }), ' 를 만들었다(부모 ' + (data.parent_model_id || '—') + ' · 데이터 ' + (data.dataset_version || '—') + '). ',
+          make('a', { href: '/workbench/?tab=eval&model=' + encodeURIComponent(data.model_id), text: '④ 에서 자동 평가하기' })
+        ])];
+      });
     }
 
     async function startTrain() {
@@ -877,6 +993,30 @@
       return false;
     }
 
+    /* ④ 의 1클릭 GPU 프로브. 결과를 반영한 라우팅이 함께 오므로 배너를 바로 다시 그린다. */
+    async function runProbe(data) {
+      const wanted = data.manual_probe;
+      const status = $('probeRunStatus');
+      const select = $('baselineSelect');
+      $('probeRunBtn').disabled = true;
+      status.className = 'hint';
+      status.textContent = '기준 모델로 다시 읽는 중… (게이트웨이가 쉴 때까지 더 걸릴 수 있다)';
+      try {
+        const reply = await postJson('/api/routing/probe' + (select && select.value ? '?baseline=' + encodeURIComponent(select.value) : ''), {
+          model: data.model_id, gate_folder: wanted.gate_folder, probe_id: wanted.probe_id, sentences: wanted.sentences
+        });
+        if (selected !== data.model_id) return;
+        routingData = reply.routing;
+        if (reply.cached && routingData.probe && routingData.probe.id === reply.probe.id) routingData.probe.cached = true;
+        renderRouting(routingData);
+      } catch (error) {
+        if (selected !== data.model_id) return;
+        $('probeRunBtn').disabled = false;
+        status.className = 'hint bad';
+        status.textContent = '프로브를 돌리지 못했다: ' + errorMessage(error);
+      }
+    }
+
     async function loadRouting() {
       if (!selected) return;
       const baselineSelect = $('baselineSelect');
@@ -939,9 +1079,32 @@
             bits.push('기준 WAV ' + values.length + '/' + (probe.sentences || []).length + '개 측정 · RMS ' + low.toFixed(1) + '~' + high.toFixed(1) + ' dBFS (경계 ' + probe.thresholds.silent_below_dbfs + ')');
           }
         }
+        if (probe.error) bits.push('엔진 오류 ' + probe.error);
         if (probe.cost && probe.cost.gpu === false) bits.push('GPU 0');
         if (probe.cached) bits.push('캐시');
         body.appendChild(make('p', { className: 'routing-meta', id: 'routingProbeLine', text: bits.join(' · ') }));
+      }
+      if (data.manual_probe) {
+        const wanted = data.manual_probe;
+        const box = make('div', { className: 'routing-links', id: 'routingManualProbe' });
+        const button = make('button', {
+          type: 'button', id: 'probeRunBtn', className: 'primary', dataset: { probe: wanted.probe_id },
+          text: 'base로 ' + (wanted.sentences || []).join(', ') + ' 재합성 (GPU ~10초 · 게이트웨이 잠시 정지)'
+        });
+        button.addEventListener('click', function () { runProbe(data); });
+        box.appendChild(button);
+        box.appendChild(make('span', {
+          id: 'probeRunStatus', role: 'status', className: wanted.last_error ? 'hint bad' : 'hint',
+          text: wanted.last_error ? '지난 프로브 ' + wanted.probe_id + ': engine_error — ' + wanted.last_error : ''
+        }));
+        body.appendChild(box);
+      }
+      const rewindable = data.checkpoints && data.checkpoints.available && data.checkpoints.suggested;
+      if (rewindable) {
+        body.appendChild(make('p', { className: 'routing-meta', id: 'routingCheckpoint' }, [
+          '이전 체크포인트 되감기 가능: ', make('code', { text: rewindable }), ' ',
+          make('a', { href: '/workbench/?tab=training&run=' + encodeURIComponent(data.checkpoints.run_id), text: '③ 에서 들어 보기' })
+        ]));
       }
       const others = (data.probes || []).filter(function (item) { return !data.probe || item.id !== data.probe.id; });
       if (others.length) {
@@ -994,8 +1157,18 @@
         data.links.forEach(function (link) {
           const attrs = { className: 'button-link' + (link.tab === 'eval' ? '' : ' primary'), href: link.href, text: link.label, 'data-tab': link.tab, 'data-node': link.node || '' };
           if (disabled) { attrs['aria-disabled'] = 'true'; attrs.title = 'HOLD_BLOCKED — 자동 회귀 중단 상태다. 증거를 바꾸거나 수동 진단 후 해제한다.'; }
-          linksBox.appendChild(make('a', attrs));
+          else if (link.disabled) {
+            attrs['aria-disabled'] = 'true';
+            attrs.title = link.disabled_reason;
+            attrs.className += ' probe-needed';
+          }
+          const anchor = make('a', attrs);
+          if (attrs['aria-disabled']) anchor.addEventListener('click', function (event) { event.preventDefault(); });
+          linksBox.appendChild(anchor);
         });
+        if (!disabled && data.retrain && !data.retrain.allowed) {
+          linksBox.appendChild(make('span', { className: 'hint', id: 'retrainBlocked', text: '재학습: ' + data.retrain.reason }));
+        }
         body.appendChild(linksBox);
       }
     }
@@ -1229,7 +1402,7 @@
   const CONTEXT_HINTS = {
     engine: '이 탭에서 Engine Console 헬스·미리듣기·엔진 로그를 확인한다. GPU 프로브(P1_BASE_REPRO 등)는 사람 1클릭이다.',
     dataset: '이 탭에서 참조 음성 QC(11항목)·take 이력·데이터 스냅샷을 확인한다. 참조 교체는 재학습 없이 재평가만 한다.',
-    training: '이 탭에서 학습 파라미터·실행 이력을 확인한다. 같은 스냅샷·참조로 재학습하기 전에 프로브 결과를 먼저 본다.'
+    training: '이 탭에서 학습 파라미터·실행 이력을 확인한다. 같은 스냅샷·참조로 재학습하기 전에 프로브 결과를 먼저 보고, 체크포인트가 있으면 들어 보고 되감는다.'
   };
 
   function renderRoutingContext() {

@@ -1072,6 +1072,31 @@ class WorkbenchStaticTests(unittest.TestCase):
         self.assertIn("'/workbench/?tab=eval&model='", script)
         self.assertIn("encodeURIComponent(ctx.model)", script)
 
+    def test_phase_b_checkpoint_table_and_gpu_probe_markers(self):
+        # Phase B: ③ 체크포인트 표·미리듣기·되감기 · ④ 1클릭 GPU 프로브·재학습 비활성
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        for marker in ("checkpointTable", "checkpointNote", "checkpointPreview", "--checkpoint-every 2", "checkpoint_every: 0"):
+            self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
+        self.assertNotIn("Phase 3에서 열립니다", html)
+        script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
+        for marker in (
+            "probeRunBtn", "/api/routing/probe", "재합성 (GPU ~10초 · 게이트웨이 잠시 정지)", "manual_probe", "disabled_reason", "aria-disabled",
+            "이전 체크포인트 되감기 가능: ", "?tab=training&run=", "checkpointTable", "previewBtn-", "rewindBtn-", "미리듣기",
+            "이 체크포인트로 후보 만들기", "window.confirm", "audio_wav_base64", "?tab=eval&model=",
+            "체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다",
+        ):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+        client = (STUDIO / "run-checkpoints.js").read_text(encoding="utf-8")
+        for marker in ("/checkpoints", "preview", "rewind"):
+            self.assertIn(marker, client)
+        self.assertNotIn("https://", client)
+
+    @unittest.skipUnless(NODE, "Node.js 가 없어 화면 동작 검증을 건너뜁니다")
+    def test_phase_b_buttons_work_in_a_stub_browser(self):
+        proc = subprocess.run([NODE, str(HERE / "workbench_harness.js"), str(STUDIO)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        self.assertIn("WORKBENCH_OK", proc.stdout)
+
     @unittest.skipUnless(NODE, "Node.js 가 없어 구문 검사를 건너뜁니다")
     def test_workbench_scripts_syntax_node_check(self):
         for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js"):
