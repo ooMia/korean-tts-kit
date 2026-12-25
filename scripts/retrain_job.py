@@ -6,6 +6,7 @@
   python scripts/retrain_job.py                           가장 새 스냅샷으로 학습한다
   python scripts/retrain_job.py --if-due --pause-gateway  예약 실행용. 때가 됐을 때만, 서비스를 잠시 내리고 학습한다
   python scripts/retrain_job.py --bundle data/approved/dataset-v20261223/pipeline_bundle.json
+  python scripts/retrain_job.py --checkpoint-every 2      2 에포크마다 중간 가중치도 남긴다(디스크를 더 쓴다)
 
 - 언제나 사전학습 모델에서 시작해 스냅샷의 학습 쪽 녹음 전부로 학습한다. 지난 결과에 이어서 학습하지 않으므로
   나쁜 녹음을 스냅샷에서 빼면 그 영향도 함께 사라진다.
@@ -13,6 +14,8 @@
   data/runs/<model_id>/ 에 남는다.
 - 때가 된 것은 아직 학습하지 않은 스냅샷이 있고, 지난 학습(처음이면 첫 스냅샷) 뒤로 retrain.interval_days 일이
   지났거나 새 녹음이 retrain.min_new_items 개 이상일 때다. 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다.
+- 중간 가중치는 기본으로 남기지 않는다(retrain.checkpoint_every 0). 켜면 data/runs/<model_id>/checkpoints/ 에 남고,
+  등록하는 것은 그대로 마지막 에포크 한 쌍이다.
 
 종료 코드: 0 됨, 1 학습이나 평가 실패, 2 입력 문제, 3 지금은 할 때가 아님(때가 안 됐거나 GPU 가 쓰이는 중)
 """
@@ -32,6 +35,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+import checkpoints
 import engine
 import gate_check
 import registry
@@ -79,10 +83,14 @@ def commit_of(repository: Path) -> str | None:
 class Job:
     """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
 
-    def __init__(self, project: Project, snapshot: Path, bundle: dict) -> None:
+    def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None) -> None:
         self.project = project
         self.snapshot = snapshot
-        self.settings = project.config["retrain"]
+        self.settings = {"checkpoint_every": 0, **project.config["retrain"]}
+        if checkpoint_every is not None:
+            self.settings["checkpoint_every"] = checkpoint_every
+        self.every = self.settings["checkpoint_every"]
+        self.epochs = {"sovits": self.settings["sovits_epochs"], "gpt": self.settings["gpt_epochs"]}
         self.half = project.config["engine"]["is_half"]
         self.version = project.config["engine"]["version"]
         self.items = [item for item in bundle["artifacts"] if item["split"] == "train"]
@@ -140,9 +148,9 @@ class Job:
     def _trained(self, pattern: str) -> Path:
         """학습기는 저장에 실패해도 정상 종료하므로 파일을 확인한다."""
         found = list((self.work / "weights").glob(pattern))
-        if len(found) != 1:
-            raise Rejected(f"가중치가 저장되지 않았다({pattern} {len(found)}개)")
-        return found[0]
+        if not found:
+            raise Rejected(f"가중치가 저장되지 않았다({pattern} 0개)")
+        return checkpoints.last_of(found)
 
     # --- 설정 ---
 
@@ -151,6 +159,13 @@ class Job:
         needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *self.features.values()]
         needed += ["GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
         root, found = self.project.sovits_root, []
+        if not isinstance(self.every, int) or isinstance(self.every, bool) or self.every < 0:
+            found.append(f"checkpoint_every 는 0 이상의 정수여야 한다: {self.every!r}")
+        else:
+            found += [
+                f"checkpoint_every {self.every} 가 {track}_epochs {epochs} 보다 길어 학습기가 가중치를 하나도 저장하지 않는다"
+                for track, epochs in self.epochs.items() if self.every > epochs
+            ]
         if not self.items:
             found.append(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다")
         if absent := [path for path in dict.fromkeys(needed) if not (root / path).exists()]:
@@ -160,6 +175,14 @@ class Job:
         except InputError as exc:
             found.append(str(exc))
         return found
+
+    def unsaved_ends(self) -> list[str]:
+        """학습기는 에포크가 간격의 배수일 때만 저장한다. 그래서 마지막 에포크가 남지 않는 쪽을 미리 알린다."""
+        return [
+            f"{track}_epochs {epochs} 는 checkpoint_every {self.every} 의 배수가 아니다. "
+            f"학습기가 저장하는 마지막은 {epochs - epochs % self.every} 에포크이고, 그것을 등록한다."
+            for track, epochs in self.epochs.items() if 0 < self.every < epochs and epochs % self.every
+        ]
 
     def write_inputs(self) -> None:
         for folder in ("weights", f"logs_s2_{self.version}", "logs_s1"):
@@ -175,7 +198,7 @@ class Job:
         s2["train"].update(
             batch_size=batch,
             epochs=self.settings["sovits_epochs"],
-            save_every_epoch=self.settings["sovits_epochs"],
+            save_every_epoch=self.every or self.settings["sovits_epochs"],
             text_low_lr_rate=self.settings["text_low_lr_rate"],
             grad_ckpt=self.settings["grad_ckpt"],
             pretrained_s2G=self.pretrained["sovits"],
@@ -195,7 +218,7 @@ class Job:
             train={
                 "batch_size": batch,
                 "epochs": self.settings["gpt_epochs"],
-                "save_every_n_epoch": self.settings["gpt_epochs"],
+                "save_every_n_epoch": self.every or self.settings["gpt_epochs"],
                 "if_save_latest": True,
                 "if_save_every_weights": True,
                 "if_dpo": False,
@@ -238,6 +261,8 @@ class Job:
         print(f"데이터  {self.snapshot.name}: 학습 {len(self.items)}개({minutes:.1f}분), 검증 {self.held_out}개는 쓰지 않는다")
         print(f"설정    {self.version}, {json.dumps(self.settings)}")
         print(f"시작점  {self.pretrained['gpt']}, {self.pretrained['sovits']}")
+        for notice in self.unsaved_ends():
+            print(f"주의    {notice}")
         for number, step in enumerate(self.steps(), 1):
             print(f"{number}. python -s {step.script}")
         print(f"{len(self.steps()) + 1}. GPU 메모리가 비는지 보고, 새 가중치로 한 문장을 합성한 뒤 staging 으로 등록")
@@ -248,12 +273,19 @@ class Job:
 
     def run(self) -> str:
         """학습하고 시험 합성까지 되면 등록한다. 등록한 모델 이름을 돌려준다."""
-        self.state = {"model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {}}
+        self.state = {
+            "model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {},
+            "checkpoint_every": self.every, "checkpoints": None,
+        }
         self.record("running")
+        for notice in self.unsaved_ends():
+            print(f"주의: {notice}", flush=True)
         try:
             self.write_inputs()
             self._train()
             weights = self._trained("*.ckpt"), self._trained("*.pth")
+            if self.every:
+                self._keep_checkpoints(weights)
             self._try_out(weights)
             self._register(weights)
         except BaseException as exc:
@@ -308,6 +340,22 @@ class Job:
         finally:
             step["seconds"] = round(time.monotonic() - started, 2)
 
+    def _keep_checkpoints(self, weights: tuple[Path, Path]) -> None:
+        """중간 가중치를 work/ 밖으로 옮겨 둔다. 되감기용이라 실패해도 학습 결과의 등록은 막지 않는다."""
+        folder = checkpoints.folder_of(self.project, self.id)
+        summary: dict = {"folder": folder.relative_to(self.project.root).as_posix(), "pairs": 0}
+        # 등록하는 가중치의 실제 에포크. 간격이 맞지 않으면 설정한 에포크보다 이르다
+        self.state["registered_epochs"] = {kind: checkpoints.epoch_of(path)[0] for kind, path in zip(("gpt", "sovits"), weights)}
+        try:
+            index = checkpoints.save(self.project, self.id, self.work / "weights", dataset_version=self.snapshot.name,
+                                     every=self.every, epochs=self.epochs)
+            summary["pairs"] = len(index["pairs"])
+            print(f"중간 체크포인트 {summary['pairs']}쌍을 남겼다: {summary['folder']}", flush=True)
+        except OSError as exc:
+            summary["error"] = str(exc)
+            print(f"경고: 중간 체크포인트를 남기지 못했다({exc}). 학습한 모델은 그대로 등록한다.", flush=True)
+        self.state["checkpoints"] = summary
+
     def _try_out(self, weights: tuple[Path, Path]) -> None:
         try:
             engine.wait_until_idle(self.project, self.project.config["gpu"]["release_timeout_sec"])
@@ -334,6 +382,7 @@ class Job:
             "snapshot_sha256": sha256(self.snapshot / SUMS),
             "pretrained_sha256": hashes,
             "gpt_sovits_commit": commit_of(root),
+            **({"registered_epochs": self.state["registered_epochs"]} if self.every else {}),
         }
         registry.register(self.project, self.id, *weights, parent=parent, dataset_version=self.snapshot.name, config=config)
 
@@ -385,7 +434,7 @@ def retrain(project: Project, args: argparse.Namespace) -> None:
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    job = Job(project, snapshot, bundle)
+    job = Job(project, snapshot, bundle, args.checkpoint_every)
     problems = list(dict.fromkeys(job.missing() + ([] if args.no_gate else gate_check.missing(project))))
     if args.dry_run:
         job.show()
@@ -406,6 +455,12 @@ def retrain(project: Project, args: argparse.Namespace) -> None:
     gate.judge()
 
 
+def _interval(text: str) -> int:
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"0 이상의 정수여야 한다: {text}")
+    return int(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = registry.make_parser(__doc__)
     which = parser.add_mutually_exclusive_group()
@@ -413,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--if-due", action="store_true", help="재학습할 때가 됐을 때만 한다. 아니면 종료 코드 3")
     parser.add_argument("--pause-gateway", action="store_true", help="게이트웨이가 GPU 를 쓰고 있으면 잠시 내리고 학습한다")
     parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
+    parser.add_argument("--checkpoint-every", type=_interval, metavar="N",
+                        help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: canary.json 의 retrain.checkpoint_every)")
     return registry.run(retrain, parser.parse_args(argv))
 
 

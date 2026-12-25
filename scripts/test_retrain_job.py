@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import checkpoints
 import gate_check
 import intake
 import registry
@@ -118,6 +119,110 @@ sys.exit(1) if glob.glob({work + "train.list"!r}) and not glob.glob({work + "wor
     def test_bulky_files_are_removed_after_registration(self) -> None:
         self.train()
         self.assertEqual(sorted(p.name for p in self.runs()[-1].iterdir()), ["job.json", "job.log", "s1.yaml", "s2.json", "train.list"])
+
+
+class CheckpointTests(RetrainTest):
+    """중간 체크포인트(retrain.checkpoint_every, --checkpoint-every). 기본은 꺼져 있다."""
+
+    def folder(self) -> Path:
+        return self.runs()[-1] / "checkpoints"
+
+    def index(self) -> dict:
+        return json.loads((self.folder() / "index.json").read_text(encoding="utf-8"))
+
+    def job(self, **settings) -> retrain_job.Job:
+        make_sovits_root(self.project.sovits_root)
+        self.project.config["retrain"].update(settings)
+        return retrain_job.Job(self.project, self.snapshot, intake.verify_snapshot(self.snapshot))
+
+    def test_nothing_is_kept_unless_asked(self) -> None:
+        self.assertEqual(json.loads((registry.SCRIPTS / "canary.json").read_text(encoding="utf-8"))["retrain"]["checkpoint_every"], 0)
+        code, out = self.train()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.folder().exists())
+        self.assertEqual((self.record()["checkpoint_every"], self.record()["checkpoints"]), (0, None))
+        s2 = json.loads((self.runs()[-1] / "s2.json").read_text(encoding="utf-8"))
+        self.assertEqual(s2["train"]["save_every_epoch"], 8)
+        self.assertIn("  save_every_n_epoch: 15", (self.runs()[-1] / "s1.yaml").read_text(encoding="utf-8").splitlines())
+
+    def test_intermediate_weights_outlive_the_work_folder_and_only_the_last_pair_is_registered(self) -> None:
+        # when
+        code, out = self.train("--checkpoint-every", "2")
+        # then: 학습기에 간격을 알려 줬다
+        self.assertEqual(code, 0, out)
+        run, index = self.runs()[-1], self.index()
+        s2 = json.loads((run / "s2.json").read_text(encoding="utf-8"))
+        self.assertEqual((s2["train"]["save_every_epoch"], s2["train"]["epochs"]), (2, 8))
+        self.assertIn("  save_every_n_epoch: 2", (run / "s1.yaml").read_text(encoding="utf-8").splitlines())
+        # then: 작업 폴더는 지워도 체크포인트와 목록은 남는다
+        self.assertFalse((run / "work").exists())
+        self.assertEqual((index["run_id"], index["dataset_version"], index["checkpoint_every"]), (run.name, self.snapshot.name, 2))
+        self.assertEqual([item["epoch"] for item in index["tracks"]["sovits"]], [2, 4, 6, 8])
+        self.assertEqual([item["epoch"] for item in index["tracks"]["gpt"]], [2, 4, 6, 8, 10, 12, 14, 15])
+        self.assertEqual(index["tracks"]["sovits"][-1]["step"], 240)
+        for item in [*index["tracks"]["sovits"], *index["tracks"]["gpt"]]:
+            path = self.folder() / item["file"]
+            self.assertEqual((item["sha256"], item["size_bytes"]), (registry.sha256(path), path.stat().st_size))
+        self.assertEqual(len({item["sha256"] for item in index["tracks"]["sovits"]}), 4)
+        # then: 진행률이 가장 가까운 것끼리 묶는다
+        self.assertEqual([pair["pair_id"] for pair in index["pairs"]], ["p-s2e2_gpte4", "p-s2e4_gpte8", "p-s2e6_gpte12", "p-s2e8_gpte15"])
+        self.assertEqual(index["pairs"][-1]["progress"], 1.0)
+        # then: 등록한 것은 마지막 쌍 하나뿐이다
+        models = registry.manifests(self.project)
+        self.assertEqual([model["model_id"] for model in models], ["base", run.name])
+        self.assertEqual(models[-1]["weights_sha256"], {
+            "gpt": index["tracks"]["gpt"][-1]["sha256"], "sovits": index["tracks"]["sovits"][-1]["sha256"],
+        })
+        self.assertEqual((self.record()["checkpoint_every"], self.record()["checkpoints"]["pairs"]), (2, 4))
+        self.assertEqual(self.record()["checkpoints"]["folder"], f"data/runs/{run.name}/checkpoints")
+
+    def test_the_setting_in_the_file_is_the_default(self) -> None:
+        config = json.loads((self.tmp / "canary.json").read_text(encoding="utf-8"))
+        config["retrain"]["checkpoint_every"] = 4
+        write(self.tmp / "canary.json", json.dumps(config))
+        self.assertEqual(self.train()[0], 0)
+        self.assertEqual([item["epoch"] for item in self.index()["tracks"]["sovits"]], [4, 8])
+        shutil.rmtree(self.project.data / "runs")
+        self.assertEqual(self.train("--checkpoint-every", "0")[0], 0)
+        self.assertFalse(self.folder().exists())
+
+    def test_a_failed_copy_warns_but_does_not_stop_the_registration(self) -> None:
+        with mock.patch.object(checkpoints, "_copy", side_effect=OSError("No space left on device")):
+            code, out = self.train("--checkpoint-every", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("No space left on device", out)
+        self.assertEqual(len(registry.manifests(self.project)), 2)
+        self.assertFalse(self.folder().exists())
+        self.assertEqual((self.record()["status"], self.record()["checkpoints"]["pairs"]), ("registered", 0))
+
+    def test_an_interval_that_would_save_nothing_is_refused_before_training(self) -> None:
+        # 학습기는 에포크가 간격의 배수일 때만 저장하므로, 간격이 더 길면 몇 시간 뒤에 가중치가 하나도 없다
+        code, out = self.train("--checkpoint-every", "9")
+        self.assertEqual(code, 2, out)
+        self.assertIn("sovits_epochs", out)
+        self.assertEqual(self.runs(), [])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.train("--checkpoint-every", "-1")
+
+    def test_it_says_when_the_trainer_will_not_save_the_last_epoch(self) -> None:
+        _, out = self.run_cli(retrain_job, "--dry-run", "--checkpoint-every", "2")
+        self.assertIn("gpt_epochs 15", out)
+        self.assertIn("14", out)
+        self.assertNotIn("sovits_epochs 8", out)
+        self.assertNotIn("gpt_epochs 15", self.run_cli(retrain_job, "--dry-run")[1])
+
+    def test_the_weights_of_the_last_epoch_are_chosen(self) -> None:
+        job = self.job()
+        weights = job.work / "weights"
+        with self.assertRaisesRegex(registry.Rejected, r"가중치가 저장되지 않았다\(\*\.pth 0개\)"):
+            job._trained("*.pth")
+        for name in ("x_e10_s300.pth", "x_e2_s900.pth", "x-e9.ckpt", "x-e15.ckpt"):
+            write(weights / name, name)
+        self.assertEqual(job._trained("*.pth").name, "x_e10_s300.pth")
+        self.assertEqual(job._trained("*.ckpt").name, "x-e15.ckpt")
+        newer = write(weights / "x_e10_s200.pth", "newer")
+        os.utime(weights / "x_e10_s300.pth", (1, 1))
+        self.assertEqual(job._trained("*.pth"), newer)
 
 
 class FailureTests(RetrainTest):

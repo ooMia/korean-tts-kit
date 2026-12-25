@@ -149,7 +149,10 @@ def register(project: Project, args: argparse.Namespace) -> None:
         raise Rejected(f"prod 가 이미 있다({prod}). 다음 모델은 자동 평가와 카나리를 거친다.")
     if args.dry_run:
         return print(f"등록할 모델  {args.model_id} ({'prod' if args.prod else 'staging'})")
-    registry.register(project, args.model_id, args.gpt, args.sovits, config={"source": [str(args.gpt), str(args.sovits)]})
+    registry.register(
+        project, args.model_id, args.gpt, args.sovits, parent=args.parent, dataset_version=args.dataset_version,
+        config={"source": [str(args.gpt), str(args.sovits)]},
+    )
     print(f"등록했다: {args.model_id}")
     if args.prod:
         change(project, args, "bootstrapped", lambda state: {"prod": args.model_id})
@@ -340,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("model_id")
     add.add_argument("--gpt", type=Path, required=True, help="GPT 가중치 (.ckpt)")
     add.add_argument("--sovits", type=Path, required=True, help="SoVITS 가중치 (.pth)")
+    add.add_argument("--parent", metavar="MODEL_ID", help="이 가중치가 나온 모델 (매니페스트의 parent_model_id)")
+    add.add_argument("--dataset-version", metavar="NAME", help="학습한 스냅샷 이름. 예: dataset-v20261223")
     add.add_argument("--prod", action="store_true", help="바로 prod 로 쓴다. prod 가 아직 없을 때만 된다")
     send = command(canary, "자동 평가를 통과한 모델을 카나리로 내보낸다")
     send.add_argument("model_id")
