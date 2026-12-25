@@ -11,6 +11,7 @@ services:
     volumes:
       - ./data:/workspace/GPT-SoVITS/voice/data
       - ./models:/workspace/GPT-SoVITS/voice/models
+      - ${GSV_V5_PRETRAINED_DIR:-../GPT_SoVITS/pretrained_models/gsv-v5-pretrained}:/workspace/models/pretrained_models/gsv-v5-pretrained:ro # v5 가중치(읽기 전용). 기본값은 이 리포 옆 GPT-SoVITS 폴더다. 다른 곳이면 .env 에 GSV_V5_PRETRAINED_DIR
     shm_size: 16g
     stop_grace_period: 60s
     restart: unless-stopped

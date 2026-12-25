@@ -29,6 +29,22 @@ docker compose logs tts
 - 이전에 쓰던 `GPT-SoVITS-CU128-Lite` 컨테이너가 9880 포트를 쓰고 있으면 먼저 끈다: `docker stop GPT-SoVITS-CU128-Lite`
 - 토큰을 직접 정하려면 `.env` 에 `TTS_GATEWAY_TOKEN=<16자 이상>` 을 적는다. 비워 두면 만들어서 `data/gateway/token` 에 둔다.
 
+### GPT-SoVITS v5 코드와 `gsv-v5-pretrained` 가중치
+
+바탕 이미지(`cu128-lite-20260617-2d9193`, 2026-06-17)에는 v5 코드가 없다. 그래서 이미지를 빌드할 때 업스트림 `RVC-Boss/GPT-SoVITS` `cuda_graph_accel_v5` 브랜치의 커밋 하나(`e91506f1fba265e1841617c3042a1573206a7351`, 2026-10-09)를 tarball 로 받아 `/workspace/GPT-SoVITS` 위에 소스만 덧씌운다(`GSV_UPSTREAM_REF`). 가중치 폴더(`GPT_SoVITS/pretrained_models` → `/workspace/models/pretrained_models`)와 `GPT_SoVITS/text/G2PWModel` 링크는 그대로 두고, 추가 pip 설치는 없다.
+
+v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 이 `../GPT_SoVITS/pretrained_models/gsv-v5-pretrained` 를 컨테이너 안 `/workspace/models/pretrained_models/gsv-v5-pretrained` 에 **읽기 전용**으로 마운트한다. 이 리포가 `F:\FDE\GPT-SoVITS\korean-tts-kit` 에 있으면 기본값이 그대로 맞는다. 다른 곳에 두었으면 `.env` 에 `GSV_V5_PRETRAINED_DIR=<호스트 경로>` 를 적는다.
+
+```powershell
+docker compose up --build -d
+docker compose exec tts python scripts/pretrained_models.py --check v5-turbo
+docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /workspace/GPT-SoVITS/GPT_SoVITS/module/models_v5.py
+```
+
+- `--check v5-turbo` 는 가중치가 빠졌으면 종료 코드 1 과 빠진 경로를 출력한다. 마운트가 비어 있으면 먼저 호스트 폴더에 `s2Gv5turbo.pth`·`vocoder.pth` 가 있는지 본다.
+- **올리기·되돌리기:** `GSV_UPSTREAM_REF` 만 바꿔 다시 빌드한다. 바탕 이미지의 코드(2026-06-17)로 되돌리려면 `docker compose build --build-arg GSV_UPSTREAM_REF=2d9193b0d3c0eae0c3a14d8c68a839f1bae157dc` 후 `docker compose up -d`. 빌드 전에 쓰던 이미지를 태그로 남겨 두고 태그만 되돌려도 된다: `docker image tag korean-tts-kit:latest korean-tts-kit:before-gsv-v5` → 되돌릴 때 `docker image tag korean-tts-kit:before-gsv-v5 korean-tts-kit:latest` 후 `docker compose up -d --no-build`.
+- **의존성:** 업스트림 `requirements.txt` 와 바탕 이미지의 차이는 `funasr>=1.3.7` · `transformers>=4.51,<5` 둘뿐이고, 둘 다 WebUI ASR(Fun-ASR-Nano·SenseVoice)용이다. `api_v2.py` TTS 추론·학습 경로는 바탕 이미지 패키지를 그대로 쓴다.
+
 ## 2. 녹음하고 학습하기
 
 | 순서 | 화면에서 하는 일 | 저장되는 곳 |
@@ -77,7 +93,7 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 ## 4. 이렇게 정한 이유
 
-- **GPT-SoVITS 코드는 이미지에 든 것을 쓴다.** PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞인다. 바탕 이미지는 날짜가 붙은 태그로 고정했다.
+- **GPT-SoVITS 코드는 이미지 안의 고정 커밋을 쓴다.** 바탕 이미지 태그(`cu128-lite-20260617-2d9193`)에 날짜와 커밋이 박혀 있고, 그 위에 v5 코드를 업스트림 `cuda_graph_accel_v5` 커밋 SHA(`GSV_UPSTREAM_REF`) 하나로 덧씌운다. PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞이므로, 호스트에서는 가중치(`gsv-v5-pretrained`)만 읽기 전용으로 마운트한다.
 - **입구는 게이트웨이 하나다.** `controller/` 와 GPT-SoVITS WebUI 는 따로 켜지 않는다. 9880 통합 서버가 컨트롤러의 핵심 함수를 같은 프로세스에 임베드해 `/api/engines*`·`/v1/synthesize` 로 노출하므로, 말투(style) 고르기와 옵션 실험은 심화 워크벤치의 Engine Console 탭에서 한다.
 - **`data/` 와 `models/` 는 PC에 둔다.** 이미지를 새로 만들어도 녹음과 모델이 남는다. 둘 다 git과 이미지에 들어가지 않으므로 따로 백업한다.
 - **녹음기와 평가 화면은 혼자서도 열린다.** 네트워크 코드는 `studio/connect-*.js` 에만 있고 게이트웨이가 붙여 준다.
@@ -94,3 +110,4 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
 - **음질.** 사람 목소리로 들어 본 적이 없다.
+- **v5 코드 오버레이와 gsv-v5-pretrained 마운트.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 합성·학습해 보지 않았다.
