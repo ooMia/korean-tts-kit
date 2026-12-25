@@ -25,8 +25,8 @@ RUN set -e; cd /workspace/GPT-SoVITS; \
 # GPT-SoVITS v5 코드 오버레이(위 GSV_UPSTREAM_REF). 소스만 바꾸고 가중치 폴더와 링크는 건드리지 않는다.
 # - tar 에서 pretrained_models · text/G2PWModel 은 뺀다(바로 위에서 만든 심볼릭 링크다).
 #   tools/asr/models · tools/uvr5/uvr5_weights 도 뺀다(바탕 이미지에서 /workspace/models 로 마운트되던 자리다).
-# - 추가 pip 설치 없음. 업스트림 requirements.txt 의 차이는 funasr>=1.3.7 · transformers>=4.51,<5 둘뿐이고
-#   이는 WebUI ASR(Fun-ASR-Nano·SenseVoice, 2026-06 bf81cdb · 2026-08 48b1a01)용이다.
+# - 추가 pip 설치는 resampy==0.4.3 하나다(아래 RUN). 업스트림 requirements.txt 의 다른 차이는
+#   funasr>=1.3.7 · transformers>=4.51,<5 둘뿐이고 이는 WebUI ASR(Fun-ASR-Nano·SenseVoice, 2026-06 bf81cdb · 2026-08 48b1a01)용이다.
 #   api_v2.py 로 하는 TTS 추론·학습 경로는 바탕 이미지 패키지를 그대로 쓴다.
 #   (AR 가속(cuda_graph)은 GPT_SoVITS/Accel 이 loguru·rich 를 찾고, 없으면 자동으로 보통 추론으로 떨어진다.)
 RUN set -e; \
@@ -49,6 +49,10 @@ RUN set -e; \
     grep -q v5turbo GPT_SoVITS/module/models_v5.py; \
     grep -q v5turbo GPT_SoVITS/module/v5_inference.py; \
     python -m py_compile api_v2.py GPT_SoVITS/TTS_infer_pack/TTS.py GPT_SoVITS/module/models_v5.py GPT_SoVITS/module/v5_inference.py
+
+# v5 코드(TTS.py)는 참조 음성을 16kHz 로 바꿀 때 resampy 를 부른다(모델 버전 무관 — v2ProPlus 합성도 멈출 수 있다).
+# 바탕 이미지와 업스트림 requirements.txt 에 없으므로(PR #19 지적) 여기서 설치하고 불러 보기까지 확인한다.
+RUN set -e; python -m pip install --no-cache-dir resampy==0.4.3; python -c "import resampy"
 
 LABEL gsv_upstream_ref="${GSV_UPSTREAM_REF}"
 

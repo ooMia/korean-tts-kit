@@ -2,7 +2,7 @@
 """사전 학습 모델 프로필 레지스트리(v2ProPlus · v5-turbo · v5-dev)의 테스트.
 
 GPU·Docker·다운로드 없이 레지스트리, 하위 호환, 누락 파일 진단, Zero-Shot/파인튜닝 명령 계획,
-v5 실험적(experimental) 플래그와 메타데이터 기록을 확인한다.
+v5 Zero-Shot 전용(finetune_maturity=unsupported) 플래그와 메타데이터 기록을 확인한다.
 """
 
 from __future__ import annotations
@@ -36,7 +36,13 @@ class RegistryTests(unittest.TestCase):
                 for key in required:
                     self.assertIn(key, profile)
                 self.assertTrue(profile["supports_zero_shot"])
-                self.assertTrue(profile["supports_finetune"])
+                if profile["id"] == "v2ProPlus":
+                    self.assertTrue(profile["supports_finetune"])
+                else:
+                    self.assertFalse(profile["supports_finetune"])
+                    self.assertEqual(profile["finetune_maturity"], "unsupported")
+                    self.assertIsNone(profile["s2_trainer"])
+                    self.assertIsNone(profile["s2_config"])
                 self.assertIn(profile["architecture"], ("vits", "diffusion"))
                 self.assertTrue(profile["notes_ko"])
 
@@ -46,18 +52,24 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(v2["sovits_weights"], "v2Pro/s2Gv2ProPlus.pth")
         self.assertEqual(v2["gpt_weights"], "s1v3.ckpt")
         self.assertEqual(v2["s2_trainer"], "GPT_SoVITS/s2_train.py")
+        self.assertIsNone(v2["zero_shot_only_notice_ko"])
 
         turbo = pretrained_models.profile("v5-turbo")
-        self.assertEqual((turbo["architecture"], turbo["finetune_maturity"], turbo["inference_steps"]), ("diffusion", "experimental", 4))
+        self.assertEqual((turbo["architecture"], turbo["finetune_maturity"], turbo["inference_steps"]), ("diffusion", "unsupported", 4))
         self.assertEqual(turbo["version"], "v5turbo")
         self.assertEqual(turbo["sovits_weights"], "gsv-v5-pretrained/s2Gv5turbo.pth")
         self.assertEqual(turbo["vocoder_weights"], "gsv-v5-pretrained/vocoder.pth")
-        self.assertEqual(turbo["s2_trainer"], "GPT_SoVITS/s2_train_v3_lora.py")
-        self.assertEqual(turbo["experimental_notice_ko"], pretrained_models.EXPERIMENTAL_NOTICE_KO)
+        self.assertIsNone(turbo["s2_trainer"])
+        self.assertIsNone(turbo["experimental_notice_ko"])
+        self.assertEqual(turbo["zero_shot_only_notice_ko"], "Zero-Shot 전용 · 업스트림 파인튜닝 미지원")
+        self.assertIn(
+            "Zero-Shot 전용 (업스트림 e91506f의 s2_train_v3_lora.py·s2_train_v3.py는 v5 파인튜닝 미지원)", turbo["notes_ko"]
+        )
 
         dev = pretrained_models.profile("v5-dev")
-        self.assertEqual((dev["version"], dev["inference_steps"], dev["finetune_maturity"]), ("v5dev", 32, "experimental"))
+        self.assertEqual((dev["version"], dev["inference_steps"], dev["finetune_maturity"]), ("v5dev", 32, "unsupported"))
         self.assertEqual(dev["sovits_weights"], "gsv-v5-pretrained/s2Gv5dev.pth")
+        self.assertFalse(dev["supports_finetune"])
 
         # 별칭·대소문자·기본값
         self.assertEqual(pretrained_models.resolve_profile_id(None), "v2ProPlus")
@@ -97,12 +109,17 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("gsv-v5-pretrained/vocoder.pth", inspected["missing_zero_shot"])
         self.assertIn("s1v3.ckpt", inspected["missing_zero_shot"])
         self.assertIn("chinese-hubert-base", inspected["missing_zero_shot"])
-        self.assertEqual(inspected["missing_zero_shot"], inspected["missing_finetune"])
+        # v5 는 Zero-Shot 전용이라 파인튜닝 쪽 누락 목록은 비고, finetune_ready 는 항상 False 다
+        self.assertEqual(inspected["missing_finetune"], [])
+        self.assertTrue(all(not item["required_for_finetune"] for item in inspected["files"]))
+        self.assertFalse(inspected["finetune_ready"])
         self.assertIn("gsv-v5-pretrained", inspected["resolved_dir"])
         self.assertIn("gsv-v5-pretrained", inspected["check_command"])
         self.assertIn(r"F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained", inspected["check_command_windows"])
-        self.assertTrue(inspected["experimental_finetune"])
-        self.assertEqual(inspected["experimental_notice_ko"], "실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요")
+        self.assertFalse(inspected["experimental_finetune"])
+        self.assertTrue(inspected["zero_shot_only"])
+        self.assertEqual(inspected["zero_shot_only_notice_ko"], "Zero-Shot 전용 · 업스트림 파인튜닝 미지원")
+        self.assertEqual(inspected["missing"], inspected["missing_zero_shot"])
 
     def test_inspect_profile_checks_present_weights_without_gpu(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,7 +129,8 @@ class RegistryTests(unittest.TestCase):
 
             turbo = pretrained_models.inspect_profile("v5-turbo", project=project, environ={})
             self.assertTrue(turbo["zero_shot_ready"])
-            self.assertTrue(turbo["finetune_ready"])
+            self.assertFalse(turbo["finetune_ready"])  # Zero-Shot 전용
+            self.assertTrue(turbo["ok"])  # ok 는 zero_shot_ready 기준
             self.assertEqual(turbo["missing_zero_shot"], [])
             # v5 는 speaker verification(sv) 없이도 된다
             self.assertNotIn("sv", [item["role"] for item in turbo["files"]])
@@ -123,6 +141,7 @@ class RegistryTests(unittest.TestCase):
 
             dev = pretrained_models.inspect_profile("v5-dev", project=project, environ={})
             self.assertTrue(dev["zero_shot_ready"])
+            self.assertFalse(dev["finetune_ready"])
 
             # v2ProPlus 는 판별기(s2D)와 sv 가 추가로 필요하다
             v2 = pretrained_models.inspect_profile("v2ProPlus", project=project, environ={})
@@ -135,10 +154,11 @@ class RegistryTests(unittest.TestCase):
             self.assertTrue(v2_after["zero_shot_ready"])  # Zero-Shot 추론에는 판별기가 필요 없다
             self.assertFalse(v2_after["finetune_ready"])
             self.assertEqual(v2_after["missing_finetune"], ["v2Pro/s2Dv2ProPlus.pth"])
-            # v5 에서 vocoder 가 빠지면 Zero-Shot 도 막힌다
+            # v5 에서 vocoder 가 빠지면 Zero-Shot 도 막힌다(zero_shot_only 프로필이라 ok 도 False)
             (sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/vocoder.pth").unlink()
             turbo_after = pretrained_models.inspect_profile("v5-turbo", project=project, environ={})
             self.assertFalse(turbo_after["zero_shot_ready"])
+            self.assertFalse(turbo_after["ok"])
             self.assertIn("gsv-v5-pretrained/vocoder.pth", turbo_after["missing_zero_shot"])
 
     def test_command_plan_for_v2_and_v5_zero_shot_and_finetune(self) -> None:
@@ -159,22 +179,23 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual(zero["command"][zero["command"].index("--mode") + 1], "zero-shot")
                 self.assertIn("--prod", zero["command"])
 
-                fine = pretrained_models.command_plan(profile_id, "finetune")
-                self.assertEqual(fine["mode"], "finetune")
-                self.assertEqual(fine["metadata"], {"model_profile": profile_id, "mode": "finetune"})
-                self.assertIn("retrain_job.py", " ".join(fine["command"]))
-                self.assertIn("--model-profile", fine["command"])
-                self.assertEqual(fine["command"][fine["command"].index("--model-profile") + 1], profile_id)
-                if profile_id == "v2ProPlus":
-                    self.assertFalse(fine["experimental"])
-                    self.assertIsNone(fine["warning_ko"])
-                    self.assertFalse(fine["uses_lora"])
-                    self.assertEqual(fine["s2_trainer"], "GPT_SoVITS/s2_train.py")
-                else:
-                    self.assertTrue(fine["experimental"])
-                    self.assertEqual(fine["warning_ko"], pretrained_models.EXPERIMENTAL_NOTICE_KO)
-                    self.assertTrue(fine["uses_lora"])
-                    self.assertEqual(fine["s2_trainer"], "GPT_SoVITS/s2_train_v3_lora.py")
+                if profile_id != "v2ProPlus":
+                    # v5 는 Zero-Shot 전용: 파인튜닝 명령 계획을 만들지 않고 거절한다
+                    with self.assertRaises(pretrained_models.ProfileError) as caught:
+                        pretrained_models.command_plan(profile_id, "finetune")
+                    self.assertIn("Zero-Shot 전용", str(caught.exception))
+                    self.assertIn("v2ProPlus", str(caught.exception))
+
+        fine = pretrained_models.command_plan("v2ProPlus", "finetune")
+        self.assertEqual(fine["mode"], "finetune")
+        self.assertEqual(fine["metadata"], {"model_profile": "v2ProPlus", "mode": "finetune"})
+        self.assertIn("retrain_job.py", " ".join(fine["command"]))
+        self.assertIn("--model-profile", fine["command"])
+        self.assertEqual(fine["command"][fine["command"].index("--model-profile") + 1], "v2ProPlus")
+        self.assertFalse(fine["experimental"])
+        self.assertIsNone(fine["warning_ko"])
+        self.assertFalse(fine["uses_lora"])
+        self.assertEqual(fine["s2_trainer"], "GPT_SoVITS/s2_train.py")
         with self.assertRaises(pretrained_models.ProfileError):
             pretrained_models.command_plan("v2ProPlus", "nope")
 
@@ -186,52 +207,43 @@ class ProfileCliTests(ReadyTest):
         super().setUp()
         self.snapshot = make_snapshot(self.project, 12)
 
-    def test_dry_run_generates_v2_and_v5_commands(self) -> None:
+    def test_dry_run_generates_v2_command_and_rejects_v5_finetune(self) -> None:
         # 기본(하위 호환): v2ProPlus
         code, out = self.run_cli(retrain_job, "--dry-run")
         self.assertEqual(code, 0, out)
         for word in ("1-get-text.py", "2-get-sv.py", "s2_train.py", "s1v3.ckpt", "v2ProPlus"):
             self.assertIn(word, out)
-        self.assertNotIn(pretrained_models.EXPERIMENTAL_NOTICE_KO, out)
+        self.assertNotIn("Zero-Shot 전용", out)
 
-        # v5-turbo: LoRA trainer, 2-get-sv 없음, 실험적 안내
-        code, out = self.run_cli(retrain_job, "--dry-run", "--model-profile", "v5-turbo")
-        self.assertEqual(code, 0, out)
-        for word in ("s2_train_v3_lora.py", "s2Gv5turbo.pth", "gsv-v5-pretrained", "v5-turbo", "finetune", pretrained_models.EXPERIMENTAL_NOTICE_KO):
-            self.assertIn(word, out)
-        self.assertNotIn("2-get-sv.py", out)
-        self.assertNotIn("s2_train.py", out)
+        # v5-turbo · v5-dev: Zero-Shot 전용 — 파인튜닝은 즉시 명확한 한국어 오류 + 종료 코드 2
+        for profile in ("v5-turbo", "v5-dev"):
+            with self.subTest(profile=profile):
+                code, out = self.run_cli(retrain_job, "--dry-run", "--model-profile", profile)
+                self.assertEqual(code, 2, out)
+                self.assertIn("Zero-Shot 전용", out)
+                self.assertIn("파인튜닝을 지원하지 않는다", out)
+                self.assertIn("v2ProPlus", out)
+                self.assertNotIn("1-get-text.py", out)
+                self.assertNotIn("2-get-sv.py", out)
+                self.assertNotIn("python -s", out)
 
-        # v5-dev
-        code, out = self.run_cli(retrain_job, "--dry-run", "--model-profile", "v5-dev")
-        self.assertEqual(code, 0, out)
-        self.assertIn("s2Gv5dev.pth", out)
-        self.assertIn("v5-dev", out)
+    def test_v5_finetune_is_rejected_without_running_a_job(self) -> None:
+        for profile in ("v5-turbo", "v5-dev"):
+            with self.subTest(profile=profile):
+                before = registry.manifests(self.project)
+                code, out = self.run_cli(retrain_job, "--no-gate", "--model-profile", profile)
+                self.assertEqual(code, 2, out)
+                self.assertIn("Zero-Shot 전용", out)
+                self.assertEqual(registry.manifests(self.project), before)
+                runs = self.project.data / "runs"
+                self.assertEqual(list(runs.glob("*")) if runs.exists() else [], [])
 
-    def test_v5_finetune_records_model_profile_mode_and_experimental_metadata(self) -> None:
-        code, out = self.run_cli(retrain_job, "--no-gate", "--model-profile", "v5-turbo")
-        self.assertEqual(code, 0, out)
-        model = registry.manifests(self.project)[-1]
-        config = model["config"]
-        self.assertEqual((config["model_profile"], config["mode"], config["version"]), ("v5-turbo", "finetune", "v5turbo"))
-        self.assertEqual((config["architecture"], config["finetune_maturity"]), ("diffusion", "experimental"))
-        self.assertEqual(set(config["pretrained_sha256"]), {"gpt", "sovits", "vocoder"})
-        self.assertEqual(config["pretrained_sha256"]["vocoder"], registry.sha256(self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/vocoder.pth"))
-        run = json.loads(next((self.project.data / "runs").glob("*/job.json")).read_text(encoding="utf-8"))
-        self.assertEqual((run["model_profile"], run["mode"], run["finetune_maturity"]), ("v5-turbo", "finetune", "experimental"))
-        self.assertNotIn("2-get-sv", run["steps"])
-        self.assertIn("s2_train_v3_lora", run["steps"])
-        s2 = json.loads(next((self.project.data / "runs").glob("*/s2.json")).read_text(encoding="utf-8"))
-        self.assertEqual((s2["model"]["version"], s2["train"]["lora_rank"]), ("v5turbo", 32))
-        # 학습된 가중치는 가짜 학습기의 201 목소리다
-        self.assertEqual([json.loads(p.read_text(encoding="utf-8"))["voice"] for p in self.project.weights(model["model_id"])], [201, 201])
-
-    def test_v5_missing_weight_stops_with_path_guidance(self) -> None:
-        (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/vocoder.pth").unlink()
-        code, out = self.run_cli(retrain_job, "--no-gate", "--model-profile", "v5-turbo")
+    def test_missing_weight_stops_with_path_guidance(self) -> None:
+        (self.project.sovits_root / "GPT_SoVITS/pretrained_models/v2Pro/s2Dv2ProPlus.pth").unlink()
+        code, out = self.run_cli(retrain_job, "--no-gate")
         self.assertEqual(code, 2, out)
-        self.assertIn("vocoder.pth", out)
-        self.assertIn("gsv-v5-pretrained", out)
+        self.assertIn("s2Dv2ProPlus.pth", out)
+        self.assertIn("pretrained_models", out)
         self.assertIn("확인", out)
         runs = self.project.data / "runs"
         self.assertEqual(list(runs.glob("*")) if runs.exists() else [], [])

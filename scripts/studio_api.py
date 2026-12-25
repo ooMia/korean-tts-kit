@@ -707,7 +707,7 @@ class Studio:
                 raise Problem(422, f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
             return self._zero_shot(profile)
         if not profile["supports_finetune"]:
-            raise Problem(422, f"이 프로필은 파인튜닝을 지원하지 않는다: {profile_id}")
+            raise Problem(400, pretrained_models.finetune_unsupported_message(profile_id))
         if missing := self.missing():
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
         return self._start(

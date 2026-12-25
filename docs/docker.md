@@ -31,7 +31,15 @@ docker compose logs tts
 
 ### GPT-SoVITS v5 코드와 `gsv-v5-pretrained` 가중치
 
-바탕 이미지(`cu128-lite-20260617-2d9193`, 2026-06-17)에는 v5 코드가 없다. 그래서 이미지를 빌드할 때 업스트림 `RVC-Boss/GPT-SoVITS` `cuda_graph_accel_v5` 브랜치의 커밋 하나(`e91506f1fba265e1841617c3042a1573206a7351`, 2026-10-09)를 tarball 로 받아 `/workspace/GPT-SoVITS` 위에 소스만 덧씌운다(`GSV_UPSTREAM_REF`). 가중치 폴더(`GPT_SoVITS/pretrained_models` → `/workspace/models/pretrained_models`)와 `GPT_SoVITS/text/G2PWModel` 링크는 그대로 두고, 추가 pip 설치는 없다.
+바탕 이미지(`cu128-lite-20260617-2d9193`, 2026-06-17)에는 v5 코드가 없다. 그래서 이미지를 빌드할 때 업스트림 `RVC-Boss/GPT-SoVITS` `cuda_graph_accel_v5` 브랜치의 커밋 하나(`e91506f1fba265e1841617c3042a1573206a7351`, 2026-10-09)를 tarball 로 받아 `/workspace/GPT-SoVITS` 위에 소스만 덧씌운다(`GSV_UPSTREAM_REF`). 가중치 폴더(`GPT_SoVITS/pretrained_models` → `/workspace/models/pretrained_models`)와 `GPT_SoVITS/text/G2PWModel` 링크는 그대로 두고, 추가 pip 설치는 `resampy==0.4.3` 하나다(아래).
+
+`resampy==0.4.3` 은 v5 코드의 `GPT_SoVITS/TTS_infer_pack/TTS.py` 가 참조 음성을 16kHz 로 바꿀 때 부르는데(모델 버전을 가리지 않으므로 기본값 `v2ProPlus` 합성도 멈출 수 있다), 바탕 이미지에도 업스트림 `requirements.txt` 에도 없다(`PR #19` 지적). `Dockerfile` 이 빌드 중에 설치하고 `python -c "import resampy"` 로 확인한다. 이미지를 빌드한 뒤에는 이 명령으로 한 번 더 본다.
+
+```powershell
+docker compose run --rm --no-deps tts python -c "import resampy"
+```
+
+**v5 는 Zero-Shot 전용이다.** 업스트림 커밋 `e91506f` 의 `s2_train_v3_lora.py` · `s2_train_v3.py` 에는 v5·v5turbo·v5dev·models_v5·vocoder 참조가 0건이라 v5 파인튜닝 경로가 없다. 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이고, `v5-turbo`/`v5-dev` 로 파인튜닝을 요청하면 `retrain_job.py` 는 종료 코드 2, `POST /api/train` 은 400 으로 거절하며 워크벤치는 `소수 데이터셋 파인튜닝` 옵션을 비활성화하고 `Zero-Shot 추론`으로 자동 전환한다.
 
 v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 이 `../GPT_SoVITS/pretrained_models/gsv-v5-pretrained` 를 컨테이너 안 `/workspace/models/pretrained_models/gsv-v5-pretrained` 에 **읽기 전용**으로 마운트한다. 이 리포가 `F:\FDE\GPT-SoVITS\korean-tts-kit` 에 있으면 기본값이 그대로 맞는다. 다른 곳에 두었으면 `.env` 에 `GSV_V5_PRETRAINED_DIR=<호스트 경로>` 를 적는다.
 
@@ -43,7 +51,7 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
 
 - `--check v5-turbo` 는 가중치가 빠졌으면 종료 코드 1 과 빠진 경로를 출력한다. 마운트가 비어 있으면 먼저 호스트 폴더에 `s2Gv5turbo.pth`·`vocoder.pth` 가 있는지 본다.
 - **올리기·되돌리기:** `GSV_UPSTREAM_REF` 만 바꿔 다시 빌드한다. 바탕 이미지의 코드(2026-06-17)로 되돌리려면 `docker compose build --build-arg GSV_UPSTREAM_REF=2d9193b0d3c0eae0c3a14d8c68a839f1bae157dc` 후 `docker compose up -d`. 빌드 전에 쓰던 이미지를 태그로 남겨 두고 태그만 되돌려도 된다: `docker image tag korean-tts-kit:latest korean-tts-kit:before-gsv-v5` → 되돌릴 때 `docker image tag korean-tts-kit:before-gsv-v5 korean-tts-kit:latest` 후 `docker compose up -d --no-build`.
-- **의존성:** 업스트림 `requirements.txt` 와 바탕 이미지의 차이는 `funasr>=1.3.7` · `transformers>=4.51,<5` 둘뿐이고, 둘 다 WebUI ASR(Fun-ASR-Nano·SenseVoice)용이다. `api_v2.py` TTS 추론·학습 경로는 바탕 이미지 패키지를 그대로 쓴다.
+- **의존성:** 업스트림 `requirements.txt` 와 바탕 이미지의 차이는 `funasr>=1.3.7` · `transformers>=4.51,<5` 둘뿐이고, 둘 다 WebUI ASR(Fun-ASR-Nano·SenseVoice)용이다. `api_v2.py` TTS 추론·학습 경로는 바탕 이미지 패키지와 우리가 더한 `resampy==0.4.3` 을 쓴다.
 
 ## 2. 녹음하고 학습하기
 
@@ -67,6 +75,8 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
 - 학습용 대본을 바꾸려면 첫 녹음 전에 `data/prompts/prompts.jsonl` 을 [`prepare_prompts.py`](../pipeline/README.md#63-대본-프롬프트-만들기) 로 다시 만든다.
 - 통과 조건, 되돌리기, 외부 공개는 [재학습과 카나리 배포](canary-mlops.md)와 같다. 거기 나온 명령을 쓰려면 이렇게 실행한다.
 
+  > `intake.py` · `retrain_job.py` · `promote.py` · `gate_check.py` 같은 스크립트는 호스트 WSL 이 아니라 반드시 컨테이너 안에서 `docker compose exec tts python scripts/...` 로 실행한다. 호스트에서 직접 돌리면 `PermissionError` 가 나거나 컨테이너 안의 가중치를 못 찾는다.
+
   ```powershell
   docker compose exec tts python scripts/promote.py --root /workspace/GPT-SoVITS/voice status
   ```
@@ -85,7 +95,7 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 - **① Engine Console**: 엔진 헬스(`GET /api/engines/health`)·엔진/스타일 선택·JSON Schema 동적 옵션 폼(`GET /api/engines`)·옵션 프리셋 저장(`GET/POST /api/engines/presets` → `data/studio/engine-presets.json`)·합성 미리듣기(`POST /v1/synthesize`).
 - **② Voice Spec & Dataset QC**: 화자 스펙과 품질 게이트(11항목) 기준(`GET /api/voice-spec`), take 이력과 품질 결과(`GET /api/dataset/takes?kind=train|eval`, `POST /api/recordings/<종류>/<번호>/adopt/<take>`), 데이터 스냅샷(`GET /api/dataset`), 번들 검증·단계 게이트(`GET /api/bundle`, `POST /api/dataset/validate`), `recordings.jsonl` 가져오기(`POST /api/bundle/import-recordings`, 본문 상한 4MB, `413/422/409`)·번호들 JSON 병합(`POST /api/bundle/import`) → `data/studio/pipeline_bundle.json`.
-- **③ Training & Experiments**: 사전 학습 모델 프로필·모드 선택(`GET /api/models/profiles` — `v2ProPlus`(기본)·`v5-turbo`·`v5-dev`, 로컬 가중치 존재 상태·누락 경로·확인 명령 포함), `scripts/canary.json` 학습 파라미터 읽기 전용(`GET /api/runs/config`, 경로·GPU 명령 제외), 학습 시작/중지(`POST /api/train` — 본문 선택 JSON `{model_profile, mode: "zero-shot"|"finetune"}` · `/api/stop`), 실행 이력(`GET /api/runs`)과 로그 꼬리(`GET /api/runs/<id>`, 40줄), 중간 체크포인트 목록·미리듣기·되감기(`GET /api/runs/<id>/checkpoints`, `POST /api/runs/<id>/checkpoints/<쌍>/preview`·`/rewind`). v5+파인튜닝을 고르면 실험적(experimental) 배지를 보여 주지만 선택은 막지 않는다([레지스트리 안내](canary-mlops.md#21-사전-학습-모델-프로필-v2proplus--v5-turbo--v5-dev)).
+- **③ Training & Experiments**: 사전 학습 모델 프로필·모드 선택(`GET /api/models/profiles` — `v2ProPlus`(기본)·`v5-turbo`·`v5-dev`, 로컬 가중치 존재 상태·누락 경로·확인 명령 포함), `scripts/canary.json` 학습 파라미터 읽기 전용(`GET /api/runs/config`, 경로·GPU 명령 제외), 학습 시작/중지(`POST /api/train` — 본문 선택 JSON `{model_profile, mode: "zero-shot"|"finetune"}` · `/api/stop`), 실행 이력(`GET /api/runs`)과 로그 꼬리(`GET /api/runs/<id>`, 40줄), 중간 체크포인트 목록·미리듣기·되감기(`GET /api/runs/<id>/checkpoints`, `POST /api/runs/<id>/checkpoints/<쌍>/preview`·`/rewind`). `v5-turbo`/`v5-dev` 를 고르면 `소수 데이터셋 파인튜닝` 옵션이 비활성화되고 `Zero-Shot 추론`으로 자동 전환되며 `Zero-Shot 전용 · 업스트림 파인튜닝 미지원` 배지가 뜬다. 파인튜닝은 `v2ProPlus` 전용이고, `v5`+`finetune` 요청은 HTTP 400 으로 거절한다([레지스트리 안내](canary-mlops.md#21-사전-학습-모델-프로필-v2proplus--v5-turbo--v5-dev)).
 - **④ Eval & Canary**: 모델 프로필·모드 선택(③과 같은 저장값), 모델 목록(`GET /api/studio`, 모델마다 `model_profile`·`mode`), 자동 게이트 결과와 버튼 준비 상태(`GET /api/models/<id>/gate`, 게이트 전 `gate: null`, `canary_ready`·`promote_ready`·사유를 서버가 계산), 회귀 지표·청취 요약(`GET /api/models/<id>/regression?baseline=`), 카나리 10→50→100(`POST /api/models/<id>/canary`), 권장 회귀 조치(`GET /api/models/<id>/routing`)와 1클릭 GPU 프로브(`POST /api/routing/probe`, 게이트웨이가 잠시 쉰다), 승격·롤백(`POST /api/models/<id>/promote`·`/api/rollback`), 서빙·요청 통계(`GET /api/serving`).
 - **레거시 선형 허브**는 `/studio/legacy/` 에서 연다. deprecated 배너와 링크 재배선이 붙고, 거기서 `recordings.jsonl` 을 Import 하면 서버 번들로 가져온다. 원본 `studio/index.html` 은 `file://` 오프라인 번들 도구로 그대로 남는다.
 - `POST /v1/synthesize` 는 `{"text","style","engine","options"}` 만 받는다. `gpt_sovits` 엔진은 게이트웨이의 엔진 풀·GPU 잠금·쉼(pause) 규칙을 그대로 쓰고, 학습·평가 중이면 503(`engine_paused`)으로 답한다. 참조 음성이 없으면 409(`reference_missing`). 합성 결과는 `X-TTS-Engine` 헤더로 엔진을 알린다.
@@ -110,4 +120,4 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
 - **음질.** 사람 목소리로 들어 본 적이 없다.
-- **v5 코드 오버레이와 gsv-v5-pretrained 마운트.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 합성·학습해 보지 않았다.
+- **v5 코드 오버레이와 gsv-v5-pretrained 마운트, `resampy==0.4.3` 설치.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 합성·학습해 보지 않았다(그래서 진짜 이미지에서 `import resampy` 도 아직 확인하지 않았다).

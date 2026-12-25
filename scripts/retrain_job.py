@@ -10,6 +10,8 @@
 
 - 언제나 사전학습 모델에서 시작해 스냅샷의 학습 쪽 녹음 전부로 학습한다. 지난 결과에 이어서 학습하지 않으므로
   나쁜 녹음을 스냅샷에서 빼면 그 영향도 함께 사라진다.
+- 소수 데이터셋 파인튜닝은 v2ProPlus(기본) 전용이다. v5-turbo · v5-dev 는 Zero-Shot 전용이라
+  --model-profile 로 고르면 종료 코드 2 와 함께 거절한다(업스트림 e91506f 에 v5 파인튜닝 코드가 없다).
 - 서비스 중인 모델과 트래픽 설정은 바꾸지 않는다. 어디서 실패하든 등록하지 않고 끝나고, 과정은
   data/runs/<model_id>/ 에 남는다.
 - 때가 된 것은 아직 학습하지 않은 스냅샷이 있고, 지난 학습(처음이면 첫 스냅샷) 뒤로 retrain.interval_days 일이
@@ -100,10 +102,12 @@ class Job:
         except pretrained_models.ProfileError as exc:
             raise InputError(str(exc)) from exc
         self.profile = pretrained_models.profile(self.profile_id)
+        if not self.profile["supports_finetune"]:
+            raise InputError(pretrained_models.finetune_unsupported_message(self.profile_id))
         self.mode = "finetune"
         self.version = self.profile["version"]
         self.paths = pretrained_models.resolved_paths(self.profile_id, project=project)
-        self.lora_rank = int(self.settings.get("lora_rank", 32)) if "lora" in self.profile["s2_trainer"] else None
+        self.lora_rank = int(self.settings.get("lora_rank", 32)) if "lora" in (self.profile["s2_trainer"] or "") else None
         self.items = [item for item in bundle["artifacts"] if item["split"] == "train"]
         self.held_out = len(bundle["artifacts"]) - len(self.items)
         self.names = [Path(item["path"]).name for item in self.items]
@@ -289,8 +293,6 @@ class Job:
         print(f"프로필  {self.profile['label']} [{self.profile_id}] · 아키텍처 {self.profile['architecture']} · 모드 소수 데이터셋 파인튜닝(finetune)")
         print(f"설정    {self.version}, {json.dumps(self.settings)}")
         print(f"시작점  {self.pretrained['gpt']}, {self.pretrained['sovits']}")
-        if self.profile["finetune_maturity"] == "experimental":
-            print(f"주의    {pretrained_models.EXPERIMENTAL_NOTICE_KO} — 공식 위키(2026-10-07)에서 v5 기반 소량 샘플 파인튜닝은 아직 연구·검증되지 않았다.")
         for notice in self.unsaved_ends():
             print(f"주의    {notice}")
         for number, step in enumerate(self.steps(), 1):
@@ -469,15 +471,17 @@ def choose(project: Project, args: argparse.Namespace) -> Path:
 
 
 def retrain(project: Project, args: argparse.Namespace) -> None:
-    snapshot = choose(project, args)
-    bundle = verify_snapshot(snapshot)
-    if found := leaks(bundle):
-        raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
     configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
     try:
         profile_id = pretrained_models.resolve_profile_id(args.model_profile if args.model_profile else configured)
     except pretrained_models.ProfileError as exc:
         raise InputError(str(exc)) from exc
+    if not pretrained_models.profile(profile_id)["supports_finetune"]:
+        raise InputError(pretrained_models.finetune_unsupported_message(profile_id))
+    snapshot = choose(project, args)
+    bundle = verify_snapshot(snapshot)
+    if found := leaks(bundle):
+        raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
     job = Job(project, snapshot, bundle, args.checkpoint_every, model_profile=profile_id)
     problems = list(dict.fromkeys(job.missing() + ([] if args.no_gate else gate_check.missing(project))))
     if args.dry_run:
