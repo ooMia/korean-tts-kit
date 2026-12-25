@@ -59,7 +59,7 @@ VIA_PROXY_HEADERS = ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "Forwarded
 PAGES = {
     # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
     "/": ("studio/app.html", ()),
-    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "run-checkpoints.js", "workbench.js")),
+    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
     # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
@@ -70,7 +70,7 @@ SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
         "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
-        "engine-console.js", "run-checkpoints.js", "workbench.js",
+        "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js",
     )
 }
 REFERENCE = {

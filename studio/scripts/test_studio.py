@@ -1033,6 +1033,39 @@ class WorkbenchStaticTests(unittest.TestCase):
         self.assertNotIn("/checkpoints", script)
         self.assertNotIn("/checkpoints", html)
 
+    def test_dataset_fail_summary_tooltip_and_side_recorder_markers(self):
+        # ② take 이력 = 실패 중심 요약 · 품질 라벨 hover/focus 툴팁 · 측면 PiP 재녹음(페이지 이동 0)
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        for marker in (
+            "takesSummary", "takesFilterFailed", "takesFilterAll", "실패만", "전체 take 보기",
+            "qualityTooltip", "rerecordDrawer", "drawerPromptText", "drawerPrevQuality",
+            "drawerRecordBtn", "drawerSaveBtn", "drawerNextBtn", "drawerCloseBtn", "drawerGate",
+            "다음 실패 문장", "측면 재녹음", "qualitySpecDetails",
+        ):
+            self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
+        script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
+        for marker in (
+            "QUALITY_GUIDE", "qualityTips", "data-quality-tip", "무슨 뜻?", "이렇게 고쳐요",
+            "앞뒤 침묵", "소리 찢어짐", "잡음 많음", "고음 없음", "한쪽 쏠림", "중간 침묵",
+            "재녹음", "datasetRecorder", "getNext", "openRerecord", "실패만", "전체 take 보기",
+            "/api/dataset/takes?kind=", "/api/prompts/", "data-tip-detail", "aria-describedby",
+        ):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+        for quality_id in ("clipping", "volume", "duration", "padding", "snr", "peak", "clarity", "active_rms", "bandwidth", "dc_offset", "internal_silence"):
+            self.assertIn(quality_id + ":", script, f"quality guide 에 빠졌다: {quality_id}")
+        recorder = (STUDIO / "dataset-recorder.js").read_text(encoding="utf-8")
+        for marker in (
+            "datasetRecorder", "/api/dataset/quality-check", "/api/recordings/", "encodeMono16Wav",
+            "getUserMedia", "AudioWorkletNode", "다음 실패 문장", "drawerRecordBtn", "drawerNextBtn",
+            "X-Prompt-Text", "echoCancellation", "autoGainControl", "noiseSuppression",
+        ):
+            self.assertIn(marker, recorder, f"dataset-recorder.js 에 빠졌다: {marker}")
+        for forbidden in ("https://", "cdn.", "unpkg", "jsdelivr"):
+            self.assertNotIn(forbidden, recorder)
+        # 전용 녹음기 페이지는 그대로 둔다
+        original = (ROOT / "recorder" / "recorder" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("analyzePcmSamples", original)
+
     def test_connect_legacy_script_contract(self):
         # M6·N4: 서버 모드에서만 주입되는 어댑터가 배너·링크 재배선·JSONL 위임을 맡는다
         path = STUDIO / "connect-legacy.js"
@@ -1099,7 +1132,7 @@ class WorkbenchStaticTests(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "Node.js 가 없어 구문 검사를 건너뜁니다")
     def test_workbench_scripts_syntax_node_check(self):
-        for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js"):
+        for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js", "dataset-recorder.js"):
             proc = subprocess.run([NODE, "--check", str(STUDIO / name)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
 
