@@ -21,7 +21,7 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
 
 - /api/engines · /api/engines/health · /v1/synthesize 는 controller/ 핵심을 임베드한 tts_gateway 쪽에서 답한다.
 - 심화 워크벤치의 ② QC · ③ Training · ④ Eval 라우트(/api/dataset* · /api/bundle* · /api/runs* · /api/voice-spec ·
-  /api/models/<id>/gate|regression|canary)는 studio_workbench.py 가 Studio.answer 에서 위임받아 답한다.
+  /api/routing/probe · /api/models/<id>/gate|regression|routing|canary)는 studio_workbench.py 가 Studio.answer 에서 위임받아 답한다.
 
 - 이 PC 의 주소(localhost)로 온 요청에만 답한다. 터널로 게이트웨이를 밖에 열어도 녹음과 학습은 열리지 않는다.
 - 명령은 정해진 것만 실행하고, 요청에서 온 글을 명령에 넣지 않는다. 모델 이름은 형식과 등록 여부를 확인한다.
@@ -59,7 +59,7 @@ VIA_PROXY_HEADERS = ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "Forwarded
 PAGES = {
     # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
     "/": ("studio/app.html", ()),
-    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "workbench.js")),
+    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "run-checkpoints.js", "workbench.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
     # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
@@ -70,7 +70,7 @@ SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
         "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
-        "engine-console.js", "workbench.js",
+        "engine-console.js", "run-checkpoints.js", "workbench.js",
     )
 }
 REFERENCE = {

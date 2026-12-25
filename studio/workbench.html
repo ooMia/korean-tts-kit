@@ -132,6 +132,7 @@
   .routing-warning { margin: 8px 0 0; padding: 8px 10px; background: var(--warn-soft); border: 1px solid #f0dca6; border-radius: 9px; color: var(--warn); font-size: 0.84rem; }
   .routing-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
   .routing-links a.button-link[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+  .routing-links a.button-link.probe-needed[aria-disabled="true"] { pointer-events: auto; cursor: not-allowed; }
   .routing-secondary { margin: 8px 0 0; padding-left: 18px; font-size: 0.84rem; color: #33404f; }
   .hold-checklist { margin: 6px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--bad); }
   .context-banner { background: #eaf1ff; border: 1px solid #b9cdfa; color: #1f47b8; border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 0.88rem; line-height: 1.55; }
@@ -156,7 +157,8 @@
   </div>
 </header>
 <main>
-  <!-- Phase 2: ② Voice Spec & Dataset QC · ③ Training & Experiments · ④ Eval & Canary 실동작 (중간 체크포인트 청취는 Phase 3) -->
+  <!-- Phase 2: ② Voice Spec & Dataset QC · ③ Training & Experiments · ④ Eval & Canary 실동작 (중간 체크포인트 청취는 Phase 3)
+       실패 회귀 Phase B: ③ 체크포인트 미리듣기·되감기 · ④ 1클릭 GPU 프로브 -->
   <section id="panel-engine" role="tabpanel" aria-labelledby="tab-engine">
     <div class="context-banner" id="routing-context-engine" hidden></div>
     <section class="card" id="healthCard">
@@ -305,7 +307,7 @@
       </div>
       <p class="hint" id="trainStatus" role="status"></p>
       <pre class="preview" id="trainLog" hidden tabindex="0" aria-label="작업 기록"></pre>
-      <p class="hint">중간 체크포인트 청취는 Phase 3에서 열립니다. 지금은 실행이 끝난 뒤 자동 평가와 청취 승인으로 확인합니다.</p>
+      <p class="hint">중간 체크포인트는 기본으로 남기지 않습니다(<code>retrain.checkpoint_every: 0</code>). <code>python scripts/retrain_job.py --checkpoint-every 2</code> 로 학습하면 아래 실행 이력에서 들어 보고 되감을 수 있습니다. 켠 만큼 디스크를 더 씁니다.</p>
     </section>
 
     <section class="card" id="runHistoryCard">
@@ -319,6 +321,16 @@
       <div id="runDetail" hidden>
         <h3 id="runDetailTitle"></h3>
         <div id="runSteps"></div>
+        <h3>중간 체크포인트 <span class="muted small-note">--checkpoint-every 로 켠 실행에만 있다</span></h3>
+        <p class="hint" id="checkpointNote" role="status"></p>
+        <div class="table-wrap" id="checkpointWrap" hidden>
+          <table class="res" id="checkpointTable">
+            <thead><tr><th>쌍</th><th>진행</th><th>SoVITS</th><th>GPT</th><th>파일 확인</th><th>듣기 · 되감기</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="checkpointPreview" hidden></div>
+        <h3>실행 로그</h3>
         <pre class="preview" id="runLog" tabindex="0" aria-label="실행 로그"></pre>
       </div>
     </section>
@@ -341,7 +353,7 @@
 
     <section class="card routing-banner" id="routingBanner" hidden>
       <div class="card-head">
-        <h2>권장 회귀 조치 <span class="muted small-note">자동 라우팅 · 읽기 전용</span></h2>
+        <h2>권장 회귀 조치 <span class="muted small-note">자동 라우팅 · GPU 프로브는 누를 때만</span></h2>
         <span id="routingStatusPill"></span>
       </div>
       <div id="routingBody"></div>

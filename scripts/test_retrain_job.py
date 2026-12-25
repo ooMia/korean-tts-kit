@@ -182,9 +182,10 @@ class CheckpointTests(RetrainTest):
         write(self.tmp / "canary.json", json.dumps(config))
         self.assertEqual(self.train()[0], 0)
         self.assertEqual([item["epoch"] for item in self.index()["tracks"]["sovits"]], [4, 8])
-        shutil.rmtree(self.project.data / "runs")
-        self.assertEqual(self.train("--checkpoint-every", "0")[0], 0)
-        self.assertFalse(self.folder().exists())
+        # 명령줄이 설정을 이긴다. 같은 초에 시작해도 앞 실행의 폴더가 있어야 이름이 겹치지 않으므로 지우지 않는다
+        code, out = self.train("--checkpoint-every", "0")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((len(self.runs()), self.folder().exists()), (2, False))
 
     def test_a_failed_copy_warns_but_does_not_stop_the_registration(self) -> None:
         with mock.patch.object(checkpoints, "_copy", side_effect=OSError("No space left on device")):
