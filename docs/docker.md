@@ -29,6 +29,22 @@ docker compose logs tts
 - 이전에 쓰던 `GPT-SoVITS-CU128-Lite` 컨테이너가 9880 포트를 쓰고 있으면 먼저 끈다: `docker stop GPT-SoVITS-CU128-Lite`
 - 토큰을 직접 정하려면 `.env` 에 `TTS_GATEWAY_TOKEN=<16자 이상>` 을 적는다. 비워 두면 만들어서 `data/gateway/token` 에 둔다.
 
+### V5 모델을 쓰는 이미지로 켜기 (선택)
+
+위 명령은 `v2ProPlus` 만 쓰는 이미지를 만든다. GPT-SoVITS V5는 고를 때만 넣는다. 바탕 이미지에는 V5 코드도 가중치도 없어서, 이 빌드가 둘을 받아 얹는다.
+
+```powershell
+docker compose -f compose.yaml -f compose.v5.yaml up --build -d
+docker compose -f compose.yaml -f compose.v5.yaml exec tts python scripts/pretrained_models.py --check v5-turbo --sovits-root /workspace/GPT-SoVITS
+```
+
+두 번째 명령의 출력에서 `"zero_shot_ready": true` 면 [모델 프로필](canary-mlops.md#21-사전-학습-모델-프로필-v2proplus--v5-turbo--v5-dev)에서 V5를 고를 수 있다.
+
+- V5 가중치 세 개, 약 1.59GB를 더 받는다. 이미지 이름은 `korean-tts-kit:v5` 라서 보통 이미지와 따로 남는다.
+- `v2ProPlus` 도 그대로 쓸 수 있지만, 이 이미지에서는 더 새로운 GPT-SoVITS 코드로 돈다. 소리가 보통 이미지와 같다고 보지 않는다.
+- 보통 이미지로 돌아가려면 먼저 쓰는 모델을 v2ProPlus 모델로 바꾸고 `docker compose up -d` 를 실행한다. 보통 이미지는 V5 모델을 읽지 못한다. 바꾸지 않았으면 합성 요청에 그 사실을 알리는 오류로 답한다.
+- 가중치 저장소의 특정 커밋을 쓰려면 `docker compose -f compose.yaml -f compose.v5.yaml build --build-arg V5_WEIGHTS_REVISION=<커밋>` 으로 만든다. 기본값은 `main` 이다.
+
 ## 2. 녹음하고 학습하기
 
 | 순서 | 화면에서 하는 일 | 저장되는 곳 |
@@ -77,7 +93,7 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 ## 4. 이렇게 정한 이유
 
-- **GPT-SoVITS 코드는 이미지에 든 것을 쓴다.** PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞인다. 바탕 이미지는 날짜가 붙은 태그로 고정했다.
+- **GPT-SoVITS 코드는 이미지에 든 것을 쓴다.** PC의 GPT-SoVITS 폴더를 덮어 마운트하면 새 코드와 이미지의 오래된 패키지가 섞인다. 바탕 이미지는 날짜가 붙은 태그로 고정했다. V5 이미지는 GPT-SoVITS 코드를 커밋 하나로 고정해 통째로 바꾼다.
 - **입구는 게이트웨이 하나다.** `controller/` 와 GPT-SoVITS WebUI 는 따로 켜지 않는다. 9880 통합 서버가 컨트롤러의 핵심 함수를 같은 프로세스에 임베드해 `/api/engines*`·`/v1/synthesize` 로 노출하므로, 말투(style) 고르기와 옵션 실험은 심화 워크벤치의 Engine Console 탭에서 한다.
 - **`data/` 와 `models/` 는 PC에 둔다.** 이미지를 새로 만들어도 녹음과 모델이 남는다. 둘 다 git과 이미지에 들어가지 않으므로 따로 백업한다.
 - **녹음기와 평가 화면은 혼자서도 열린다.** 네트워크 코드는 `studio/connect-*.js` 에만 있고 게이트웨이가 붙여 준다.
@@ -93,4 +109,5 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 
 - **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
+- **V5 이미지.** 진짜 바탕 이미지와 V5 가중치로 만들어 본 적이 없다. 작은 가짜 바탕 이미지와 가짜 가중치로 빌드 순서만 확인했다.
 - **음질.** 사람 목소리로 들어 본 적이 없다.

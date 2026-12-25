@@ -1,0 +1,8 @@
+# GPT-SoVITS V5 도 고를 수 있는 이미지. compose.yaml 에 덮어쓴다. 평소 이미지(korean-tts-kit)는 그대로 남는다.
+# 켜기: docker compose -f compose.yaml -f compose.v5.yaml up --build -d    평소 이미지로 돌아가기: docker compose up -d
+services:
+  tts:
+    build:
+      args:
+        GPT_SOVITS_V5: "1"
+    image: korean-tts-kit:v5

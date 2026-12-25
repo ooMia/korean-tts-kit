@@ -107,7 +107,7 @@ GPT-SoVITS 사전 학습 모델의 경로·버전·파일명은 `scripts/pretrai
 
 - 공식 위키 [GPT-SoVITS-features(Latest-Including-v5)](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))(2026-10-07): **v5-turbo** 4스텝 no-CFG DMD 증류판은 실사용 고속 Zero-Shot 권장, **v5-dev** 32스텝 CFG는 연구·벤치마크용(일반 사용엔 느림). **v5 기반 소량 샘플 파인튜닝은 공식 미검증**이다 → UI·CLI·매니페스트·`job.json` 에 `실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요` 안내를 달고, 선택은 막지 않는다.
 - v5 도 GPT 가중치는 `s1v3.ckpt` 를 공용하고, `vocoder.pth` 가 필요하며 speaker verification(`sv/`)은 쓰지 않는다. v5 파인튜닝은 `GPT_SoVITS/s2_train_v3_lora.py`(LoRA, `retrain.lora_rank: 32`) + `GPT_SoVITS/configs/s2.json`, v2ProPlus 는 `s2_train.py` + `configs/s2v2ProPlus.json` 이다.
-- 로컬 파일(MIT): `gsv-v5-pretrained/` 아래 `s2Gv5dev.pth`·`s2Gv5turbo.pth`·`vocoder.pth` (합계 약 1.59GB).
+- 로컬 파일(MIT): `gsv-v5-pretrained/` 아래 `s2Gv5dev.pth`·`s2Gv5turbo.pth`·`vocoder.pth` (합계 약 1.59GB). Docker에서는 [V5 이미지](docker.md#v5-모델을-쓰는-이미지로-켜기-선택)가 코드와 함께 넣는다.
 
 ### 사전 학습 모델 폴더(root)
 

@@ -144,6 +144,8 @@ class Engine:
             if not path.is_file():
                 raise EngineError("http", f"가중치 파일이 없다: {path}",
                                   evidence={"engine_kind": "weights_missing", "path": str(path)})
+        if problem := self._unreadable(weights[1]):
+            raise EngineError("http", problem, evidence={"engine_kind": "profile_missing"})
         process = self.process
         if process is None or process.poll() is not None:
             self._start(weights)
@@ -153,6 +155,22 @@ class Engine:
                 query = urllib.parse.urlencode({"weights_path": str(path)})
                 self._call(f"/set_{kind}_weights?{query}", self.project.config["engine"]["load_timeout_sec"])
         self.loaded = weights
+
+    def _unreadable(self, sovits: Path) -> str | None:
+        """V5 로 등록한 모델인데 지금의 GPT-SoVITS 에 V5 가 없으면 그 까닭.
+
+        V5 를 모르는 GPT-SoVITS 는 처음 보는 가중치의 버전을 파일 크기로 짐작해 잘못 읽는다. V5 이미지에서 등록한
+        모델을 둔 채 평소 이미지로 돌아가면 그렇게 되므로, 올리기 전에 멈춘다.
+        """
+        try:
+            config = json.loads((sovits.parent / "manifest.json").read_text(encoding="utf-8"))["config"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None  # 등록하기 전의 가중치다
+        profile_id, _mode = pretrained_models.identity(config)
+        vocoder = pretrained_models.resolved_paths(profile_id, project=self.project)["vocoder"]
+        if vocoder is None or vocoder.is_file():
+            return None
+        return f"{profile_id} 모델인데 이 GPT-SoVITS 에는 V5 가 없다({vocoder}). V5 이미지로 켜거나 v2ProPlus 모델로 바꾼다."
 
     def evict(self) -> bool:
         """강제로 끝난 프로세스가 이 포트에 남긴 엔진을 끈다. 있었으면 True."""
