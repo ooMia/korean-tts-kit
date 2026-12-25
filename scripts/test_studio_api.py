@@ -24,13 +24,14 @@ import gate_check
 import gate_migrate
 import serve
 import studio_api
+import studio_workbench
 import tts_gateway
 from controller.schema_validator import ValidationError, validate as validate_schema
 from engines.gpt_sovits.adapter import build_payload, list_styles, resolve_reference
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from fakes import SCRIPTS, make_wav, voice_of, write
 from fixtures import ProjectTest, listening, make_snapshot
-from generate_bad_examples import synth_low_boost, synth_voice, write_mono16_wav
+from generate_bad_examples import hard_clip, scale, synth_low_boost, synth_voice, write_mono16_wav
 from registry import ROOT
 from test_tts_gateway import TOKEN, GatewayTest, until
 
@@ -792,6 +793,52 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertEqual(len(eval_takes[0]["quality"]["checks"]), 11)
         status, body = self.api("GET", "/api/dataset/takes?kind=bogus")
         self.assertEqual((status, body["error"]["code"]), (404, "not_found"))
+
+    def test_dataset_quality_check_judges_without_saving(self) -> None:
+        # 측면 재녹음 패널: 저장하지 않고 11항목 품질 게이트를 바로 판정한다(저장 규칙과 같은 기준).
+        status, _, body = self.ask("POST", "/api/dataset/quality-check?kind=train", self.wav(1), Host="localhost", Content_Type="audio/wav")
+        reply = json.loads(body)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["kind"], "train")
+        self.assertTrue(reply["savable"])
+        self.assertEqual(reply["blocking_reasons"], [])
+        self.assertEqual(reply["quality"]["verdict"], "pass")
+        self.assertEqual([check["id"] for check in reply["quality"]["checks"]], list(studio_workbench.QUALITY_IDS))
+        self.assertAlmostEqual(reply["duration_sec"], 5.0, places=1)
+        self.assertEqual((reply["sample_rate"], reply["channels"]), (48000, 1))
+        # 판정만 하고 저장하지 않는다
+        self.assertEqual(self.api("GET", "/api/dataset/takes?kind=train")[1]["takes"], {})
+
+        # 불량(클리핑)은 저장할 수 없다 — blocking_reasons 에 이유가 온다
+        clipped = self.tmp / "clipped.wav"
+        write_mono16_wav(clipped, hard_clip(scale(synth_voice(48000, 5.0, seed=3), 5.0), 0.9995), 48000)
+        status, _, body = self.ask("POST", "/api/dataset/quality-check?kind=train", clipped.read_bytes(), Host="localhost", Content_Type="audio/wav")
+        bad = json.loads(body)
+        self.assertEqual(status, 200, bad)
+        self.assertFalse(bad["savable"])
+        self.assertEqual(bad["quality"]["verdict"], "fail")
+        self.assertTrue(any("클리핑" in reason for reason in bad["blocking_reasons"]))
+        self.assertIn("clipping", [check["id"] for check in bad["quality"]["checks"] if check["status"] == "fail"])
+
+        # 평가 문장은 긴 문장을 허용한다: 길이 불량은 train 은 막고 eval 은 막지 않는다
+        long_wav = self.tmp / "long.wav"
+        write_mono16_wav(long_wav, synth_voice(48000, 5.0, seed=5) * 3, 48000)
+        long_bytes = long_wav.read_bytes()
+        status, _, body = self.ask("POST", "/api/dataset/quality-check?kind=train", long_bytes, Host="localhost", Content_Type="audio/wav")
+        long_train = json.loads(body)
+        self.assertEqual(status, 200, long_train)
+        self.assertFalse(long_train["savable"])
+        self.assertTrue(any("허용 범위" in reason for reason in long_train["blocking_reasons"]))
+        status, _, body = self.ask("POST", "/api/dataset/quality-check?kind=eval", long_bytes, Host="localhost", Content_Type="audio/wav")
+        long_eval = json.loads(body)
+        self.assertEqual(status, 200, long_eval)
+        self.assertTrue(long_eval["savable"])
+        self.assertEqual([check["status"] for check in long_eval["quality"]["checks"] if check["id"] == "duration"], ["fail"])
+
+        # 잘못된 요청
+        self.assertEqual(self.ask("POST", "/api/dataset/quality-check?kind=bogus", self.wav(1), Host="localhost", Content_Type="audio/wav")[0], 404)
+        self.assertEqual(self.ask("POST", "/api/dataset/quality-check?kind=train", b"", Host="localhost", Content_Type="audio/wav")[0], 422)
+        self.assertEqual(self.ask("POST", "/api/dataset/quality-check?kind=train", b"not a wav", Host="localhost", Content_Type="audio/wav")[0], 422)
 
     def test_bundle_import_recordings_valid_and_gates(self) -> None:
         prompts = [item["prompt_id"] for item in self.api("GET", "/api/prompts/train")[1]["prompts"]]

@@ -9,6 +9,7 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   GET  /api/voice-spec                        참조 음성 실측과 품질 게이트(11항목) 기준
   GET  /api/dataset                           데이터 스냅샷 목록 · 최신 스냅샷 · 작업용 번들 검증·게이트
   GET  /api/dataset/takes?kind=train|eval     문장별 take 이력과 품질 결과
+  POST /api/dataset/quality-check?kind=train|eval  저장하지 않고 WAV 를 11항목 품질 게이트로 판정(측면 재녹음)
   POST /api/dataset/validate                  번들(또는 최신 스냅샷 번들) 검증
   GET  /api/bundle                            data/studio/pipeline_bundle.json 상태·게이트·아티팩트
   POST /api/bundle/import-recordings          recordings.jsonl 본문 → 번들에 병합 (413/422/409)
@@ -136,6 +137,8 @@ def answer(studio, method: str, path: str, query: str, headers, read):
         ("GET", r"/api/voice-spec", lambda: studio_api.Reply(voice_spec(studio))),
         ("GET", r"/api/dataset", lambda: studio_api.Reply(dataset(studio))),
         ("GET", r"/api/dataset/takes", lambda: studio_api.Reply(dataset_takes(studio, query))),
+        ("POST", r"/api/dataset/quality-check",
+         lambda: studio_api.Reply(dataset_quality_check(studio, query, read(studio_api.MAX_AUDIO)))),
         ("POST", r"/api/dataset/validate", lambda: studio_api.Reply(dataset_validate(studio, read(studio_api.MAX_JSON)))),
         ("GET", r"/api/bundle", lambda: studio_api.Reply(bundle_status(studio))),
         ("POST", r"/api/bundle/import-recordings",
@@ -409,6 +412,45 @@ def dataset_takes(studio, query: str) -> dict:
             })
         out[number] = listing
     return {"kind": kind, "takes": out, "quality_ids": list(QUALITY_IDS)}
+
+
+def dataset_quality_check(studio, query: str, body: bytes) -> dict:
+    """저장하지 않고 녹음(WAV)을 11항목 품질 게이트로 바로 판정한다(측면 재녹음 패널).
+
+    판정은 quality_gate_cli.analyze_wav 그대로이고, 저장 규칙도 Studio._inspect 와 같다:
+    불량(fail)이 하나라도 있으면 저장할 수 없고, 평가 문장(eval)은 길이 불량만 허용한다.
+    """
+    kind = _query(query, "kind", "train")
+    if kind not in ("train", "eval"):
+        raise studio_api.Problem(404, "질의 kind 는 train 또는 eval 이어야 한다.", code="not_found")
+    if not body:
+        raise studio_api.Problem(422, "WAV 본문이 비어 있다.", code="unprocessable")
+    baseline = studio._baseline() if kind == "train" else None
+    handle, name = tempfile.mkstemp(suffix=".wav")
+    path = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(body)
+        try:
+            report = analyze_wav(path, baseline=baseline)
+        except ValueError as exc:
+            raise studio_api.Problem(422, f"WAV 로 읽을 수 없다: {exc}") from exc
+        info = wav_info(path)
+    finally:
+        path.unlink(missing_ok=True)
+    blocking = [
+        reason for reason in report["reasons"]
+        if reason["status"] == "fail" and (kind != "eval" or reason["id"] != "duration")
+    ]
+    return {
+        "kind": kind,
+        "quality": _quality_of_report(report),
+        "savable": not blocking,
+        "blocking_reasons": [reason["detail"] for reason in blocking],
+        "duration_sec": round(info[0], 3) if info else report.get("duration_sec"),
+        "sample_rate": report.get("sample_rate"),
+        "channels": int(report.get("channels") or 1),
+    }
 
 
 def _parse_json_body(body: bytes, what: str = "본문"):

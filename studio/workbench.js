@@ -57,6 +57,169 @@
     return studio.json(path, options);
   }
 
+  // --- 품질 라벨 쉬운 설명 + 툴팁 (11항목 · 마우스 hover · 키보드 focus) -------------------------
+
+  const QUALITY_GUIDE = {
+    clipping: {
+      name: '소리 찢어짐', term: '클리핑',
+      meaning: '소리가 너무 커서 파형이 위아래 한계에 닿아 찢어진 부분이 있어요.',
+      fix: '마이크에서 조금 멀어지거나 입력 볼륨(게인)을 낮춰 다시 녹음해 주세요.'
+    },
+    volume: {
+      name: '소리가 작음', term: '무음/저볼륨',
+      meaning: '녹음 전체의 평균 음량이 너무 작거나 거의 무음에 가까워요.',
+      fix: '마이크에 조금 가까이 대고 입력 볼륨을 올려 주세요. 브라우저 자동 게인(autoGainControl)은 꺼 주세요.'
+    },
+    duration: {
+      name: '길이', term: '녹음 길이',
+      meaning: '녹음 길이가 기준(3~10초)을 벗어났어요. 평가 문장은 길이 제한이 없어요.',
+      fix: '녹음 시작을 누르고 바로 읽고, 문장을 마치면 바로 정지해 주세요.'
+    },
+    padding: {
+      name: '앞뒤 침묵', term: '앞뒤 과도한 침묵',
+      meaning: '문장 앞이나 뒤에 말소리 없는 침묵이 너무 길어요.',
+      fix: '녹음 시작을 누르고 바로 읽고, 문장을 마치면 바로 정지해 주세요.'
+    },
+    snr: {
+      name: '잡음 많음', term: '추정 SNR',
+      meaning: '말소리와 배경 잡음의 차이가 작아 목소리가 잡음에 묻혀 있어요.',
+      fix: '문을 닫고 에어컨·선풍기·컴퓨터 팬 소리를 줄인 뒤, 마이크를 입 가까이에 두고 녹음해 주세요.'
+    },
+    peak: {
+      name: '소리가 큼', term: '최대 음량',
+      meaning: '순간적으로 가장 큰 소리가 너무 커서 찢어지기 직전이에요.',
+      fix: '입력 볼륨(게인)을 조금 낮추거나 마이크에서 2~3cm 멀어져 다시 녹음해 주세요.'
+    },
+    clarity: {
+      name: '먹먹함', term: '선명도',
+      meaning: '평소 목소리보다 고음이 적고 중저음이 많아 먹먹하게 들려요.',
+      fix: '마이크가 입을 가리지 않게 두고 책상·벽에 너무 가깝지 않게 녹음해 주세요. 브라우저 노이즈 억제(noiseSuppression)는 꺼 주세요.'
+    },
+    active_rms: {
+      name: '크기 들쭉날쭉', term: '말소리 음량 일관성',
+      meaning: '평소 녹음하던 목소리 크기와 차이가 커요.',
+      fix: '이전 녹음과 같은 마이크 위치와 볼륨을 유지하고 브라우저 자동 게인(autoGainControl)을 꺼 주세요.'
+    },
+    bandwidth: {
+      name: '고음 없음', term: '녹음 대역폭',
+      meaning: '고음(3.4kHz 이상)이 거의 없어 먹먹해요. 통화용·블루투스 마이크에서 자주 생겨요.',
+      fix: '유선 또는 USB 마이크로 녹음하고 블루투스 이어폰·통화 모드를 피해 주세요. 노이즈 억제(noiseSuppression)도 꺼 주세요.'
+    },
+    dc_offset: {
+      name: '한쪽 쏠림', term: 'DC 오프셋',
+      meaning: '파형이 한쪽으로 치우쳐 저장돼요. 마이크나 오디오 장치 특성으로 생겨요.',
+      fix: '마이크를 다시 꽂고 페이지를 새로고침한 뒤 녹음해 주세요.'
+    },
+    internal_silence: {
+      name: '중간 침묵', term: '과도한 내부 침묵',
+      meaning: '문장 중간에 말하지 않은 빈 구간이 너무 길어요.',
+      fix: '문장을 끊지 말고 이어서 읽어 주세요. 중간에 크게 쉬었다면 다시 녹음해 주세요.'
+    }
+  };
+  const EXTRA_GUIDE = {
+    file: {
+      name: '파일 확인 불가', term: '',
+      meaning: '녹음 파일을 찾지 못했거나 읽지 못해서 품질을 확인하지 못했어요.',
+      fix: '녹음 파일이 이동·삭제되지 않았는지 확인하고, 필요하면 다시 녹음해 주세요.'
+    }
+  };
+  const QUALITY_ORDER = ['clipping', 'volume', 'duration', 'padding', 'snr', 'peak', 'clarity', 'active_rms', 'bandwidth', 'dc_offset', 'internal_silence'];
+
+  const qualityTips = (function () {
+    let currentTarget = null;
+
+    function guideOf(id) { return QUALITY_GUIDE[id] || EXTRA_GUIDE[id] || null; }
+    function nameOf(id, fallback) { const guide = guideOf(id); return guide ? guide.name : (fallback || id); }
+    function statusText(status) { return status === 'fail' ? '불량' : status === 'warn' ? '주의' : status === 'pass' ? '통과' : '판정 불가'; }
+
+    function decorate(node, id, detail, status) {
+      node.setAttribute('data-quality-tip', id);
+      if (detail) node.setAttribute('data-tip-detail', detail);
+      if (status) node.setAttribute('data-tip-status', status);
+      node.setAttribute('aria-describedby', 'qualityTooltip');
+      return node;
+    }
+
+    function badge(check) {
+      const id = (check && check.id) || 'file';
+      const status = check && check.status === 'warn' ? 'warn' : check && check.status === 'pass' ? 'pass' : 'fail';
+      const tone = status === 'warn' ? 'warn' : status === 'pass' ? 'pass' : (id === 'file' || !guideOf(id) ? 'unknown' : 'fail');
+      const name = nameOf(id, check && check.label);
+      const node = make('button', { type: 'button', className: 'q-badge ' + tone, text: name });
+      decorate(node, id, (check && check.detail) || '', status);
+      node.setAttribute('aria-label', name + ' ' + statusText(status) + (check && check.detail ? ': ' + check.detail : ''));
+      return node;
+    }
+
+    function render(target) {
+      const box = $('qualityTooltip');
+      if (!box) return;
+      box.replaceChildren();
+      const id = target.getAttribute('data-quality-tip') || '';
+      const detail = target.getAttribute('data-tip-detail') || '';
+      const status = target.getAttribute('data-tip-status') || '';
+      if (id === '__summary__') {
+        box.appendChild(make('div', { className: 'tip-head', text: target.getAttribute('data-tip-title') || '통과한 항목' }));
+        box.appendChild(make('p', { className: 'tip-detail', text: detail || '모두 기준 안에 있어요.' }));
+        return;
+      }
+      const guide = guideOf(id) || { name: target.getAttribute('data-tip-name') || id, term: '', meaning: '이 항목은 기준을 통과하지 못했어요.', fix: '표시된 수치를 보고 다시 녹음해 주세요.' };
+      const head = make('div', { className: 'tip-head' }, [document.createTextNode(guide.name)]);
+      if (guide.term && guide.term !== guide.name) head.appendChild(make('span', { className: 'tip-term', text: '(' + guide.term + ')' }));
+      if (status) head.appendChild(make('span', { className: 'tip-tag ' + (status === 'pass' ? 'pass' : status === 'warn' ? 'warn' : 'fail'), text: statusText(status) }));
+      box.appendChild(head);
+      if (detail) box.appendChild(make('p', { className: 'tip-detail', text: detail }));
+      box.appendChild(make('p', null, [make('span', { className: 'tip-label', text: '무슨 뜻?' }), guide.meaning]));
+      box.appendChild(make('p', null, [make('span', { className: 'tip-label', text: '이렇게 고쳐요' }), guide.fix]));
+    }
+
+    function show(target) {
+      const box = $('qualityTooltip');
+      if (!box) return;
+      render(target);
+      box.hidden = false;
+      currentTarget = target;
+      if (typeof target.getBoundingClientRect !== 'function' || typeof box.getBoundingClientRect !== 'function') return;
+      const rect = target.getBoundingClientRect();
+      const tip = box.getBoundingClientRect();
+      const viewWidth = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const viewHeight = window.innerHeight || document.documentElement.clientHeight || 800;
+      let left = rect.left;
+      if (left + tip.width > viewWidth - 12) left = viewWidth - tip.width - 12;
+      if (left < 12) left = 12;
+      let top = rect.bottom + 8;
+      if (top + tip.height > viewHeight - 12) top = rect.top - tip.height - 8;
+      if (top < 12) top = 12;
+      box.style.left = Math.round(left) + 'px';
+      box.style.top = Math.round(top) + 'px';
+    }
+
+    function hide() {
+      const box = $('qualityTooltip');
+      if (box) box.hidden = true;
+      currentTarget = null;
+    }
+
+    function wire() {
+      function targetOf(event) {
+        const node = event.target;
+        return node && typeof node.closest === 'function' ? node.closest('[data-quality-tip]') : null;
+      }
+      document.addEventListener('mouseover', function (event) { const found = targetOf(event); if (found) show(found); });
+      document.addEventListener('mouseout', function (event) {
+        const found = targetOf(event);
+        if (found && !(event.relatedTarget && typeof found.contains === 'function' && found.contains(event.relatedTarget))) hide();
+      });
+      document.addEventListener('focusin', function (event) { const found = targetOf(event); if (found) show(found); });
+      document.addEventListener('focusout', function (event) { if (targetOf(event)) hide(); });
+      document.addEventListener('keydown', function (event) { if (event.key === 'Escape') hide(); });
+      if (typeof window.addEventListener === 'function') window.addEventListener('scroll', function () { if (currentTarget) hide(); }, true);
+    }
+
+    return { badge: badge, decorate: decorate, guideOf: guideOf, nameOf: nameOf, statusText: statusText, show: show, hide: hide, wire: wire, QUALITY_ORDER: QUALITY_ORDER };
+  })();
+  if (typeof window !== 'undefined') window.qualityTips = qualityTips;
+
   // --- ② Voice Spec & Dataset QC --------------------------------------------------------------
 
   const datasetApi = (function () {
@@ -108,28 +271,31 @@
     function renderQualitySpec(spec) {
       const t = spec.thresholds || {};
       const items = [
-        ['clipping', '클리핑', '|샘플| ≥ ' + t.clip_abs + ' 가 하나라도 있으면 불량'],
-        ['volume', '볼륨', 'RMS dBFS — 경고 < ' + t.rms_warn_dbfs + ', 불량 < ' + t.rms_fail_dbfs],
+        ['clipping', '소리 찢어짐 (클리핑)', '|샘플| ≥ ' + t.clip_abs + ' 가 하나라도 있으면 불량'],
+        ['volume', '소리가 작음 (무음/저볼륨)', 'RMS dBFS — 경고 < ' + t.rms_warn_dbfs + ', 불량 < ' + t.rms_fail_dbfs],
         ['duration', '길이', t.min_sec + '–' + t.max_sec + '초 밖이면 불량'],
         ['padding', '앞뒤 침묵', '경고 > ' + t.pad_warn_ms + 'ms, 불량 > ' + t.pad_fail_ms + 'ms'],
-        ['snr', '추정 SNR', '경고 < ' + t.snr_warn_db + 'dB, 불량 < ' + t.snr_fail_db + 'dB'],
-        ['peak', '최대 음량', '피크 > ' + t.peak_warn_dbfs + ' dBFS 경고, > ' + t.peak_fail_dbfs + ' dBFS 불량 (목표 -12 ~ -6)'],
-        ['clarity', '선명도', '2~5kHz − 100~500Hz. 본인 기준 대비 -' + t.clarity_warn_db + 'dB 경고, -' + t.clarity_fail_db + 'dB 불량 (통과 녹음 ' + t.baseline_min_samples + '개부터)'],
-        ['active_rms', '말소리 음량 일관성', '본인 기준 대비 ±' + t.active_rms_warn_db + 'dB 경고, ±' + t.active_rms_fail_db + 'dB 불량 (기준 없으면 권장 ' + t.active_rms_recommend_low_dbfs + '~' + t.active_rms_recommend_high_dbfs + ' dBFS)'],
-        ['bandwidth', '녹음 대역폭', t.band_cutoff_hz + 'Hz 이상 고역 비율 — ' + t.band_warn_db + 'dB 미만 경고, ' + t.band_fail_db + 'dB 미만 불량 (3.4kHz 컷 감지)'],
-        ['dc_offset', 'DC 오프셋', '평균 샘플 ±' + t.dc_offset_warn + ' 초과 경고'],
+        ['snr', '잡음 대비 목소리 (추정 SNR)', '경고 < ' + t.snr_warn_db + 'dB, 불량 < ' + t.snr_fail_db + 'dB'],
+        ['peak', '순간 최대 음량', '피크 > ' + t.peak_warn_dbfs + ' dBFS 경고, > ' + t.peak_fail_dbfs + ' dBFS 불량 (목표 -12 ~ -6)'],
+        ['clarity', '목소리 선명도', '2~5kHz − 100~500Hz. 본인 기준 대비 -' + t.clarity_warn_db + 'dB 경고, -' + t.clarity_fail_db + 'dB 불량 (통과 녹음 ' + t.baseline_min_samples + '개부터)'],
+        ['active_rms', '목소리 크기 일관성', '본인 기준 대비 ±' + t.active_rms_warn_db + 'dB 경고, ±' + t.active_rms_fail_db + 'dB 불량 (기준 없으면 권장 ' + t.active_rms_recommend_low_dbfs + '~' + t.active_rms_recommend_high_dbfs + ' dBFS)'],
+        ['bandwidth', '고음 대역 (먹먹함)', t.band_cutoff_hz + 'Hz 이상 고역 비율 — ' + t.band_warn_db + 'dB 미만 경고, ' + t.band_fail_db + 'dB 미만 불량 (3.4kHz 컷 감지)'],
+        ['dc_offset', '한쪽 쏠림 (DC 오프셋)', '평균 샘플 ±' + t.dc_offset_warn + ' 초과 경고'],
         ['internal_silence', '과도한 내부 침묵', '활성 구간 사이 빈 구간 ' + t.internal_silence_warn_ms + 'ms 초과 경고']
       ];
       const box = $('qualitySpec');
       box.replaceChildren();
+      box.appendChild(make('p', { className: 'hint', text: '항목 이름에 마우스를 올리거나 키보드로 초점을 맞추면 쉬운 설명과 고치는 법이 보여요.' }));
       const chips = make('div', { className: 'q-chips' });
       items.forEach(function (item) {
-        chips.appendChild(make('span', { className: 'q-chip', dataset: { quality: item[0] }, text: item[1] }));
+        const chip = make('button', { type: 'button', className: 'q-chip', dataset: { quality: item[0] }, text: QUALITY_GUIDE[item[0]].name });
+        qualityTips.decorate(chip, item[0], '', '');
+        chips.appendChild(chip);
       });
       box.appendChild(chips);
       const dl = make('dl', { className: 'kv', style: 'margin-top:8px' });
       items.forEach(function (item) {
-        dl.appendChild(make('dt', { text: item[1] }));
+        dl.appendChild(qualityTips.decorate(make('dt', { tabindex: '0', text: item[1] }), item[0], '', ''));
         dl.appendChild(make('dd', { text: item[2] }));
       });
       box.appendChild(dl);
@@ -163,73 +329,258 @@
       $('qcMissing').className = missing.length ? 'hint' : 'hint good';
     }
 
+    let takesData = null;
+    let takesFilter = 'failed'; // 실패 중심이 기본. "전체 take 보기" 로 모두 본다
+    const promptCache = {};
+    let loadSeq = 0;
+
+    function promptText(kind, id) {
+      const map = promptCache[kind];
+      return map && map[id] ? map[id] : '';
+    }
+
     async function loadTakes() {
+      const seq = ++loadSeq;
+      const kind = takesKind;
       try {
-        const data = await studio.json('/api/dataset/takes?kind=' + encodeURIComponent(takesKind));
-        renderTakes(data);
+        const needPrompts = !promptCache[kind];
+        const results = await Promise.all([
+          studio.json('/api/dataset/takes?kind=' + encodeURIComponent(kind)),
+          needPrompts ? studio.json('/api/prompts/' + kind).catch(function () { return null; }) : Promise.resolve(null)
+        ]);
+        if (seq !== loadSeq) return;
+        if (results[1] && results[1].prompts) {
+          promptCache[kind] = {};
+          results[1].prompts.forEach(function (prompt) { promptCache[kind][prompt.prompt_id] = prompt.text || ''; });
+        }
+        renderTakes(results[0]);
       } catch (error) {
-        const body = tbody('takesTable');
-        body.replaceChildren(emptyRow(8, 'take 를 불러오지 못했다: ' + errorMessage(error)));
+        if (seq !== loadSeq) return;
+        takesData = null;
+        tbody('takesTable').replaceChildren(emptyRow(3, 'take 이력을 불러오지 못했어요: ' + errorMessage(error)));
+        $('takesSummary').textContent = 'take 이력을 불러오지 못했어요.';
       }
     }
 
-    function renderTakes(data) {
-      const body = tbody('takesTable');
-      body.replaceChildren();
-      const takes = data.takes || {};
-      const ids = Object.keys(takes).sort();
-      if (!ids.length) {
-        body.appendChild(emptyRow(8, '저장된 take 가 없습니다. /recorder/ 에서 녹음하면 여기에 쌓입니다.'));
-        $('takesStatus').textContent = '';
-        return;
+    function checkList(quality) {
+      return quality && Array.isArray(quality.checks) ? quality.checks : [];
+    }
+
+    function problemChecks(quality) {
+      const checks = checkList(quality);
+      const bad = checks.filter(function (check) { return check.status !== 'pass'; });
+      if (bad.length) return bad;
+      const reasons = quality && Array.isArray(quality.reasons)
+        ? quality.reasons.filter(function (reason) { return reason.status !== 'pass'; }) : [];
+      if (reasons.length) return reasons;
+      if (quality && quality.verdict && quality.verdict !== 'pass') {
+        return [{ id: 'file', label: '확인 불가', status: 'fail', detail: '품질 결과를 읽지 못했어요.' }];
       }
-      let count = 0;
-      ids.forEach(function (id) {
-        takes[id].forEach(function (item) {
-          count += 1;
-          const row = make('tr', { dataset: { prompt: id, take: String(item.take), kind: data.kind } });
-          row.appendChild(make('td', { className: 'mono', text: id }));
-          row.appendChild(make('td', { className: 'num', text: '#' + item.take }));
-          row.appendChild(make('td', { className: 'mono', text: item.filename || '—' }));
-          row.appendChild(make('td', { className: 'num', text: item.duration_sec !== null && item.duration_sec !== undefined ? Number(item.duration_sec).toFixed(2) + '초' : '—' }));
-          row.appendChild(make('td', { className: 'mono', text: item.created_at || '—' }));
-          const status = make('td');
-          status.appendChild(pill(item.adopted ? '★ 반영됨' : '미채택', item.adopted ? 'ok' : 'neutral'));
-          if (item.read_only) status.appendChild(make('span', { className: 'pill warn', style: 'margin-left:4px', text: '가져온 녹음' }));
-          row.appendChild(status);
-          const qCell = make('td');
-          const q = item.quality || { verdict: 'unknown', checks: [] };
-          const verdict = q.verdict === 'pass' ? ['통과', 'ok'] : q.verdict === 'warn' ? ['경고', 'warn'] : q.verdict === 'fail' ? ['불량', 'bad'] : ['알 수 없음', 'neutral'];
-          qCell.appendChild(pill(verdict[0], verdict[1]));
-          const chips = make('div', { className: 'q-chips', style: 'margin-top:4px' });
-          (q.checks || []).forEach(function (check) {
-            const mark = check.status === 'pass' ? '✓' : check.status === 'warn' ? '!' : '✕';
-            chips.appendChild(make('span', {
-              className: 'q-chip ' + check.status, title: check.detail || '',
-              dataset: { check: check.id }, text: (QUALITY_NAMES[check.id] || check.label || check.id) + ' ' + mark
-            }));
+      return [];
+    }
+
+    function needsAttention(quality) {
+      if (!quality) return true;
+      return quality.verdict !== 'pass' || problemChecks(quality).length > 0;
+    }
+
+    function verdictRank(quality) {
+      const bad = problemChecks(quality);
+      if (bad.some(function (check) { return check.status === 'fail'; })) return 0;
+      if (bad.length) return 1;
+      if (quality && quality.verdict !== 'pass') return 2;
+      return 3;
+    }
+
+    function entriesOf(data) {
+      if (!data) return [];
+      const kind = data.kind || takesKind;
+      const list = [];
+      const takes = data.takes || {};
+      Object.keys(takes).sort().forEach(function (id) {
+        (takes[id] || []).forEach(function (item) {
+          list.push({
+            kind: kind, promptId: id, take: item.take, text: promptText(kind, id),
+            item: item, quality: item.quality || { verdict: 'unknown', checks: [] }, readOnly: !!item.read_only
           });
-          qCell.appendChild(chips);
-          row.appendChild(qCell);
-          const actions = make('td');
-          if (item.read_only) {
-            actions.appendChild(make('span', { className: 'muted', text: '읽기 전용' }));
-          } else {
-            if (!item.adopted) {
-              const adopt = make('button', { type: 'button', dataset: { action: 'adopt' }, text: '반영' });
-              adopt.addEventListener('click', function () { adoptTake(data.kind, id, item.take, adopt); });
-              actions.appendChild(adopt);
-            }
-            const play = make('button', { type: 'button', dataset: { action: 'play' }, text: '듣기', style: 'margin-left:4px' });
-            play.addEventListener('click', function () { playTake(data.kind, id, item.take); });
-            actions.appendChild(play);
-          }
-          row.appendChild(actions);
-          body.appendChild(row);
         });
       });
-      $('takesStatus').textContent = count + '개 take · ' + (data.kind === 'train' ? '학습 문장' : '평가 문장');
+      return list;
+    }
+
+    function stateOfEntries(list) {
+      const adoptedPass = {};
+      list.forEach(function (entry) {
+        if (entry.item.adopted && !needsAttention(entry.quality)) adoptedPass[entry.promptId] = entry.take;
+      });
+      return list.map(function (entry) {
+        if (!needsAttention(entry.quality)) return { entry: entry, state: 'pass' };
+        const fixed = adoptedPass[entry.promptId];
+        if (fixed !== undefined && fixed !== entry.take) return { entry: entry, state: 'resolved', adoptedTake: fixed };
+        return { entry: entry, state: 'active' };
+      });
+    }
+
+    function durationText(value) {
+      return value !== null && value !== undefined && !Number.isNaN(Number(value)) ? Number(value).toFixed(2) + '초' : '길이 모름';
+    }
+
+    function passSummary(quality, problemCount) {
+      const passed = checkList(quality).filter(function (check) { return check.status === 'pass'; })
+        .map(function (check) { return qualityTips.nameOf(check.id, check.label); });
+      const rest = Math.max(0, (checkList(quality).length || 11) - problemCount);
+      const text = '✓ 나머지 ' + rest + '항목 통과';
+      const node = make('span', { className: 'q-pass-summary', tabindex: '0', text: text });
+      if (passed.length) {
+        node.setAttribute('data-quality-tip', '__summary__');
+        node.setAttribute('data-tip-title', '통과한 항목 ' + passed.length + '개');
+        node.setAttribute('data-tip-detail', passed.join(' · '));
+        node.setAttribute('aria-describedby', 'qualityTooltip');
+      }
+      node.setAttribute('aria-label', text + (passed.length ? ': ' + passed.join(', ') : ''));
+      return node;
+    }
+
+    function takeRow(entry, stateItem) {
+      const item = entry.item;
+      const quality = entry.quality;
+      const problems = problemChecks(quality);
+      const verdict = quality.verdict || 'unknown';
+      const kindOfRow = stateItem && stateItem.state ? stateItem.state : (verdict === 'pass' && !problems.length ? 'pass' : 'active');
+      const adoptedTake = stateItem && stateItem.adoptedTake !== undefined ? stateItem.adoptedTake : '';
+      const row = make('tr', {
+        className: 'take-row ' + (kindOfRow === 'active' ? 'problem' : kindOfRow),
+        dataset: { prompt: entry.promptId, take: String(entry.take), kind: entry.kind, verdict: verdict, state: kindOfRow }
+      });
+      const main = make('td', { className: 'take-main' });
+      main.appendChild(make('div', { className: 'take-line' }, [
+        make('span', { className: 'take-pid', text: entry.promptId }),
+        make('span', { className: 'take-text', text: entry.text || '문장 미리보기를 불러오지 못했어요', title: entry.text || '' })
+      ]));
+      const labels = make('div', { className: 'take-labels' });
+      if (problems.length) {
+        problems.forEach(function (check) { labels.appendChild(qualityTips.badge(check)); });
+        if (kindOfRow === 'resolved') {
+          labels.appendChild(make('span', { className: 'resolved-note', text: '해결됨 · 지금 반영된 take #' + adoptedTake + '가 통과했어요' }));
+        }
+        if (checkList(quality).length > problems.length) labels.appendChild(passSummary(quality, problems.length));
+      } else if (verdict === 'pass') {
+        labels.appendChild(make('span', { className: 'pill ok', text: '✓ 11항목 모두 통과' }));
+      } else {
+        labels.appendChild(make('span', { className: 'pill neutral', text: '판정 정보 없음' }));
+      }
+      main.appendChild(labels);
+      row.appendChild(main);
+
+      const meta = make('td', { className: 'take-meta-cell' });
+      meta.appendChild(make('div', { className: 'take-no', text: '#' + entry.take }));
+      meta.appendChild(make('div', { className: 'take-dur', text: durationText(item.duration_sec) }));
+      const adopt = make('div', { className: 'take-adopt' });
+      adopt.appendChild(pill(item.adopted ? '반영됨' : '미채택', item.adopted ? 'ok' : 'neutral'));
+      if (entry.readOnly) adopt.appendChild(make('span', { className: 'muted small-note', style: 'margin-left:4px', text: '가져온 녹음' }));
+      meta.appendChild(adopt);
+      row.appendChild(meta);
+
+      const actions = make('td', { className: 'take-actions' });
+      if (entry.readOnly) {
+        actions.appendChild(make('span', { className: 'muted small-note', text: '읽기 전용' }));
+      } else {
+        const rerecord = make('button', { type: 'button', className: 'rerecord-btn', dataset: { action: 'rerecord' }, text: '재녹음' });
+        rerecord.title = '이 탭을 떠나지 않고 오른쪽 패널에서 다시 녹음해요';
+        rerecord.addEventListener('click', function () { openRerecord(entry); });
+        actions.appendChild(rerecord);
+        const play = make('button', { type: 'button', className: 'ghost', dataset: { action: 'play' }, text: '듣기' });
+        play.addEventListener('click', function () { playTake(entry.kind, entry.promptId, entry.take); });
+        actions.appendChild(play);
+        if (!item.adopted) {
+          const adoptButton = make('button', { type: 'button', className: 'ghost', dataset: { action: 'adopt' }, text: '반영' });
+          adoptButton.addEventListener('click', function () { adoptTake(entry.kind, entry.promptId, entry.take, adoptButton); });
+          actions.appendChild(adoptButton);
+        }
+      }
+      row.appendChild(actions);
+      return row;
+    }
+
+    function renderTakes(data) {
+      takesData = data;
+      const body = tbody('takesTable');
+      body.replaceChildren();
+      const all = entriesOf(data);
+      const states = stateOfEntries(all);
+      const order = { active: 0, resolved: 1, pass: 2 };
+      states.sort(function (a, b) {
+        return order[a.state] - order[b.state] ||
+          verdictRank(a.entry.quality) - verdictRank(b.entry.quality) ||
+          a.entry.promptId.localeCompare(b.entry.promptId) || (Number(a.entry.take) - Number(b.entry.take));
+      });
+      const active = states.filter(function (item) { return item.state === 'active'; });
+      const passCount = states.filter(function (item) { return item.state === 'pass'; }).length;
+      const resolvedCount = states.filter(function (item) { return item.state === 'resolved'; }).length;
+      const summary = $('takesSummary');
+      summary.replaceChildren();
+      summary.appendChild(document.createTextNode('손볼 take '));
+      summary.appendChild(make('strong', { className: active.length ? 'bad' : '', text: String(active.length) }));
+      summary.appendChild(document.createTextNode('개 · 통과 ' + passCount + '개 · 전체 ' + all.length + '개 take' + (resolvedCount ? ' · 해결됨 ' + resolvedCount + '개' : '')));
+      const failedButton = $('takesFilterFailed');
+      const allButton = $('takesFilterAll');
+      if (failedButton) { failedButton.textContent = '실패만 (' + active.length + ')'; failedButton.setAttribute('aria-pressed', takesFilter === 'failed' ? 'true' : 'false'); }
+      if (allButton) { allButton.textContent = '전체 take 보기 (' + all.length + ')'; allButton.setAttribute('aria-pressed', takesFilter === 'all' ? 'true' : 'false'); }
+      const kindName = data.kind === 'eval' ? '평가 문장' : '학습 문장';
+      $('takesStatus').textContent = all.length + '개 take · ' + kindName + (takesFilter === 'failed' ? ' · 통과하지 못한 항목만' : ' · 전체');
       $('takesStatus').className = 'hint';
+      if (!all.length) {
+        body.appendChild(emptyRow(3, '저장된 take가 없어요. 문장을 녹음하면 여기에 쌓여요.'));
+        return;
+      }
+      const visible = takesFilter === 'failed' ? active : states;
+      if (!visible.length) {
+        body.appendChild(make('tr', null, make('td', { colspan: 3, className: 'takes-empty' }, [
+          make('strong', { text: '통과하지 못한 take가 없어요' }),
+          '모든 take가 11항목 품질 기준을 통과했어요. “전체 take 보기”에서 모두 볼 수 있어요.'
+        ])));
+        return;
+      }
+      visible.forEach(function (item) { body.appendChild(takeRow(item.entry, item)); });
+    }
+
+    function setFilter(filter) {
+      takesFilter = filter === 'all' ? 'all' : 'failed';
+      if (takesData) renderTakes(takesData);
+    }
+
+    function problemEntries() {
+      return stateOfEntries(entriesOf(takesData))
+        .filter(function (item) { return item.state === 'active' && !item.entry.readOnly; })
+        .map(function (item) { return item.entry; });
+    }
+
+    function nextProblem(current) {
+      const list = problemEntries();
+      if (!list.length) return null;
+      const here = list.findIndex(function (entry) { return entry.promptId === current.promptId && Number(entry.take) === Number(current.take); });
+      for (let step = 1; step <= list.length; step += 1) {
+        const candidate = list[((here < 0 ? 0 : here) + step) % list.length];
+        if (candidate.promptId !== current.promptId) {
+          return { kind: candidate.kind, promptId: candidate.promptId, take: candidate.take, text: candidate.text, quality: candidate.quality };
+        }
+      }
+      return null;
+    }
+
+    function openRerecord(entry) {
+      if (typeof datasetRecorder !== 'undefined' && datasetRecorder && typeof datasetRecorder.open === 'function') {
+        datasetRecorder.open({
+          kind: entry.kind, promptId: entry.promptId, take: entry.take, text: entry.text, quality: entry.quality,
+          getNext: nextProblem,
+          onSaved: async function () {
+            await Promise.allSettled([loadTakes(), loadProgress(), loadBundle()]);
+          }
+        });
+        return;
+      }
+      // dataset-recorder.js 가 없을 때만 쓰는 안전망. 평소에는 페이지를 떠나지 않는다.
+      location.href = '/recorder/?set=' + encodeURIComponent(entry.kind);
     }
 
     async function adoptTake(kind, id, take, button) {
@@ -237,10 +588,10 @@
       try {
         await postJson('/api/recordings/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id) + '/adopt/' + take);
         await Promise.allSettled([loadTakes(), loadProgress(), loadBundle()]);
-        $('takesStatus').textContent = id + ' take #' + take + ' 를 반영했습니다.';
+        $('takesStatus').textContent = id + ' take #' + take + ' 를 반영했어요.';
         $('takesStatus').className = 'hint good';
       } catch (error) {
-        $('takesStatus').textContent = '반영하지 못했다: ' + errorMessage(error);
+        $('takesStatus').textContent = '반영하지 못했어요: ' + errorMessage(error);
         $('takesStatus').className = 'hint bad';
         button.disabled = false;
       }
@@ -258,7 +609,7 @@
         player.hidden = false;
         player.play().catch(function () {});
       } catch (error) {
-        $('takesStatus').textContent = '소리를 불러오지 못했다: ' + errorMessage(error);
+        $('takesStatus').textContent = '소리를 불러오지 못했어요: ' + errorMessage(error);
         $('takesStatus').className = 'hint bad';
       }
     }
@@ -440,6 +791,7 @@
 
     function setKind(kind) {
       takesKind = kind === 'eval' ? 'eval' : 'train';
+      takesData = null;
       loadTakes();
     }
 
@@ -447,6 +799,8 @@
       if ($('datasetRefreshBtn')) $('datasetRefreshBtn').addEventListener('click', function () { refreshAll(); });
       if ($('takesKind')) $('takesKind').addEventListener('change', function (event) { setKind(event.target.value); });
       if ($('takesRefreshBtn')) $('takesRefreshBtn').addEventListener('click', function () { loadTakes(); });
+      if ($('takesFilterFailed')) $('takesFilterFailed').addEventListener('click', function () { setFilter('failed'); });
+      if ($('takesFilterAll')) $('takesFilterAll').addEventListener('click', function () { setFilter('all'); });
       if ($('bundleRefreshBtn')) $('bundleRefreshBtn').addEventListener('click', function () { validateBundle(); });
       if ($('importRecordingsInput')) $('importRecordingsInput').addEventListener('change', function (event) {
         const file = event.target.files && event.target.files[0];
@@ -1491,6 +1845,7 @@
   // 우선순위: URL 질의(?tab=) > 저장값 > 기본값(engine)
   const initial = (window.uiState && uiState.tab()) || 'engine';
   datasetApi.wire();
+  qualityTips.wire();
   trainingApi.wire();
   evalApi.wire();
   showTab(TABS.indexOf(initial) >= 0 ? initial : 'engine', false);

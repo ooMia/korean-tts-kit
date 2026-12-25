@@ -83,7 +83,7 @@ function browser(search, respond) {
   };
   context.window = context;
   vm.createContext(context);
-  for (const name of ['session.js', 'ui-state.js', 'run-checkpoints.js', 'workbench.js']) {
+  for (const name of ['session.js', 'ui-state.js', 'run-checkpoints.js', 'dataset-recorder.js', 'workbench.js']) {
     vm.runInContext(fs.readFileSync(path.join(STUDIO, name), 'utf8'), context, { filename: name });
   }
   return { $: document.getElementById, calls: calls, context: context, posts: function () { return calls.filter(function (c) { return c.method === 'POST'; }); } };
