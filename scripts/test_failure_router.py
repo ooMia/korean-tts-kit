@@ -14,12 +14,20 @@ import failure_codes
 import failure_router
 import gate_check
 import registry
+import quality_gate_cli
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from fakes import make_wav, write
 from fixtures import ReadyTest
-from generate_bad_examples import synth_voice, write_mono16_wav
+from generate_bad_examples import synth_lowpass_34k, synth_voice, write_mono16_wav
 
 SILENT = {"s03", "s04", "q01", "q05", "e03", "e04", "l02", "l04"}
+
+
+def write_voice_base(folder: Path, sentences: list[str], *, rate: int = 16000, duration: float = 1.0) -> None:
+    """기준(base) WAV 를 넓은 대역의 정상 합성음으로 채운다 — P0 의 고역 비율 검사를 통과한다."""
+    voice = synth_voice(rate, duration)
+    for pid in sentences:
+        write_mono16_wav(folder / "base" / f"{pid}.wav", voice, rate)
 
 
 class RouterTest(ReadyTest):
@@ -179,14 +187,26 @@ class GateV2Tests(RouterTest):
 
 
 class ProbeTests(RouterTest):
-    def test_p0_saved_wav_reads_base_wavs_without_a_gpu(self) -> None:
+    def test_p0_saved_wav_four_states_without_a_gpu(self) -> None:
         folder, gate = self.run_silent_gate()
         rel = gate["folder"]
         sentences = gate["failure_codes"][0]["scope"]["sentences"]
+        # 가짜 엔진의 200Hz 기준음은 고역이 비어 있다 → base_muffled (대역폭 불량 기준 < -42 dB)
+        muffled = failure_router.probe_p0_saved_wav(self.project, "base", rel, sentences)
+        self.assertEqual(muffled["result"], "base_muffled")
+        self.assertEqual(muffled["thresholds"]["muffled_below_db"], quality_gate_cli.BAND_FAIL_DB)
+        muffled_ratios = [item["high_ratio_db"] for item in muffled["measured"].values()
+                          if item["high_ratio_db"] is not None]
+        self.assertTrue(muffled_ratios)
+        self.assertTrue(all(ratio < quality_gate_cli.BAND_FAIL_DB for ratio in muffled_ratios))
+        # 고역이 살아 있는 정상 합성음으로 바꾸면 base_normal
+        write_voice_base(folder, sentences)
         normal = failure_router.probe_p0_saved_wav(self.project, "base", rel, sentences)
         self.assertEqual(normal["result"], "base_normal")
         self.assertEqual(set(normal["measured"]), set(sentences))
         self.assertTrue(all(item["rms_dbfs"] > -40 for item in normal["measured"].values()))
+        self.assertTrue(all(item["high_ratio_db"] is not None and item["high_ratio_db"] > quality_gate_cli.BAND_FAIL_DB
+                            for item in normal["measured"].values()))
         # 기준 WAV 하나가 무음이면 base_silent (경계 −45 dBFS)
         (folder / "base" / "s03.wav").write_bytes(make_wav("", 0, 1.0, level=0.0))
         quiet = failure_router.probe_p0_saved_wav(self.project, "base", rel, sentences)
@@ -240,6 +260,7 @@ class ProbeTests(RouterTest):
 class RoutingTests(RouterTest):
     def test_silent_routing_runs_p0_automatically_and_builds_links(self) -> None:
         folder, gate = self.run_silent_gate()
+        write_voice_base(folder, gate["failure_codes"][0]["scope"]["sentences"])
         routing = self.routing("cand")
         self.assertEqual((routing["status"], routing["source_kind"]), ("routed", "v2"))
         self.assertEqual(routing["gate_baseline"], "base")
@@ -288,6 +309,33 @@ class RoutingTests(RouterTest):
         self.assertEqual(routing["effective"]["target_node"], "N1_REF")
         self.assertEqual(routing["effective"]["fallback_node"], "N0_ENGINE")
         self.assertEqual(routing["links"][0]["tab"], "dataset")
+
+    def test_base_muffled_branch_routes_to_reference_instead_of_retrain(self) -> None:
+        folder, gate = self.run_silent_gate()
+        sentences = gate["failure_codes"][0]["scope"]["sentences"]
+        # 3.4kHz 저역통과로 고역이 비어 있는 먹먹한 기준음
+        muffled = synth_lowpass_34k(16000, 1.0)
+        for pid in sentences:
+            write_mono16_wav(folder / "base" / f"{pid}.wav", muffled, 16000)
+        routing = self.routing("cand")
+        self.assertEqual(routing["probe"]["id"], "P0_SAVED_WAV")
+        self.assertEqual(routing["probe"]["result"], "base_muffled")
+        self.assertEqual(routing["effective"]["branch"], "base_muffled")
+        # 재학습(N3_CKPT/N3_TRAIN)이 아니라 참조 교체(N1_REF), 안 되면 마이크·방(N0_MIC)
+        self.assertEqual(routing["effective"]["target_node"], "N1_REF")
+        self.assertEqual(routing["effective"]["fallback_node"], "N0_MIC")
+        self.assertEqual(routing["effective"]["route_params"]["probe_id"], "P4_BASE_NEWREF")
+        self.assertIn("base_muffled", routing["headline"])
+        self.assertIn("먹먹", routing["headline"])
+        self.assertEqual((routing["links"][0]["tab"], routing["links"][0]["node"]), ("dataset", "N1_REF"))
+        self.assertIn("참조 음성 교체", routing["links"][0]["label"])
+        self.assertTrue(any(link["tab"] == "engine" and link["node"] == "N0_MIC" for link in routing["links"]))
+        self.assertFalse(any(link["tab"] == "training" for link in routing["links"]))
+        route = next(event for event in failure_router.read_routing_log(self.project) if event["event"] == "route")
+        self.assertEqual(route["effective_target_node"], "N1_REF")
+        self.assertEqual(route["probe"]["result"], "base_muffled")
+        # CLIPPING 게이트도 먹먹한 기준음이면 같은 참조 교체 분기로 간다
+        self.assertEqual(failure_router._branch_token("CLIPPING", {"result": "base_muffled"}), "base_muffled")
 
     def test_requested_baseline_mismatch_keeps_gate_baseline(self) -> None:
         self.run_silent_gate()

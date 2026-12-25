@@ -1121,8 +1121,10 @@ class WorkbenchPhase2Tests(StudioTest):
         (folder / "gate.json").write_text(json.dumps(gate, ensure_ascii=False), encoding="utf-8")
         if write_base:
             (folder / "base").mkdir(exist_ok=True)
+            voice = synth_voice(16000, 1.0)
             for pid in self.SILENT:
-                (folder / "base" / f"{pid}.wav").write_bytes(make_wav("기준 문장입니다", seconds=1.0))
+                # 고역이 살아 있는 정상 기준음(P0 base_normal) — 200Hz 가짜 신호는 base_muffled 로 판정된다
+                write_mono16_wav(folder / "base" / f"{pid}.wav", voice, 16000)
         summary = {key: value for key, value in gate.items() if key != "takes"}
         return gate, summary
 

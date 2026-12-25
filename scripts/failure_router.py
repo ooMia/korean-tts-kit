@@ -24,7 +24,7 @@ import engine
 import failure_codes
 import gate_check
 import gate_migrate
-from quality_gate_cli import analyze_wav
+from quality_gate_cli import BAND_FAIL_DB, analyze_wav
 from registry import InputError, Project
 
 ROUTING_LOG = ("studio", "routing_log.jsonl")
@@ -32,6 +32,16 @@ ROUTING_HOLD = ("studio", "routing_hold.json")
 LOG_LIMIT = 500
 P0_SILENT_BELOW_DBFS = -45.0
 P0_NORMAL_AT_DBFS = -40.0
+# quality_gate_cli 대역폭 검사의 고역(3.4kHz 이상) 비율 불량 기준(-42 dB)을 그대로 쓴다.
+# 기준(base) WAV 의 고역 비율이 이 아래면 먹먹한 기준음(base_muffled)으로 분기한다.
+P0_MUFFLED_BELOW_DB = BAND_FAIL_DB
+# failure_codes 표의 P0 분기는 base_normal/silent/missing 만 있다 — base_muffled 는
+# 재학습(N3_TRAIN) 대신 참조 교체(N1_REF, 안 되면 마이크·방 N0_MIC)로 보낸다.
+_P0_MUFFLED_BRANCH = {
+    "target_node": failure_codes.N1_REF,
+    "fallback_node": failure_codes.N0_MIC,
+    "route_params": {"probe_id": "P4_BASE_NEWREF", "next_action": "probe"},
+}
 
 _NODE_LINK_LABEL = {
     failure_codes.N0_ENGINE: "① Engine Console 보기",
@@ -238,7 +248,12 @@ def _inputs_sha(*parts: object) -> str:
 
 
 def probe_p0_saved_wav(project: Project, gate_baseline: str, gate_folder: str | None, sentences: list[str]) -> dict:
-    """저장된 기준(base) WAV 를 GPU 없이 측정한다: base_normal vs base_silent."""
+    """저장된 기준(base) WAV 를 GPU 없이 측정한다.
+
+    결과 4상태: base_normal / base_silent / base_muffled / base_missing.
+    RMS 만 보던 것에 quality_gate_cli 의 선명도(고역 비율, high_ratio_db) 불량 기준을 더해
+    기준음이 먹먹한 경우(base_muffled)를 가른다.
+    """
     measured: dict[str, dict] = {}
     missing: list[str] = []
     unreadable: list[dict] = []
@@ -250,17 +265,28 @@ def probe_p0_saved_wav(project: Project, gate_baseline: str, gate_folder: str | 
             continue
         try:
             seconds, loudness, clipped = engine.measure(path.read_bytes())
-        except engine.EngineError as exc:
+            report = analyze_wav(path)
+        except (engine.EngineError, OSError, ValueError) as exc:
             unreadable.append({"pid": pid, "error": str(exc)[:160]})
             continue
-        measured[pid] = {"rms_dbfs": round(loudness, 2), "audio_sec": round(seconds, 3), "clipped": clipped}
+        high_ratio = report.get("high_ratio_db")
+        measured[pid] = {
+            "rms_dbfs": round(loudness, 2),
+            "audio_sec": round(seconds, 3),
+            "clipped": clipped,
+            "high_ratio_db": round(high_ratio, 2) if isinstance(high_ratio, (int, float)) else None,
+        }
     values = [item["rms_dbfs"] for item in measured.values()]
+    ratios = [item["high_ratio_db"] for item in measured.values() if item["high_ratio_db"] is not None]
     if missing or unreadable:
         result = "base_missing"
     elif values and any(value < P0_SILENT_BELOW_DBFS for value in values):
         result = "base_silent"
     elif values and all(value >= P0_NORMAL_AT_DBFS for value in values):
-        result = "base_normal"
+        if ratios and any(ratio < P0_MUFFLED_BELOW_DB for ratio in ratios):
+            result = "base_muffled"
+        else:
+            result = "base_normal"
     elif values:
         result = "base_silent"  # −45~−40 경계 구간은 정상으로 단정하지 않는다
     else:
@@ -274,7 +300,8 @@ def probe_p0_saved_wav(project: Project, gate_baseline: str, gate_folder: str | 
         "measured": measured,
         "missing": missing + [item["pid"] for item in unreadable],
         "unreadable": unreadable,
-        "thresholds": {"silent_below_dbfs": P0_SILENT_BELOW_DBFS, "normal_at_dbfs": P0_NORMAL_AT_DBFS},
+        "thresholds": {"silent_below_dbfs": P0_SILENT_BELOW_DBFS, "normal_at_dbfs": P0_NORMAL_AT_DBFS,
+                       "muffled_below_db": P0_MUFFLED_BELOW_DB},
         "cost": {"gpu": False, "est_sec": 1, "human": False},
     }
 
@@ -433,7 +460,10 @@ def build_links(model_id: str, primary: dict | None, effective_primary: dict | N
                           "href": f"/workbench/?tab=eval&model={urllib.parse.quote(model_id)}&from=eval&code={urllib.parse.quote(code)}"})
             seen.add(("eval", code, node))
         elif tab:
-            add(tab, node, _NODE_LINK_LABEL.get(node, f"{failure_codes.node_label(node)} 보기"), code, sentences,
+            label = _NODE_LINK_LABEL.get(node, f"{failure_codes.node_label(node)} 보기")
+            if probe and probe.get("result") == "base_muffled" and node == failure_codes.N1_REF:
+                label = "② 참조 음성 교체·QC 보기"
+            add(tab, node, label, code, sentences,
                 effective.get("route_params", {}).get("probe_id") or (probe or {}).get("id"))
         # 다른 노드의 보조 링크
         if code in ("SILENT_OUTPUT", "CLIPPING") and node in (failure_codes.N3_TRAIN, failure_codes.N3_CKPT):
@@ -442,6 +472,9 @@ def build_links(model_id: str, primary: dict | None, effective_primary: dict | N
             first = sentences[0] if sentences else "s03"
             add("engine", failure_codes.N0_ENGINE,
                 f"① base로 {first} 재현 (GPU ~10초)", code, sentences, "P1_BASE_REPRO")
+        if probe and probe.get("id") == "P0_SAVED_WAV" and probe.get("result") == "base_muffled":
+            add("engine", failure_codes.N0_MIC,
+                "① Engine Console / 녹음기 보기 (마이크 거리·게인 확인)", code, sentences, None)
         if code == "REF_STALE":
             add("dataset", failure_codes.N1_REF, "② 참조 음성 QC 보기", code, sentences, "P3_REF_QC")
             links.append({"tab": "eval", "node": failure_codes.N4_EVAL, "label": "④ 자동 평가 다시",
@@ -480,6 +513,7 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
             verdict = {
                 "base_normal": "기준 같은 문장 정상 → 후보 특이적 무음",
                 "base_silent": "기준도 무음 → 참조·엔진 확인",
+                "base_muffled": "기준도 먹먹함(고역 부족) → 참조 교체(N1_REF)·마이크 확인(N0_MIC), 재학습 불필요",
                 "base_missing": "기준 WAV 없음 → 기준 합성 기록 손상",
             }.get(probe.get("result"), probe.get("result"))
             parts.append(f"P0 기준({base}) {probe.get('result')}: {verdict}")
@@ -489,7 +523,11 @@ def _headline(model_id: str, primary: dict | None, effective: dict | None, gate:
         evidence = primary.get("evidence") or {}
         parts.append(f"클리핑 {len(sentences)}문장 ({', '.join(sentences)})")
         if probe:
-            parts.append(f"P0 기준 {probe.get('result')}")
+            verdict = {
+                "base_normal": "기준은 정상 → 후보 특이적 클리핑",
+                "base_muffled": "기준도 먹먹함(고역 부족) → 참조 교체(N1_REF)·마이크 확인(N0_MIC)",
+            }.get(probe.get("result"))
+            parts.append(f"P0 기준 {probe.get('result')}" + (f": {verdict}" if verdict else ""))
     elif code == "REF_STALE":
         parts.append(reference.get("message") or "참조 음성이 게이트 때와 다르다. 재평가 필요.")
     elif code == "CER_REGRESSION":
@@ -545,10 +583,25 @@ def _branch_token(code: str, probe: dict | None) -> str | None:
         return None
     result = probe.get("result")
     if code == "SILENT_OUTPUT":
-        return {"base_normal": "base_normal", "base_silent": "base_silent_or_missing", "base_missing": "base_missing"}.get(result)
+        return {"base_normal": "base_normal", "base_muffled": "base_muffled",
+                "base_silent": "base_silent_or_missing", "base_missing": "base_missing"}.get(result)
     if code == "CLIPPING":
+        if result == "base_muffled":
+            return "base_muffled"
         return "base_normal" if result == "base_normal" else "base_clipped_or_missing"
     return result
+
+
+def _apply_muffled_branch(effective_primary: dict, branch_token: str | None) -> None:
+    """P0 base_muffled 분기 — failure_codes 표에 없는 분기라 라우터가 N1_REF 참조 교체로 잇는다."""
+    if branch_token != "base_muffled":
+        return
+    effective_primary["target_node"] = _P0_MUFFLED_BRANCH["target_node"]
+    effective_primary["fallback_node"] = _P0_MUFFLED_BRANCH["fallback_node"]
+    params = dict(effective_primary.get("route_params") or {})
+    params.update(_P0_MUFFLED_BRANCH["route_params"])
+    effective_primary["route_params"] = params
+    effective_primary["effective_branch"] = "base_muffled"
 
 
 def routing_for_model(project: Project, model_id: str, *, requested_baseline: str | None = None,
@@ -693,6 +746,8 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
     # --- 프로브 결과로 유효 분기 결정 ---
     branch_token = _branch_token(primary.get("code"), probe) if primary else None
     effective_primary = failure_codes.with_effective_branch(primary, branch_token) if primary else None
+    if effective_primary is not None:
+        _apply_muffled_branch(effective_primary, branch_token)
     effective = None
     if effective_primary:
         target = effective_primary.get("target_node")
