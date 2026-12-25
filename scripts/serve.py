@@ -16,10 +16,10 @@ import os
 import secrets
 import sys
 
+import pretrained_models
 import registry  # pipeline/ 의 스크립트를 찾을 수 있게 하므로 먼저 부른다
 import prepare_prompts
 import tts_gateway
-from engine import PRETRAINED
 from registry import ROOT, InputError, Project, Rejected
 
 SENTENCES = ROOT / "research" / "data" / "zeroth_unique_sentences.tsv"
@@ -35,9 +35,21 @@ def ensure_base(project: Project) -> None:
     if base.exists():
         return
     print("사전학습 모델을 등록한다. 처음 한 번만 한다.", flush=True)
-    weights = (project.sovits_root / PRETRAINED / name for name in ("s1v3.ckpt", "v2Pro/s2Gv2ProPlus.pth"))
+    configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
     try:
-        registry.register(project, "base", *weights, config={"source": "GPT-SoVITS 사전학습 모델"})
+        profile_id = pretrained_models.resolve_profile_id(configured)
+    except pretrained_models.ProfileError as exc:
+        raise InputError(str(exc)) from exc
+    profile = pretrained_models.profile(profile_id)
+    paths = pretrained_models.resolved_paths(profile_id, project=project)
+    weights = (paths["gpt"], paths["sovits"])
+    try:
+        registry.register(project, "base", *weights, config={
+            "source": "GPT-SoVITS 사전학습 모델",
+            "model_profile": profile_id,
+            "mode": "zero-shot",
+            "architecture": profile["architecture"],
+        })
     except Rejected:
         if not base.exists():  # 동시에 다른 기동이 먼저 등록한 경우가 아니면 실패다
             raise

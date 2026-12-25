@@ -15,6 +15,7 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   POST /api/bundle/import-recordings          recordings.jsonl 본문 → 번들에 병합 (413/422/409)
   POST /api/bundle/import                     pipeline_bundle.json 본문 병합 (413/422/409)
   GET  /api/runs/config                       canary.json 학습 파라미터(읽기 전용, 경로·명령 제외)
+  GET  /api/models/profiles                   사전 학습 모델 프로필(v2ProPlus · v5-turbo · v5-dev)과 로컬 가중치 존재 상태
   GET  /api/runs                              data/runs/*/job.json 실행 이력
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
   GET  /api/runs/<id>/checkpoints             실행이 남긴 중간 체크포인트 쌍(파일·체크섬 확인 포함)
@@ -47,6 +48,7 @@ import gate_migrate
 import gpu_probes
 import intake
 import promote
+import pretrained_models
 import registry
 import studio_api
 from eval_tts import DEFAULT_SENTENCES, load_sentences
@@ -145,6 +147,7 @@ def answer(studio, method: str, path: str, query: str, headers, read):
          lambda: studio_api.Reply(bundle_import_recordings(studio, query, read(studio_api.MAX_JSON)))),
         ("POST", r"/api/bundle/import", lambda: studio_api.Reply(bundle_import(studio, read(studio_api.MAX_JSON)))),
         ("GET", r"/api/runs/config", lambda: studio_api.Reply(runs_config(studio))),
+        ("GET", r"/api/models/profiles", lambda: studio_api.Reply(model_profiles(studio))),
         ("GET", r"/api/runs", lambda: studio_api.Reply(runs(studio))),
         ("GET", r"/api/runs/([\w.-]+)", lambda run: studio_api.Reply(run_detail(studio, run))),
         ("GET", r"/api/runs/([\w.-]+)/checkpoints", lambda run: studio_api.Reply(run_checkpoints(studio, run))),
@@ -640,18 +643,51 @@ def bundle_import(studio, body: bytes) -> dict:
 # --- ③ Training & Experiments ----------------------------------------------------------------
 
 
+def model_profiles(studio) -> dict:
+    """사전 학습 모델 프로필 레지스트리와 로컬 가중치 상태(GPU 없이 파일 존재만 본다)."""
+    project = studio.project
+    root = pretrained_models.models_root(project=project)
+    profiles = []
+    for profile_id in pretrained_models.profile_ids():
+        item = pretrained_models.inspect_profile(profile_id, project=project)
+        item["zero_shot_plan"] = pretrained_models.command_plan(profile_id, "zero-shot", project=project)
+        item["finetune_plan"] = pretrained_models.command_plan(profile_id, "finetune", project=project)
+        profiles.append(item)
+    configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
+    try:
+        default_profile = pretrained_models.resolve_profile_id(configured)
+    except pretrained_models.ProfileError:
+        default_profile = pretrained_models.default_profile_id()
+    return {
+        "default": default_profile,
+        "registry_default": pretrained_models.default_profile_id(),
+        "env_var": pretrained_models.ENV_ROOT,
+        "pretrained_models_root": str(root),
+        "doc_root_windows": pretrained_models.DOC_ROOT_WINDOWS,
+        "v5_doc_dir_windows": pretrained_models.DOC_V5_DIR_WINDOWS,
+        "experimental_notice_ko": pretrained_models.EXPERIMENTAL_NOTICE_KO,
+        "modes": [{"id": mode, "label": pretrained_models.MODE_LABELS_KO[mode]} for mode in pretrained_models.MODES],
+        "profiles": profiles,
+    }
+
+
 def runs_config(studio) -> dict:
     """scripts/canary.json 의 학습·평가 파라미터를 읽기 전용으로 돌려준다. 로컬 경로·GPU 명령은 뺀다."""
     config = studio.project.config
     engine = config.get("engine", {}) if isinstance(config.get("engine"), dict) else {}
     gateway = config.get("gateway", {}) if isinstance(config.get("gateway"), dict) else {}
+    try:
+        configured_profile = pretrained_models.resolve_profile_id(engine.get("model_profile"))
+    except pretrained_models.ProfileError:
+        configured_profile = pretrained_models.default_profile_id()
     return {
         "read_only": True,
         "retrain": dict(config.get("retrain", {})),
         "intake": dict(config.get("intake", {})),
         "gate": dict(config.get("gate", {})),
         "approval": dict(config.get("approval", {})),
-        "engine": {key: engine.get(key) for key in ("version", "device", "is_half", "ports", "start_timeout_sec", "load_timeout_sec")},
+        "engine": {**{key: engine.get(key) for key in ("version", "device", "is_half", "ports", "start_timeout_sec", "load_timeout_sec")},
+                   "model_profile": configured_profile},
         "gateway": {
             key: gateway.get(key)
             for key in ("port", "sync_budget_sec", "canary_timeout_sec", "sync_max_chars", "job_max_chars", "max_requests", "max_consecutive_failures")
@@ -688,6 +724,8 @@ def _run_summary(project, folder: Path) -> dict | None:
         "id": folder.name,
         "model_id": model_id,
         "dataset_version": job.get("dataset_version"),
+        "model_profile": job.get("model_profile"),
+        "mode": job.get("mode"),
         "status": job.get("status") or "unknown",
         "started_at": job.get("started_at") or "",
         "error": job.get("error"),
@@ -932,7 +970,7 @@ def checkpoint_rewind(studio, run_id: str, pair_id: str) -> dict:
 def _gate_brief(record) -> dict | None:
     if not isinstance(record, dict):
         return None
-    return {key: record.get(key) for key in ("passed", "baseline", "at", "reasons", "cer", "rtf", "p95_sec", "folder")}
+    return {key: record.get(key) for key in ("passed", "baseline", "at", "reasons", "cer", "rtf", "p95_sec", "folder", "model_profile", "mode")}
 
 
 def _read_gate_file(project, record: dict) -> dict | None:
@@ -1014,11 +1052,17 @@ def model_gate(studio, model: str) -> dict:
             gate.update(file_gate)
             source = "gate.json"
     ready = _ready_state(project, model, state)
+    config = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+    profile_id, mode = pretrained_models.identity(config, manifest.get("dataset_version"))
     return {
         "model_id": manifest.get("model_id", model),
         "status": manifest.get("status"),
         "dataset_version": manifest.get("dataset_version"),
         "parent_model_id": manifest.get("parent_model_id"),
+        "model_profile": profile_id,
+        "mode": mode,
+        "architecture": config.get("architecture") or pretrained_models.profile(profile_id)["architecture"],
+        "finetune_maturity": config.get("finetune_maturity") or pretrained_models.profile(profile_id)["finetune_maturity"],
         "created_at": manifest.get("created_at"),
         "eval_summary": {"gate": _gate_brief(record), "listening": summary.get("listening")},
         "gate": gate,

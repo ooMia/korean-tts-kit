@@ -210,16 +210,21 @@ def make_sovits_root(root: Path, **failures: str) -> Path:
     call = "import sys; sys.path.insert(0, {!r}); import fakes; fakes.{}".format(str(SCRIPTS), "{}")
     for name in PREPARE:
         write(base / "prepare_datasets" / name, call.format("run_prepare(__file__)"))
-    for name in ("s1_train.py", "s2_train.py"):
+    for name in ("s1_train.py", "s2_train.py", "s2_train_v3_lora.py"):
         write(base / name, call.format("run_train(__file__)"))
     write(root / "api_v2.py", call.format("run_api()"))
     write(base / "configs/s1longer-v2.yaml", S1_TEMPLATE)
     write(base / "configs/s2v2ProPlus.json", json.dumps(S2_TEMPLATE))
+    write(base / "configs/s2.json", json.dumps(S2_TEMPLATE))
     models = base / "pretrained_models"
     write(models / "s1v3.ckpt", json.dumps({"voice": 100}))
     write(models / "v2Pro/s2Gv2ProPlus.pth", json.dumps({"voice": 100}))
     write(models / "v2Pro/s2Dv2ProPlus.pth", "D")
     write(models / "sv/pretrained_eres2netv2w24s4ep4.ckpt", "sv")
+    # v5 diffusion 사전 학습 모델(gsv-v5-pretrained): s2Gv5dev · s2Gv5turbo · vocoder.pth
+    write(models / "gsv-v5-pretrained/s2Gv5turbo.pth", json.dumps({"voice": 120}))
+    write(models / "gsv-v5-pretrained/s2Gv5dev.pth", json.dumps({"voice": 121}))
+    write(models / "gsv-v5-pretrained/vocoder.pth", "V")
     for name in ("chinese-roberta-wwm-ext-large", "chinese-hubert-base"):
         write(models / name / "config.json", "{}")
     write(root / "failures.json", json.dumps(failures))
@@ -274,10 +279,12 @@ def run_train(script: str) -> None:
                 text = json.dumps({"voice": 201, "mode": failure or "ok", "epoch": epoch})
                 write(Path(folder) / name.format(epoch=epoch, step=30 * epoch), text)
 
-    if Path(script).name == "s2_train.py":
+    if Path(script).name in ("s2_train.py", "s2_train_v3_lora.py"):
         config = json.loads(config_path.read_text(encoding="utf-8"))
         train = config["train"]
-        save(config["save_weight_dir"], config["name"] + "_e{epoch}_s{step}.pth", train["epochs"], train["save_every_epoch"])
+        lora = Path(script).name == "s2_train_v3_lora.py"
+        suffix = f"_l{train.get('lora_rank', 32)}" if lora else ""
+        save(config["save_weight_dir"], config["name"] + "_e{epoch}_s{step}" + suffix + ".pth", train["epochs"], train["save_every_epoch"])
     else:
         text = config_path.read_text(encoding="utf-8")
         value = lambda key: json.loads(re.search(rf"^\s*{key}: (.+)$", text, re.M)[1])  # noqa: E731

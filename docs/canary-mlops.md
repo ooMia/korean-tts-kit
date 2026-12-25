@@ -95,6 +95,41 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 - **GPU 메모리를 누가 쓰고 있다고 나오면** WebUI처럼 GPU를 쓰는 프로그램을 끈다. Windows가 평소에 쓰는 양이 원래 많으면 `gpu.max_idle_mib`(1500)를 올린다.
 - **받아쓰기 도구가 없다고 나오면** 컨테이너 안에서 `pip install faster-whisper` 를 실행한다. 받아쓰기 모델은 처음 평가할 때 한 번 내려받는다.
 
+## 2.1 사전 학습 모델 프로필 (v2ProPlus · v5-turbo · v5-dev)
+
+GPT-SoVITS 사전 학습 모델의 경로·버전·파일명은 `scripts/pretrained_models.py` 한 곳(프로필 레지스트리)에만 둔다. `engine.py` · `retrain_job.py` · `promote.py` · `gate_check.py` · `serve.py` · 워크벤치는 여기서 읽는다. **기본은 `v2ProPlus`** 라서 `--model-profile` 을 주지 않으면 기존 동작·경로·산출물이 그대로다.
+
+| 프로필 id | 버전 문자열 | 아키텍처 | SoVITS·vocoder | 추론 | 파인튜닝 |
+| --- | --- | --- | --- | --- | --- |
+| `v2ProPlus` (기본) | `v2ProPlus` | `vits` (32kHz) | `v2Pro/s2Gv2ProPlus.pth` (+ `s2Dv2ProPlus.pth`) | VITS 단일 패스 | 검증됨(`stable`) |
+| `v5-turbo` | `v5turbo` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5turbo.pth` + `vocoder.pth` | 4스텝 no-CFG DMD | **실험적(`experimental`)** |
+| `v5-dev` | `v5dev` | `diffusion` (CFM, 48kHz) | `gsv-v5-pretrained/s2Gv5dev.pth` + `vocoder.pth` | 32스텝 CFG | **실험적(`experimental`)** |
+
+- 공식 위키 [GPT-SoVITS-features(Latest-Including-v5)](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))(2026-10-07): **v5-turbo** 4스텝 no-CFG DMD 증류판은 실사용 고속 Zero-Shot 권장, **v5-dev** 32스텝 CFG는 연구·벤치마크용(일반 사용엔 느림). **v5 기반 소량 샘플 파인튜닝은 공식 미검증**이다 → UI·CLI·매니페스트·`job.json` 에 `실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요` 안내를 달고, 선택은 막지 않는다.
+- v5 도 GPT 가중치는 `s1v3.ckpt` 를 공용하고, `vocoder.pth` 가 필요하며 speaker verification(`sv/`)은 쓰지 않는다. v5 파인튜닝은 `GPT_SoVITS/s2_train_v3_lora.py`(LoRA, `retrain.lora_rank: 32`) + `GPT_SoVITS/configs/s2.json`, v2ProPlus 는 `s2_train.py` + `configs/s2v2ProPlus.json` 이다.
+- 로컬 파일(MIT): `gsv-v5-pretrained/` 아래 `s2Gv5dev.pth`·`s2Gv5turbo.pth`·`vocoder.pth` (합계 약 1.59GB).
+
+### 사전 학습 모델 폴더(root)
+
+기본값은 `<gpt_sovits_root>/GPT_SoVITS/pretrained_models` 다. Windows PC 에서 `gpt_sovits_root` 가 `F:\FDE\GPT-SOVITS` 라면 같은 폴더가 **`F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS`** (Windows 는 대소문자 무시)이고, v5 폴더는 `F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained` 다. 다른 곳에 두었으면 환경 변수 `PRETRAINED_MODELS_ROOT` 또는 `canary.json` 의 `pretrained_models_root` 로 바꾼다(환경 변수가 설정값보다 우선).
+
+```powershell
+# PC에서 gsv-v5-pretrained 폴더 확인
+powershell -NoProfile -Command "Get-ChildItem -Force 'F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained'"
+```
+
+```bash
+# 컨테이너 안(korean-tts-kit)에서 GPU 없이 프로필·로컬 가중치 진단 (없으면 종료 코드 1)
+python scripts/pretrained_models.py --check v5-turbo
+```
+
+### 선택과 기록
+
+- **Zero-Shot 추론**: 워크벤치 ③/④ → 모델 프로필·모드에서 프로필과 `Zero-Shot 추론`을 고르고 ③의 **Zero-Shot 모델 등록**을 누른다(또는 `python scripts/promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot`). 학습 없이 사전 학습 가중치를 `base-v5turbo`(`v5-dev` 는 `base-v5dev`, `v2ProPlus` 는 기존 `base`) 모델로 staging 등록하고, ④에서 자동 평가·승인·승격한다.
+- **소수 데이터셋 파인튜닝**: 모드에서 `소수 데이터셋 파인튜닝`을 고르고 ③의 **학습 시작**, 또는 `python scripts/retrain_job.py --dry-run --model-profile v5-turbo` 로 명령을 먼저 확인한 뒤 `--model-profile v5-turbo --pause-gateway` 로 실행한다. v5 를 고르면 "실험적" 배지가 뜬다(선택 차단 아님).
+- 매니페스트 `config`·`job.json`·`gate.json`·`models/events.jsonl` 에 `model_profile` 과 `mode`(`zero-shot` | `finetune`)가 additive 로 남는다. 기존 기록은 `config.model_profile` 이 없으면 기본 `v2ProPlus`, `mode` 는 `dataset_version` 유무로 정한다(학습한 모델이면 `finetune`, 아니면 `zero-shot`).
+- `GET /api/models/profiles` 는 프로필 목록과 함께 로컬 가중치 존재 여부(`zero_shot_ready` · `finetune_ready` · `missing_*`), 경로, 체크 명령, 실험적 안내, 명령 계획을 돌려준다. 누락이 있으면 워크벤치 카드에 누락 파일·경로·확인 명령이 보인다.
+
 ## 3. 주기적으로 다시 학습하기
 
 [녹음기](../recorder/README.md)가 내보낸 WAV와 `recordings.jsonl` 을 `data/inbox/<아무 이름>/` 에 함께 둔다. 밖에서 받은 의견도 같은 형식으로 넣는다. 소리가 없는 의견은 학습에 쓰지 않고 수집함에 남는다.

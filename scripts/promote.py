@@ -4,6 +4,7 @@
 사용 예:
   promote.py register base --gpt GPT_SoVITS/pretrained_models/s1v3.ckpt \\
              --sovits GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --prod    처음 한 번
+  promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot --prod   v5-turbo Zero-Shot(가중치 생략)
   promote.py canary <model_id> --weight 10       트래픽의 10% 를 새 모델로 (10 → 50 → 100 순서로만 올린다)
   promote.py approve <model_id> --results eval_results.json    eval-ui 에서 듣고 내보낸 결과로 승인한다
   promote.py promote <model_id>                  승인된 카나리를 prod 로 바꾼다
@@ -31,10 +32,11 @@ from pathlib import Path
 
 import edge
 import gate_check
+import pretrained_models
 import registry
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from gate_check import p95
-from registry import InputError, Project, Rejected
+from registry import InputError, Project, Rejected, Stop
 
 STEPS = (0, 10, 50, 100)
 FOLLOW_SEC = 10  # 롤백은 이 시간 안에 끝나야 한다
@@ -143,19 +145,76 @@ def require(project: Project, model_id: str, prod: str | None, *steps: str) -> N
 # --- 명령 ----------------------------------------------------------------------------------
 
 
+def _identity(project: Project, model_id: str) -> dict:
+    """매니페스트에 적힌 프로필·모드를 승격 기록(events)에도 함께 남긴다."""
+    try:
+        manifest = registry.load_manifest(project, model_id)
+    except Stop:
+        return {}
+    profile_id, mode = pretrained_models.identity(manifest.get("config"), manifest.get("dataset_version"))
+    return {"model_profile": profile_id, "mode": mode}
+
+
+def _register_settings(project: Project, args: argparse.Namespace) -> tuple[dict, Path, Path]:
+    """(매니페스트 config, gpt 경로, sovits 경로). --model-profile 이면 사전 학습 가중치를 쓴다."""
+    configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
+    try:
+        profile_id = pretrained_models.resolve_profile_id(args.model_profile if args.model_profile else configured)
+    except pretrained_models.ProfileError as exc:
+        raise InputError(str(exc)) from exc
+    profile = pretrained_models.profile(profile_id)
+    mode = args.mode or ("finetune" if args.dataset_version else "zero-shot")
+    if mode not in pretrained_models.MODES:
+        raise InputError(f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
+    if mode == "zero-shot" and not profile["supports_zero_shot"]:
+        raise InputError(f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
+    if mode == "finetune" and not profile["supports_finetune"]:
+        raise InputError(f"이 프로필은 파인튜닝을 지원하지 않는다: {profile_id}")
+    if args.gpt or args.sovits:
+        if not (args.gpt and args.sovits):
+            raise InputError("--gpt 와 --sovits 를 함께 주거나, 둘 다 생략하고 --model-profile 로 사전 학습 모델을 고른다.")
+        gpt, sovits = Path(args.gpt), Path(args.sovits)
+    else:
+        if not args.model_profile:
+            raise InputError("등록할 가중치가 필요하다. --gpt 와 --sovits 를 주거나 --model-profile 로 사전 학습 모델을 골라라.")
+        inspected = pretrained_models.inspect_profile(profile_id, project=project)
+        missing = inspected["missing_zero_shot"] if mode == "zero-shot" else inspected["missing_finetune"]
+        if missing:
+            raise InputError(
+                f"사전 학습 가중치가 없다({profile_id}, {mode}): {', '.join(missing)}\n"
+                f"  경로: {inspected['resolved_dir']}\n  확인: {inspected['check_command']}\n"
+                f"  Windows 기본 경로 예: {inspected['v5_doc_dir_windows'] if profile['pretrained_dir'] == 'gsv-v5-pretrained' else inspected['doc_root_windows']}"
+            )
+        paths = pretrained_models.resolved_paths(profile_id, project=project)
+        gpt, sovits = paths["gpt"], paths["sovits"]
+    config: dict = {
+        "source": [str(gpt), str(sovits)],
+        "model_profile": profile_id,
+        "mode": mode,
+        "architecture": profile["architecture"],
+    }
+    if mode == "finetune" and profile["finetune_maturity"] == "experimental":
+        config["finetune_maturity"] = "experimental"
+    return config, gpt, sovits
+
+
 def register(project: Project, args: argparse.Namespace) -> None:
     prod = registry.load_state(project)["prod"]
     if args.prod and prod:
         raise Rejected(f"prod 가 이미 있다({prod}). 다음 모델은 자동 평가와 카나리를 거친다.")
+    config, gpt, sovits = _register_settings(project, args)
     if args.dry_run:
-        return print(f"등록할 모델  {args.model_id} ({'prod' if args.prod else 'staging'})")
+        return print(
+            f"등록할 모델  {args.model_id} ({'prod' if args.prod else 'staging'})"
+            f" · 프로필 {config['model_profile']} · 모드 {config['mode']}"
+        )
     registry.register(
-        project, args.model_id, args.gpt, args.sovits, parent=args.parent, dataset_version=args.dataset_version,
-        config={"source": [str(args.gpt), str(args.sovits)]},
+        project, args.model_id, gpt, sovits, parent=args.parent, dataset_version=args.dataset_version,
+        config=config,
     )
     print(f"등록했다: {args.model_id}")
     if args.prod:
-        change(project, args, "bootstrapped", lambda state: {"prod": args.model_id})
+        change(project, args, "bootstrapped", lambda state: {"prod": args.model_id}, **_identity(project, args.model_id))
 
 
 def canary(project: Project, args: argparse.Namespace) -> None:
@@ -172,7 +231,7 @@ def canary(project: Project, args: argparse.Namespace) -> None:
         return {"canary": args.model_id, "canary_weight": args.weight}
 
     verify(project, update, "canary")
-    change(project, args, "canary", update)
+    change(project, args, "canary", update, **_identity(project, args.model_id))
 
 
 def force(project: Project, args: argparse.Namespace) -> None:
@@ -194,7 +253,7 @@ def promote(project: Project, args: argparse.Namespace) -> None:
         return {**registry.NOTHING_SERVED, "prod": args.model_id, "previous_prod": state["prod"]}
 
     verify(project, update, "prod", "previous_prod")  # 되돌아갈 모델도 멀쩡해야 한다
-    change(project, args, "promoted", update)
+    change(project, args, "promoted", update, **_identity(project, args.model_id))
 
 
 def rollback(project: Project, args: argparse.Namespace) -> None:
@@ -274,7 +333,7 @@ def approve(project: Project, args: argparse.Namespace) -> None:
         return
     result.update(at=registry.now(), results_sha256=registry.sha256(args.results))
     registry.record_evaluation(project, args.model_id, listening=result)
-    registry.log_event(project, "approved", model_id=args.model_id, baseline=prod)
+    registry.log_event(project, "approved", model_id=args.model_id, baseline=prod, **_identity(project, args.model_id))
     print(f"승인을 기록했다. 서비스는 그대로다. 다음: promote.py promote {args.model_id}")
 
 
@@ -341,8 +400,12 @@ def main(argv: list[str] | None = None) -> int:
 
     add = command(register, "가중치를 레지스트리에 등록한다")
     add.add_argument("model_id")
-    add.add_argument("--gpt", type=Path, required=True, help="GPT 가중치 (.ckpt)")
-    add.add_argument("--sovits", type=Path, required=True, help="SoVITS 가중치 (.pth)")
+    add.add_argument("--gpt", type=Path, help="GPT 가중치 (.ckpt). --model-profile 로 사전 학습 모델을 고르면 생략한다")
+    add.add_argument("--sovits", type=Path, help="SoVITS 가중치 (.pth). --gpt 와 함께 주거나 둘 다 생략한다")
+    add.add_argument("--model-profile", metavar="PROFILE",
+                     help=f"사전 학습 모델 프로필 ({', '.join(pretrained_models.profile_ids())}). 가중치를 생략하면 이 프로필의 가중치를 쓴다")
+    add.add_argument("--mode", choices=pretrained_models.MODES,
+                     help="추론 경로 기록 (기본: dataset-version 이 있으면 finetune, 없으면 zero-shot)")
     add.add_argument("--parent", metavar="MODEL_ID", help="이 가중치가 나온 모델 (매니페스트의 parent_model_id)")
     add.add_argument("--dataset-version", metavar="NAME", help="학습한 스냅샷 이름. 예: dataset-v20261223")
     add.add_argument("--prod", action="store_true", help="바로 prod 로 쓴다. prod 가 아직 없을 때만 된다")

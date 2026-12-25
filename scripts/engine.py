@@ -32,11 +32,13 @@ from itertools import groupby
 from operator import mul
 from pathlib import Path
 
+import pretrained_models
 import registry
 from engines.gpt_sovits.adapter import build_payload, resolve_reference_path
 from prepare_prompts import wav_info
 from registry import InputError, Lock, NotNow, Project
 
+# 옛 이름. 새 코드는 pretrained_models.resolved_paths() 로 경로를 읽는다.
 PRETRAINED = "GPT_SoVITS/pretrained_models"
 FULL_SCALE = 32767
 
@@ -117,12 +119,19 @@ def _listening(port: int) -> bool:
 class Engine:
     """api_v2.py 프로세스 하나. 한 번에 한 요청만 처리하므로 쓰는 쪽이 lock 을 잡고 쓴다."""
 
-    def __init__(self, project: Project, port: int) -> None:
+    def __init__(self, project: Project, port: int, model_profile: str | None = None) -> None:
         self.project = project
         self.port = port
         self.lock = threading.Lock()
         self.process: subprocess.Popen | None = None
         self.loaded: tuple[Path, Path] | None = None
+        configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
+        try:
+            self.profile_id = pretrained_models.resolve_profile_id(model_profile if model_profile is not None else configured)
+        except pretrained_models.ProfileError as exc:
+            raise InputError(str(exc)) from exc
+        self.profile = pretrained_models.profile(self.profile_id)
+        self.paths = pretrained_models.resolved_paths(self.profile_id, project=project)
 
     def has(self, weights: tuple[Path, Path]) -> bool:
         """살아 있고 이 가중치가 올라가 있는지."""
@@ -162,13 +171,13 @@ class Engine:
         config = folder / f"{self.port}.yaml"
         registry.write_json(config, {
             "custom": {
-                "version": settings["version"],
+                "version": self.profile["version"],
                 "device": settings["device"],
                 "is_half": settings["is_half"],
                 "t2s_weights_path": str(weights[0]),
                 "vits_weights_path": str(weights[1]),
-                "bert_base_path": f"{PRETRAINED}/chinese-roberta-wwm-ext-large",
-                "cnhuhbert_base_path": f"{PRETRAINED}/chinese-hubert-base",
+                "bert_base_path": str(self.paths["bert"]),
+                "cnhuhbert_base_path": str(self.paths["hubert"]),
             }
         })
         log = folder / f"{self.port}.log"

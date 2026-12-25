@@ -22,7 +22,8 @@ from registry import Project, Rejected
 
 INDEX = "index.json"
 # GPT-SoVITS 의 s2_train.py 는 <이름>_e<에포크>_s<스텝>.pth, s1_train.py 는 <이름>-e<에포크>.ckpt 로 저장한다
-_EPOCH = re.compile(r"_e(\d+)_s(\d+)\.pth$|-e(\d+)\.ckpt$")
+# v5(v3/v4) LoRA(s2_train_v3_lora.py)는 끝에 _l<rank> 가 붙는다: <이름>_e<에포크>_s<스텝>_l32.pth
+_EPOCH = re.compile(r"_e(\d+)_s(\d+)(?:_l\d+)?\.pth$|-e(\d+)\.ckpt$")
 _SHA256: dict[tuple[str, int, int], str] = {}
 
 

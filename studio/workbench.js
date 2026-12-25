@@ -13,6 +13,7 @@
   const tabButtons = TABS.map(function (name) { return $('tab-' + name); });
   let activeTab = 'engine';
   let consoleApi = null;
+  let lastTrainState = null; // ③ 학습 시작 버튼과 프로필 카드가 함께 본다
 
   function make(tag, attrs, children) {
     const node = document.createElement(tag);
@@ -219,6 +220,209 @@
     return { badge: badge, decorate: decorate, guideOf: guideOf, nameOf: nameOf, statusText: statusText, show: show, hide: hide, wire: wire, QUALITY_ORDER: QUALITY_ORDER };
   })();
   if (typeof window !== 'undefined') window.qualityTips = qualityTips;
+
+  // --- 사전 학습 모델 프로필 레지스트리(v2ProPlus · v5-turbo · v5-dev) --------------------------
+
+  const modelProfiles = (function () {
+    const KEY = 'korean-tts-kit-model-selection-v1';
+    let data = null;
+    let profileId = '';
+    let mode = 'finetune';
+    const listeners = [];
+
+    function readSaved() {
+      try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (error) { return null; }
+    }
+
+    function writeSaved() {
+      try { localStorage.setItem(KEY, JSON.stringify({ profile: profileId, mode: mode })); } catch (error) { /* 저장소를 못 쓰면 이 화면에서만 기억한다 */ }
+    }
+
+    function profiles() { return data && Array.isArray(data.profiles) ? data.profiles : []; }
+    function findProfile(id) {
+      return profiles().find(function (item) { return item.id === id; }) || null;
+    }
+    function selectedProfile() { return findProfile(profileId); }
+    function selectedMode() { return mode; }
+
+    function badgeText() {
+      const profile = selectedProfile();
+      return profile && profile.experimental_finetune && mode === 'finetune'
+        ? (profile.experimental_notice_ko || (data && data.experimental_notice_ko) || '실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요')
+        : '';
+    }
+
+    function statusText(profile) {
+      if (!profile) return '프로필을 불러오지 못했다.';
+      const bits = [];
+      bits.push(profile.architecture === 'diffusion' ? 'diffusion(CFM) 48kHz' : 'VITS 32kHz');
+      if (profile.inference_steps !== null && profile.inference_steps !== undefined) {
+        bits.push(profile.inference_steps + '스텝' + (profile.inference_cfg_rate !== null && profile.inference_cfg_rate !== undefined ? ' · CFG ' + profile.inference_cfg_rate : ''));
+      }
+      if (profile.supports_zero_shot) bits.push('Zero-Shot 가능');
+      if (profile.supports_finetune) bits.push(profile.finetune_maturity === 'experimental' ? '파인튜닝 실험적(experimental)' : '파인튜닝 검증됨(stable)');
+      return bits.join(' · ');
+    }
+
+    function renderOne(suffix) {
+      const select = $('profileSelect' + suffix);
+      const modeSelect = $('profileMode' + suffix);
+      const note = $('profileNote' + suffix);
+      const badge = $('experimentalBadge' + suffix);
+      const paths = $('profilePaths' + suffix);
+      if (!select || !note || !badge || !paths) return;
+      const items = profiles();
+      if (!items.length) {
+        if (note) note.textContent = '모델 프로필을 불러오지 못했다.';
+        return;
+      }
+      const profile = selectedProfile();
+      const list = items.map(function (item) {
+        const option = document.createElement('option');
+        option.value = item.id;
+        option.textContent = item.label;
+        option.dataset.architecture = item.architecture;
+        option.dataset.experimental = item.experimental_finetune ? 'true' : 'false';
+        return option;
+      });
+      select.replaceChildren.apply(select, list);
+      select.value = profileId;
+      if (modeSelect) modeSelect.value = mode;
+      if (!profile) return;
+
+      const ready = mode === 'zero-shot' ? profile.zero_shot_ready : profile.finetune_ready;
+      const missing = mode === 'zero-shot' ? (profile.missing_zero_shot || []) : (profile.missing_finetune || []);
+      const plan = mode === 'zero-shot' ? profile.zero_shot_plan : profile.finetune_plan;
+      note.className = 'hint';
+      note.textContent = profile.label + ' — ' + profile.notes_ko + ' · ' + statusText(profile) +
+        ' · ' + (ready ? '로컬 가중치 준비됨' : '로컬 가중치 누락 ' + missing.length + '개') +
+        (suffix === 'Eval' ? ' · ③ Training 의 학습 시작·Zero-Shot 등록에 이 설정이 쓰인다.' : '');
+      const warning = badgeText();
+      badge.hidden = !warning;
+      badge.textContent = warning;
+      badge.dataset.profile = profile.id;
+
+      paths.replaceChildren();
+      const status = make('div', { className: 'profile-status', id: 'profileStatus' + suffix });
+      status.appendChild(pill('Zero-Shot ' + (profile.zero_shot_ready ? '준비됨' : '가중치 부족'), profile.zero_shot_ready ? 'ok' : 'bad'));
+      status.appendChild(pill('파인튜닝 ' + (profile.finetune_ready ? '준비됨' : '가중치 부족') + (profile.experimental_finetune ? ' · 실험적' : ''), profile.finetune_ready ? (profile.experimental_finetune ? 'warn' : 'ok') : 'bad'));
+      status.appendChild(make('span', { className: 'muted small-note', text: '프로필 ' + profile.id + ' · 버전 ' + profile.version + ' · 아키텍처 ' + profile.architecture }));
+      paths.appendChild(status);
+
+      if (!ready) {
+        paths.appendChild(make('p', { className: 'bad', id: 'profileMissing' + suffix },
+          '누락된 가중치: ' + missing.join(', ')));
+        paths.appendChild(make('p', null, ['필요한 경로: ', make('code', { text: profile.resolved_dir })]));
+        const docDir = profile.pretrained_dir === 'gsv-v5-pretrained' ? profile.v5_doc_dir_windows : profile.doc_root_windows;
+        paths.appendChild(make('p', null, ['Windows 기본 경로 예: ', make('code', { text: docDir })]));
+        paths.appendChild(make('p', null, ['확인 명령: ', make('code', { id: 'profileCheckCommand' + suffix, text: profile.check_command })]));
+        paths.appendChild(make('p', null, ['Windows 확인 명령: ', make('code', { text: profile.check_command_windows })]));
+        paths.appendChild(make('p', { className: 'small-note' },
+          '기본값은 GPT-SoVITS 폴더 안의 GPT_SoVITS/pretrained_models 입니다(예: F:\\FDE\\GPT-SOVITS\\GPT_SOVITS\\PRETRAINED_MODELS).' +
+          ' 다른 곳에 두었으면 환경 변수 PRETRAINED_MODELS_ROOT 또는 canary.json 의 pretrained_models_root 로 바꿉니다.'));
+      } else {
+        paths.appendChild(make('p', { className: 'good', id: 'profileReady' + suffix },
+          ['로컬 가중치 확인됨: ', make('code', { text: profile.resolved_dir })]));
+      }
+      if (plan) {
+        paths.appendChild(make('div', { className: 'plan-line', id: 'profilePlan' + suffix }, [
+          plan.summary_ko + ' ', make('code', { text: plan.command_line })
+        ]));
+      }
+    }
+
+    function render() {
+      renderOne('Training');
+      renderOne('Eval');
+      refreshTrainStartButton();
+      listeners.forEach(function (callback) { try { callback(); } catch (error) { /* 다음 갱신에 다시 */ } });
+    }
+
+    function refreshTrainStartButton() {
+      const button = $('trainStartBtn');
+      if (!button) return;
+      const profile = selectedProfile();
+      const state = lastTrainState;
+      if (!state) { button.disabled = true; return; }
+      const missingRef = (state.missing || []).some(function (item) { return String(item).indexOf('참조 음성') === 0; });
+      if (mode === 'zero-shot') {
+        const ready = !!(profile && profile.zero_shot_ready);
+        button.textContent = 'Zero-Shot 모델 등록';
+        button.disabled = !!state.running || !profile || !ready || missingRef;
+        const box = $('trainMissing');
+        if (box) {
+          box.textContent = missingRef
+            ? 'Zero-Shot 등록 전에 더 녹음할 것: 참조 음성 1개'
+            : (!ready ? '선택한 프로필의 사전 학습 가중치가 없다 — 아래 경로와 확인 명령을 본다.' : 'Zero-Shot 등록 준비됐습니다. 학습용·평가용 녹음은 필요 없고, 등록 뒤 ④에서 자동 평가한다.');
+          box.className = (missingRef || !ready) ? '' : 'good';
+        }
+      } else {
+        button.textContent = '학습 시작';
+        const ready = !!(profile && profile.finetune_ready);
+        button.disabled = !!state.running || (state.missing || []).length > 0 || !profile || !ready;
+        const box = $('trainMissing');
+        if (box) {
+          box.textContent = state.missingText || '';
+          box.className = state.missingClass || '';
+        }
+      }
+    }
+
+    function setSelection(nextProfile, nextMode, save) {
+      const profile = findProfile(nextProfile);
+      if (profile) profileId = profile.id;
+      if (nextMode === 'zero-shot' || nextMode === 'finetune') mode = nextMode;
+      if (save) writeSaved();
+      render();
+    }
+
+    function chooseProfile(value) {
+      setSelection(value, mode, true);
+    }
+
+    function chooseMode(value) {
+      setSelection(profileId, value, true);
+    }
+
+    async function load(force) {
+      try {
+        data = await studio.json('/api/models/profiles');
+      } catch (error) {
+        data = null;
+        ['Training', 'Eval'].forEach(function (suffix) {
+          const note = $('profileNote' + suffix);
+          if (note) note.textContent = '모델 프로필을 불러오지 못했다: ' + errorMessage(error);
+        });
+        return;
+      }
+      const saved = readSaved();
+      const items = profiles();
+      const wanted = (saved && saved.profile) || (window.uiState && uiState.query('profile')) || (data && data.default) || '';
+      const matched = items.find(function (item) { return item.id === wanted; });
+      profileId = matched ? matched.id : (items[0] ? items[0].id : '');
+      if (saved && (saved.mode === 'zero-shot' || saved.mode === 'finetune')) mode = saved.mode;
+      render();
+    }
+
+    function wire() {
+      ['Training', 'Eval'].forEach(function (suffix) {
+        const select = $('profileSelect' + suffix);
+        const modeSelect = $('profileMode' + suffix);
+        const refresh = $('profilesRefresh' + suffix);
+        if (select) select.addEventListener('change', function (event) { chooseProfile(event.target.value); });
+        if (modeSelect) modeSelect.addEventListener('change', function (event) { chooseMode(event.target.value); });
+        if (refresh) refresh.addEventListener('click', function () { load(true); });
+      });
+    }
+
+    return {
+      load: load, wire: wire, render: render, refreshTrainStartButton: refreshTrainStartButton,
+      selectedProfile: selectedProfile, selectedMode: selectedMode, badgeText: badgeText,
+      profileId: function () { return profileId; },
+      subscribe: function (callback) { listeners.push(callback); },
+      setTrainState: function (state) { lastTrainState = state; refreshTrainStartButton(); }
+    };
+  })();
 
   // --- ② Voice Spec & Dataset QC --------------------------------------------------------------
 
@@ -848,7 +1052,7 @@
 
     async function refreshAll() {
       shownCheckpoints = '';
-      await Promise.allSettled([loadConfig(), loadStudio(), loadRuns()]);
+      await Promise.allSettled([loadConfig(), loadStudio(), loadRuns(), modelProfiles.load(true)]);
     }
 
     async function loadConfig() {
@@ -889,11 +1093,14 @@
     function renderStudio(data) {
       lastStudio = data;
       const missing = data.missing || [];
-      $('trainMissing').textContent = missing.length ? '더 녹음할 것: ' + missing.join(', ') : '녹음이 준비됐습니다.';
-      $('trainMissing').className = missing.length ? '' : 'good';
       const work = data.work;
       const running = !!(work && work.running);
-      $('trainStartBtn').disabled = running || missing.length > 0;
+      lastTrainState = {
+        running: running, missing: missing,
+        missingText: missing.length ? '더 녹음할 것: ' + missing.join(', ') : '녹음이 준비됐습니다.',
+        missingClass: missing.length ? '' : 'good'
+      };
+      modelProfiles.setTrainState(lastTrainState);
       $('trainStopBtn').hidden = !running;
       const stateBox = $('trainWorkState');
       const log = $('trainLog');
@@ -903,7 +1110,7 @@
         log.hidden = true;
         return;
       }
-      const kindName = { train: '학습', evaluate: '자동 평가' }[work.kind] || work.kind;
+      const kindName = { train: '학습', evaluate: '자동 평가', 'zero-shot': 'Zero-Shot 등록' }[work.kind] || work.kind;
       const result = work.running ? '진행 중' : work.stopped ? '멈춤' : work.code === 0 ? '끝남' : '끝까지 하지 못함 (코드 ' + work.code + ')';
       stateBox.textContent = kindName + ' · ' + result + (work.started_at ? ' · 시작 ' + work.started_at : '');
       stateBox.className = work.running ? 'hint' : work.code === 0 ? 'hint good' : 'hint';
@@ -1111,17 +1318,28 @@
     }
 
     async function startTrain() {
+      const profile = modelProfiles.selectedProfile();
+      const mode = modelProfiles.selectedMode();
+      const zero = mode === 'zero-shot';
+      const body = { mode: mode };
+      if (profile) body.model_profile = profile.id;
       $('trainStatus').className = 'hint';
-      $('trainStatus').textContent = '학습을 시작하는 중…';
+      $('trainStatus').textContent = zero ? 'Zero-Shot 모델을 등록하는 중…' : '학습을 시작하는 중…';
       try {
-        await postJson('/api/train');
+        const data = await postJson('/api/train', body);
         $('trainStatus').className = 'hint good';
-        $('trainStatus').textContent = '학습을 시작했습니다. 아래 기록이 흐르고 실행 이력이 생깁니다.';
+        if (data && data.already) {
+          $('trainStatus').textContent = '이미 등록된 Zero-Shot 모델이다: ' + (data.model_id || '') + '. ④ Eval & Canary 에서 그대로 평가·승격한다.';
+        } else if (zero) {
+          $('trainStatus').textContent = 'Zero-Shot 모델 등록을 시작했습니다' + (data && data.model_id ? ' (' + data.model_id + ')' : '') + '. 등록 뒤 ④ Eval & Canary 에서 자동 평가한다.';
+        } else {
+          $('trainStatus').textContent = '학습을 시작했습니다. 아래 기록이 흐르고 실행 이력이 생깁니다.' + (profile && profile.experimental_finetune && mode === 'finetune' ? ' (실험적 experimental)' : '');
+        }
         await Promise.allSettled([loadStudio(), loadRuns()]);
         setTimeout(pollLight, 1200);
       } catch (error) {
         $('trainStatus').className = 'hint bad';
-        $('trainStatus').textContent = '학습을 시작하지 못했다: ' + errorMessage(error);
+        $('trainStatus').textContent = (zero ? 'Zero-Shot 모델을 등록하지 못했다: ' : '학습을 시작하지 못했다: ') + errorMessage(error);
       }
     }
 
@@ -1201,13 +1419,17 @@
       const body = tbody('modelTable');
       body.replaceChildren();
       if (!models.length) {
-        body.appendChild(emptyRow(8, '등록된 모델이 없습니다.'));
+        body.appendChild(emptyRow(10, '등록된 모델이 없습니다.'));
         return;
       }
       const state = (serving && serving.serving) || {};
+      const chosenProfile = modelProfiles.profileId();
       models.forEach(function (model) {
-        const row = make('tr', { dataset: { model: model.id }, className: model.id === selected ? 'selected' : null });
+        const matched = chosenProfile && model.model_profile === chosenProfile;
+        const row = make('tr', { dataset: { model: model.id, profile: model.model_profile || '' }, className: (model.id === selected ? 'selected ' : '') + (matched ? 'profile-match' : '') || null });
         row.appendChild(make('td', { className: 'mono', text: model.id }));
+        row.appendChild(make('td', null, model.model_profile ? pill(model.model_profile, matched ? 'ok' : 'neutral') : make('span', { className: 'muted', text: '—' })));
+        row.appendChild(make('td', { text: model.mode || '—' }));
         const statusCell = make('td');
         statusCell.appendChild(pill(model.status, modelStatusTone(model.status)));
         row.appendChild(statusCell);
@@ -1272,6 +1494,9 @@
       const meta = [];
       meta.push('상태 ' + detail.status);
       meta.push('데이터 ' + (detail.dataset_version || '사전학습/없음'));
+      if (detail.model_profile) meta.push('프로필 ' + detail.model_profile);
+      if (detail.mode) meta.push('모드 ' + detail.mode);
+      if (detail.finetune_maturity === 'experimental') meta.push('파인튜닝 실험적(experimental)');
       if (detail.parent_model_id) meta.push('부모 ' + detail.parent_model_id);
       if (detail.created_at) meta.push('등록 ' + detail.created_at);
       if (detail.is_prod) meta.push('지금 쓰는 모델(prod)');
@@ -1733,7 +1958,7 @@
       });
     }
 
-    return { load: load, pollLight: pollLight, wire: wire, isLoaded: function () { return loaded; } };
+    return { load: load, pollLight: pollLight, wire: wire, renderTable: renderModelTable, isLoaded: function () { return loaded; } };
   })();
 
   // --- ④ → 대상 탭 회귀 컨텍스트 배너 (?tab=training&from=eval&model=…&code=…&sentences=…) --------
@@ -1846,8 +2071,11 @@
   const initial = (window.uiState && uiState.tab()) || 'engine';
   datasetApi.wire();
   qualityTips.wire();
+  modelProfiles.wire();
+  modelProfiles.subscribe(function () { if (evalApi.isLoaded()) evalApi.renderTable(); });
   trainingApi.wire();
   evalApi.wire();
+  modelProfiles.load();
   showTab(TABS.indexOf(initial) >= 0 ? initial : 'engine', false);
   renderRoutingContext();
   if (window.uiState) uiState.patch({ mode: 'workbench', tab: activeTab });

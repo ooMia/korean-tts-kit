@@ -1,8 +1,10 @@
 {
   "gpt_sovits_root": "..",
+  "pretrained_models_root": "",
   "engine": {
     "ports": [9881, 9882],
     "version": "v2ProPlus",
+    "model_profile": "v2ProPlus",
     "device": "cuda",
     "is_half": true,
     "start_timeout_sec": 300,
@@ -38,6 +40,7 @@
     "batch_size": 1,
     "sovits_epochs": 8,
     "gpt_epochs": 15,
+    "lora_rank": 32,
     "text_low_lr_rate": 0.4,
     "grad_ckpt": false,
     "timeout_hours": 8,

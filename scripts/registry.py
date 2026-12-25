@@ -304,7 +304,8 @@ def register(
             _save_manifest(building, manifest)
             with _changing(project):
                 settle(building, folder, [building / name for name in WEIGHTS.values()])
-                log_event(project, "registered", model_id=model_id, dataset_version=dataset_version)
+                identity = {key: (config or {}).get(key) for key in ("model_profile", "mode") if (config or {}).get(key)}
+                log_event(project, "registered", model_id=model_id, dataset_version=dataset_version, **identity)
         except BaseException:
             shutil.rmtree(building, ignore_errors=True)
             raise
