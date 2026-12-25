@@ -38,8 +38,9 @@ from typing import NamedTuple
 import checkpoints
 import engine
 import gate_check
+import pretrained_models
 import registry
-from engine import PRETRAINED, Engine, EngineError
+from engine import Engine, EngineError
 from intake import BUNDLE, SUMS, leaks, snapshots, verify_snapshot
 from prepare_prompts import wav_info
 from registry import InputError, NotNow, Project, Rejected, sha256
@@ -83,7 +84,8 @@ def commit_of(repository: Path) -> str | None:
 class Job:
     """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
 
-    def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None) -> None:
+    def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None,
+                 model_profile: str | None = None) -> None:
         self.project = project
         self.snapshot = snapshot
         self.settings = {"checkpoint_every": 0, **project.config["retrain"]}
@@ -92,7 +94,16 @@ class Job:
         self.every = self.settings["checkpoint_every"]
         self.epochs = {"sovits": self.settings["sovits_epochs"], "gpt": self.settings["gpt_epochs"]}
         self.half = project.config["engine"]["is_half"]
-        self.version = project.config["engine"]["version"]
+        configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
+        try:
+            self.profile_id = pretrained_models.resolve_profile_id(model_profile if model_profile is not None else configured)
+        except pretrained_models.ProfileError as exc:
+            raise InputError(str(exc)) from exc
+        self.profile = pretrained_models.profile(self.profile_id)
+        self.mode = "finetune"
+        self.version = self.profile["version"]
+        self.paths = pretrained_models.resolved_paths(self.profile_id, project=project)
+        self.lora_rank = int(self.settings.get("lora_rank", 32)) if "lora" in self.profile["s2_trainer"] else None
         self.items = [item for item in bundle["artifacts"] if item["split"] == "train"]
         self.held_out = len(bundle["artifacts"]) - len(self.items)
         self.names = [Path(item["path"]).name for item in self.items]
@@ -102,30 +113,39 @@ class Job:
         self.folder = project.data / "runs" / self.id
         self.work = self.folder / "work"  # 특징과 체크포인트. 등록하면 지운다
         self.pretrained = {
-            "gpt": f"{PRETRAINED}/s1v3.ckpt",
-            "sovits": f"{PRETRAINED}/v2Pro/s2G{self.version}.pth",
-            "sovits_d": f"{PRETRAINED}/v2Pro/s2D{self.version}.pth",
+            "gpt": str(self.paths["gpt"]),
+            "sovits": str(self.paths["sovits"]),
         }
+        if self.paths["sovits_d"] is not None:
+            self.pretrained["sovits_d"] = str(self.paths["sovits_d"])
+        self.vocoder = str(self.paths["vocoder"]) if self.paths["vocoder"] is not None else None
         self.features = {
-            "bert_pretrained_dir": f"{PRETRAINED}/chinese-roberta-wwm-ext-large",
-            "cnhubert_base_dir": f"{PRETRAINED}/chinese-hubert-base",
-            "sv_path": f"{PRETRAINED}/sv/pretrained_eres2netv2w24s4ep4.ckpt",
+            "bert_pretrained_dir": str(self.paths["bert"]),
+            "cnhubert_base_dir": str(self.paths["hubert"]),
             "pretrained_s2G": self.pretrained["sovits"],
-            "s2config_path": f"GPT_SoVITS/configs/s2{self.version}.json",
+            "s2config_path": self.profile["s2_config"],
         }
+        if self.paths["sv"] is not None:
+            self.features["sv_path"] = str(self.paths["sv"])
+        if self.vocoder is not None:
+            self.features["vocoder_path"] = self.vocoder
 
     # --- 순서 ---
 
     def steps(self) -> list[Step]:
         prepare = "GPT_SoVITS/prepare_datasets"
-        return [
+        steps = [
             Step(f"{prepare}/1-get-text.py", (), lambda: self._collect("2-name2text.txt")),
             Step(f"{prepare}/2-get-hubert-wav32k.py", (), lambda: self._require_files({"4-cnhubert": ".pt", "5-wav32k": ""})),
-            Step(f"{prepare}/2-get-sv.py", (), lambda: self._require_files({"7-sv_cn": ".pt"})),
+        ]
+        if self.profile["needs_sv"]:
+            steps.append(Step(f"{prepare}/2-get-sv.py", (), lambda: self._require_files({"7-sv_cn": ".pt"})))
+        steps += [
             Step(f"{prepare}/3-get-semantic.py", (), lambda: self._collect("6-name2semantic.tsv", "item_name\tsemantic_audio\n")),
-            Step("GPT_SoVITS/s2_train.py", ("--config", str(self.folder / "s2.json")), lambda: self._trained("*.pth")),
+            Step(self.profile["s2_trainer"], ("--config", str(self.folder / "s2.json")), lambda: self._trained("*.pth")),
             Step("GPT_SoVITS/s1_train.py", ("--config_file", str(self.folder / "s1.yaml")), lambda: self._trained("*.ckpt")),
         ]
+        return steps
 
     def _require(self, done: Iterable[str]) -> None:
         """준비 스크립트는 녹음 하나가 실패해도 메시지만 찍고 정상 종료하므로 결과를 직접 센다."""
@@ -156,8 +176,9 @@ class Job:
 
     def missing(self) -> list[str]:
         """학습하기 전에 갖춰야 하는데 없는 것."""
-        needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *self.features.values()]
-        needed += ["GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
+        feature_paths = [value for key, value in self.features.items() if key != "s2config_path"]
+        needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *feature_paths]
+        needed += [self.profile["s2_config"], "GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
         root, found = self.project.sovits_root, []
         if not isinstance(self.every, int) or isinstance(self.every, bool) or self.every < 0:
             found.append(f"checkpoint_every 는 0 이상의 정수여야 한다: {self.every!r}")
@@ -169,7 +190,11 @@ class Job:
         if not self.items:
             found.append(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다")
         if absent := [path for path in dict.fromkeys(needed) if not (root / path).exists()]:
-            found.append(f"{root} 에 GPT-SoVITS 파일이 없다: {', '.join(absent)}")
+            message = f"{root} 에 GPT-SoVITS 파일이 없다: {', '.join(absent)}"
+            if any("pretrained" in part.lower() or "pretrained_models" in part.lower() or "gsv-" in part.lower() for part in absent):
+                target = self.paths["pretrained_dir"]
+                message += f" (사전 학습 모델 경로: {target} / 확인: {pretrained_models.check_command(target)})"
+            found.append(message)
         try:
             engine.reference(self.project)
         except InputError as exc:
@@ -202,13 +227,15 @@ class Job:
             text_low_lr_rate=self.settings["text_low_lr_rate"],
             grad_ckpt=self.settings["grad_ckpt"],
             pretrained_s2G=self.pretrained["sovits"],
-            pretrained_s2D=self.pretrained["sovits_d"],
+            pretrained_s2D=self.pretrained.get("sovits_d", ""),
             if_save_latest=True,
             if_save_every_weights=True,
             gpu_numbers="0",
             **({} if self.half else {"fp16_run": False}),
         )
         s2["model"]["version"] = self.version
+        if self.lora_rank is not None:
+            s2["train"]["lora_rank"] = self.lora_rank
         s2["data"]["exp_dir"] = str(self.work)
         s2.update(s2_ckpt_dir=str(self.work), save_weight_dir=weights, name=self.id, version=self.version)
         registry.write_json(self.folder / "s2.json", s2)
@@ -259,8 +286,11 @@ class Job:
     def show(self) -> None:
         minutes = sum(wav_info(self.snapshot / item["path"])[0] for item in self.items) / 60
         print(f"데이터  {self.snapshot.name}: 학습 {len(self.items)}개({minutes:.1f}분), 검증 {self.held_out}개는 쓰지 않는다")
+        print(f"프로필  {self.profile['label']} [{self.profile_id}] · 아키텍처 {self.profile['architecture']} · 모드 소수 데이터셋 파인튜닝(finetune)")
         print(f"설정    {self.version}, {json.dumps(self.settings)}")
         print(f"시작점  {self.pretrained['gpt']}, {self.pretrained['sovits']}")
+        if self.profile["finetune_maturity"] == "experimental":
+            print(f"주의    {pretrained_models.EXPERIMENTAL_NOTICE_KO} — 공식 위키(2026-10-07)에서 v5 기반 소량 샘플 파인튜닝은 아직 연구·검증되지 않았다.")
         for notice in self.unsaved_ends():
             print(f"주의    {notice}")
         for number, step in enumerate(self.steps(), 1):
@@ -276,6 +306,8 @@ class Job:
         self.state = {
             "model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {},
             "checkpoint_every": self.every, "checkpoints": None,
+            "model_profile": self.profile_id, "mode": self.mode, "version": self.version,
+            "finetune_maturity": self.profile["finetune_maturity"],
         }
         self.record("running")
         for notice in self.unsaved_ends():
@@ -361,7 +393,7 @@ class Job:
             engine.wait_until_idle(self.project, self.project.config["gpu"]["release_timeout_sec"])
         except NotNow as exc:
             raise Rejected(f"학습이 끝났는데 메모리가 풀리지 않았다. {exc}") from None
-        trial = Engine(self.project, self.project.config["engine"]["ports"][0])
+        trial = Engine(self.project, self.project.config["engine"]["ports"][0], model_profile=self.profile_id)
         try:
             trial.ensure(weights)
             trial.speak(TRIAL, self.project.config["gateway"]["sync_budget_sec"])
@@ -373,6 +405,8 @@ class Job:
     def _register(self, weights: tuple[Path, Path]) -> None:
         root = self.project.sovits_root
         hashes = {kind: sha256(root / path) for kind, path in self.pretrained.items()}
+        if self.vocoder is not None:
+            hashes["vocoder"] = sha256(root / self.vocoder)
         start = {"gpt": hashes["gpt"], "sovits": hashes["sovits"]}
         parent = next((m["model_id"] for m in registry.manifests(self.project) if m["weights_sha256"] == start), None)
         config = {
@@ -382,8 +416,13 @@ class Job:
             "snapshot_sha256": sha256(self.snapshot / SUMS),
             "pretrained_sha256": hashes,
             "gpt_sovits_commit": commit_of(root),
+            "model_profile": self.profile_id,
+            "mode": self.mode,
+            "architecture": self.profile["architecture"],
             **({"registered_epochs": self.state["registered_epochs"]} if self.every else {}),
         }
+        if self.profile["finetune_maturity"] == "experimental":
+            config["finetune_maturity"] = "experimental"
         registry.register(self.project, self.id, *weights, parent=parent, dataset_version=self.snapshot.name, config=config)
 
 
@@ -434,7 +473,12 @@ def retrain(project: Project, args: argparse.Namespace) -> None:
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    job = Job(project, snapshot, bundle, args.checkpoint_every)
+    configured = (project.config.get("engine") or {}).get("model_profile") if isinstance(project.config.get("engine"), dict) else None
+    try:
+        profile_id = pretrained_models.resolve_profile_id(args.model_profile if args.model_profile else configured)
+    except pretrained_models.ProfileError as exc:
+        raise InputError(str(exc)) from exc
+    job = Job(project, snapshot, bundle, args.checkpoint_every, model_profile=profile_id)
     problems = list(dict.fromkeys(job.missing() + ([] if args.no_gate else gate_check.missing(project))))
     if args.dry_run:
         job.show()
@@ -470,6 +514,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
     parser.add_argument("--checkpoint-every", type=_interval, metavar="N",
                         help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: canary.json 의 retrain.checkpoint_every)")
+    parser.add_argument("--model-profile", metavar="PROFILE",
+                        help=f"사전 학습 모델 프로필 ({', '.join(pretrained_models.profile_ids())}). 기본: canary.json 의 engine.model_profile")
     return registry.run(retrain, parser.parse_args(argv))
 
 

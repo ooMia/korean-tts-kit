@@ -38,6 +38,7 @@ import engine
 import eval_tts
 import failure_codes
 import prepare_eval_set
+import pretrained_models
 import registry
 from engine import Engine, EngineError
 from registry import InputError, Project, Rejected
@@ -143,6 +144,8 @@ class Gate:
         self.sentences = eval_tts.load_sentences(eval_tts.DEFAULT_SENTENCES)
         manifest = registry.load_manifest(project, model_id)
         self.dataset_version = manifest.get("dataset_version")
+        self.model_config = manifest.get("config") if isinstance(manifest.get("config"), dict) else {}
+        self.model_profile, self.mode = pretrained_models.identity(self.model_config, self.dataset_version)
         if model_id == self.baseline:
             raise InputError(f"지금 서비스하는 모델이다: {model_id}. 비교할 새 모델을 지정한다.")
         self.folder = None
@@ -170,7 +173,7 @@ class Gate:
                 self.blocker_message = str(exc)
                 return
         gateway = self.project.config["gateway"]
-        speaker = Engine(self.project, self.project.config["engine"]["ports"][0])
+        speaker = Engine(self.project, self.project.config["engine"]["ports"][0], model_profile=self.model_profile)
         try:
             self.baseline_takes, self.baseline_failures, self.baseline_sentence_failures = self._read(
                 speaker, self.baseline, gateway["sync_budget_sec"]
@@ -264,6 +267,8 @@ class Gate:
             "reference": self.reference,
             "reference_end": self.reference_end,
             "dataset_version": self.dataset_version,
+            "model_profile": self.model_profile,
+            "mode": self.mode,
             "reasons": [],
             "takes": self.takes,
             "baseline_takes": self.baseline_takes,

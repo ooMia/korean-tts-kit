@@ -648,6 +648,96 @@ class ModelErrorTests(StudioTest):
         self.assertEqual(status, 409)
 
 
+class ModelProfileApiTests(StudioTest):
+    """사전 학습 모델 프로필 API · Zero-Shot 등록 · v5 실험적 파인튜닝 요청."""
+
+    def test_profiles_endpoint_reports_registry_and_local_weight_state(self) -> None:
+        status, body = self.api("GET", "/api/models/profiles")
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["default"], body["env_var"]), ("v2ProPlus", "PRETRAINED_MODELS_ROOT"))
+        self.assertEqual([item["id"] for item in body["profiles"]], ["v2ProPlus", "v5-turbo", "v5-dev"])
+        by_id = {item["id"]: item for item in body["profiles"]}
+        turbo = by_id["v5-turbo"]
+        self.assertTrue(turbo["zero_shot_ready"] and turbo["finetune_ready"])
+        self.assertTrue(turbo["experimental_finetune"])
+        self.assertEqual(turbo["experimental_notice_ko"], "실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요")
+        self.assertIn("gsv-v5-pretrained", turbo["resolved_dir"])
+        self.assertIn("promote.py", " ".join(turbo["zero_shot_plan"]["command"]))
+        self.assertTrue(turbo["finetune_plan"]["experimental"])
+        self.assertEqual(turbo["finetune_plan"]["warning_ko"], turbo["experimental_notice_ko"])
+        self.assertFalse(by_id["v2ProPlus"]["experimental_finetune"])
+        self.assertTrue(by_id["v5-dev"]["experimental_finetune"])
+
+        # 누락 가중치 → 친절한 경로 안내 + 체크 명령
+        (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/vocoder.pth").unlink()
+        status, body = self.api("GET", "/api/models/profiles")
+        turbo = {item["id"]: item for item in body["profiles"]}["v5-turbo"]
+        self.assertFalse(turbo["zero_shot_ready"])
+        self.assertIn("gsv-v5-pretrained/vocoder.pth", turbo["missing_zero_shot"])
+        self.assertIn("gsv-v5-pretrained", turbo["check_command"])
+        self.assertIn(r"F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained", turbo["check_command_windows"])
+
+        status, config = self.api("GET", "/api/runs/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(config["engine"]["model_profile"], "v2ProPlus")
+        self.assertNotIn("gpt_sovits_root", json.dumps(config))
+
+    def test_zero_shot_train_registers_profile_model_and_rejects_bad_input(self) -> None:
+        for bad in ({"model_profile": "nope", "mode": "zero-shot"}, {"model_profile": "v5-turbo", "mode": "nope"}, {"nope": 1}):
+            self.assertEqual(self.api("POST", "/api/train", bad)[0], 422, bad)
+        # 참조 음성이 없으면 Zero-Shot 등록도 거절한다
+        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "zero-shot"})
+        self.assertEqual(status, 409, body)
+        self.assertIn("참조 음성", body["error"]["message"])
+
+        # Zero-Shot 은 참조 음성만 있으면 된다(평가·학습 문장 녹음은 필요 없다)
+        self.record_all("ref")
+        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "zero-shot"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["kind"], body["model_id"], body["running"]), ("zero-shot", "base-v5turbo", True))
+        until(lambda: not self.studio.running, 90)
+        self.assertEqual(self.studio.work.code, 0, self.studio.work.report()["lines"])
+        manifest = registry.load_manifest(self.project, "base-v5turbo")
+        self.assertEqual((manifest["config"]["model_profile"], manifest["config"]["mode"]), ("v5-turbo", "zero-shot"))
+        self.assertEqual(manifest["status"], "staging")
+        self.assertEqual(json.loads(self.project.weights("base-v5turbo")[1].read_text(encoding="utf-8"))["voice"], 120)
+        studio = self.api("GET", "/api/studio")[1]
+        model = {item["id"]: item for item in studio["models"]}["base-v5turbo"]
+        self.assertEqual((model["model_profile"], model["mode"]), ("v5-turbo", "zero-shot"))
+        # 두 번째 요청은 이미 등록된 모델을 알려 준다
+        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "zero-shot"})
+        self.assertEqual((status, body["already"], body["model_id"]), (200, True, "base-v5turbo"))
+        # v2ProPlus Zero-Shot 은 serve.py 가 만든 base 그 자체다
+        status, body = self.api("POST", "/api/train", {"model_profile": "v2ProPlus", "mode": "zero-shot"})
+        self.assertEqual((status, body["already"], body["model_id"]), (200, True, "base"))
+
+    def test_zero_shot_missing_weights_returns_guidance_and_v5_finetune_runs(self) -> None:
+        self.record_all("ref")
+        (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5turbo.pth").unlink()
+        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "zero-shot"})
+        self.assertEqual(status, 409, body)
+        message = body["error"]["message"]
+        for word in ("s2Gv5turbo.pth", "gsv-v5-pretrained", r"F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained"):
+            self.assertIn(word, message)
+        self.assertFalse(self.project.model("base-v5turbo").exists())
+
+        # 가중치를 되돌리고 v5-turbo 로 소수 데이터셋 파인튜닝을 끝까지 돌린다(가짜 학습기·Whisper)
+        write(self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5turbo.pth", json.dumps({"voice": 120}))
+        self.record_all("eval")
+        self.record_all("train", 12)
+        status, body = self.api("POST", "/api/train", {"model_profile": "v5-turbo", "mode": "finetune"})
+        self.assertEqual((status, body["running"]), (200, True), body)
+        until(lambda: not self.studio.running, 90)
+        self.assertEqual(self.studio.work.code, 0, self.studio.work.report()["lines"])
+        latest = registry.manifests(self.project)[-1]
+        config = latest["config"]
+        self.assertEqual((config["model_profile"], config["mode"]), ("v5-turbo", "finetune"))
+        self.assertEqual((config["version"], config["finetune_maturity"]), ("v5turbo", "experimental"))
+        self.assertIn("vocoder", config["pretrained_sha256"])
+        runs = self.api("GET", "/api/runs")[1]["runs"]
+        self.assertEqual((runs[0]["model_profile"], runs[0]["mode"]), ("v5-turbo", "finetune"))
+
+
 class WorkbenchPhase2Tests(StudioTest):
     """심화 워크벤치 ② QC · ③ Training · ④ Eval 라우트(Phase 2)."""
 

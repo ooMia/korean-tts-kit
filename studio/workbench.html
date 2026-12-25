@@ -119,6 +119,14 @@
   .button-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
   .action-reasons { margin: 8px 0 0; padding: 8px 10px; background: var(--warn-soft); border: 1px solid #f0dca6; border-radius: 9px; color: var(--warn); font-size: 0.82rem; white-space: pre-line; }
   .action-reasons:empty { display: none; }
+  /* 사전 학습 모델 프로필 레지스트리(v2ProPlus · v5-turbo · v5-dev) */
+  .exp-badge { margin-top: 8px; padding: 8px 12px; background: var(--warn-soft); border: 1px solid #f0dca6; border-radius: 10px; color: var(--warn); font-weight: 700; font-size: 0.86rem; }
+  .profile-paths { margin-top: 8px; font-size: 0.82rem; color: var(--muted); }
+  .profile-paths p { margin: 4px 0 0; }
+  .profile-paths code { white-space: pre-wrap; word-break: break-all; }
+  .profile-status { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .plan-line { margin-top: 6px; font-size: 0.82rem; color: var(--muted); }
+  .plan-line code { white-space: pre-wrap; word-break: break-all; }
   .event-line { font-size: 0.82rem; padding: 4px 0; border-bottom: 1px dashed #e6ebf2; color: #33404f; }
   .event-line:last-child { border-bottom: 0; }
   /* Phase A: ④ 회귀 라우터 배너 · 대상 탭 회귀 컨텍스트 배너 */
@@ -395,6 +403,27 @@
 
   <section id="panel-training" role="tabpanel" aria-labelledby="tab-training" hidden>
     <div class="context-banner" id="routing-context-training" hidden></div>
+    <section class="card" id="profileCardTraining">
+      <div class="card-head">
+        <h2>모델 프로필 · 모드 <span class="muted small-note">사전 학습 모델 레지스트리 · v2ProPlus / v5-turbo / v5-dev</span></h2>
+        <button id="profilesRefreshTraining" type="button">새로고침</button>
+      </div>
+      <div class="row">
+        <label class="field inline">모델 프로필
+          <select id="profileSelectTraining" aria-describedby="profileNoteTraining"></select>
+        </label>
+        <label class="field inline">모드
+          <select id="profileModeTraining">
+            <option value="zero-shot">Zero-Shot 추론</option>
+            <option value="finetune" selected>소수 데이터셋 파인튜닝</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint" id="profileNoteTraining" role="status"></p>
+      <div class="exp-badge" id="experimentalBadgeTraining" role="status" hidden>실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요</div>
+      <div class="profile-paths" id="profilePathsTraining"></div>
+    </section>
+
     <section class="card" id="trainParamsCard">
       <div class="card-head">
         <h2>③ Training &amp; Experiments — 학습 파라미터 <span class="muted small-note">읽기 전용 · scripts/canary.json</span></h2>
@@ -448,6 +477,26 @@
   </section>
 
   <section id="panel-eval" role="tabpanel" aria-labelledby="tab-eval" hidden>
+    <section class="card" id="profileCardEval">
+      <div class="card-head">
+        <h2>모델 프로필 · 모드 <span class="muted small-note">③ Training 과 공유하는 설정 · 모델 목록에서 같은 프로필을 강조</span></h2>
+      </div>
+      <div class="row">
+        <label class="field inline">모델 프로필
+          <select id="profileSelectEval" aria-describedby="profileNoteEval"></select>
+        </label>
+        <label class="field inline">모드
+          <select id="profileModeEval">
+            <option value="zero-shot">Zero-Shot 추론</option>
+            <option value="finetune" selected>소수 데이터셋 파인튜닝</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint" id="profileNoteEval" role="status"></p>
+      <div class="exp-badge" id="experimentalBadgeEval" role="status" hidden>실험적: 공식 위키에서 v5 소량 파인튜닝은 미검증 상태예요</div>
+      <div class="profile-paths" id="profilePathsEval"></div>
+    </section>
+
     <section class="card" id="modelListCard">
       <div class="card-head">
         <h2>④ Eval &amp; Canary — 모델 목록</h2>
@@ -455,8 +504,8 @@
       </div>
       <div class="table-wrap">
         <table class="res" id="modelTable">
-          <thead><tr><th>모델</th><th>상태</th><th>학습</th><th>데이터</th><th>자동 게이트</th><th>승인</th><th>지금 쓰는 모델</th><th>선택</th></tr></thead>
-          <tbody><tr><td colspan="8" class="empty-cell">불러오는 중…</td></tr></tbody>
+          <thead><tr><th>모델</th><th>프로필</th><th>모드</th><th>상태</th><th>학습</th><th>데이터</th><th>자동 게이트</th><th>승인</th><th>지금 쓰는 모델</th><th>선택</th></tr></thead>
+          <tbody><tr><td colspan="10" class="empty-cell">불러오는 중…</td></tr></tbody>
         </table>
       </div>
       <p class="hint" id="modelListStatus" role="status"></p>

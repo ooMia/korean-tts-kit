@@ -7,7 +7,7 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
   GET  /api/studio                      무엇이 준비됐고, 무엇이 돌고 있고, 어떤 모델이 있는지
   GET  /api/prompts/<ref|eval|train>    읽을 문장과 이미 저장한 문장
   POST /api/recordings/<종류>/<번호>     WAV 본문을 저장한다. 같은 문장을 다시 보내면 새 녹음이 대신한다
-  POST /api/train                       검사(intake.py)와 학습·자동 평가(retrain_job.py)
+  POST /api/train                       검사(intake.py)와 학습·자동 평가(retrain_job.py). 선택 JSON {model_profile, mode(\"zero-shot\"|\"finetune\")}
   POST /api/stop                        돌고 있는 작업을 멈춘다
   GET  /api/listening/<모델>            청취 평가 세트의 매니페스트와 소리 목록
   POST /api/models/<모델>/evaluate      자동 평가만 다시 한다(gate_check.py)
@@ -43,6 +43,7 @@ from typing import NamedTuple
 from urllib.parse import unquote
 
 import engine
+import pretrained_models
 import promote
 import registry
 from engines.base import EngineInputError
@@ -102,6 +103,18 @@ class Problem(Exception):
 class Reply(NamedTuple):
     body: dict | bytes
     kind: str = "application/json; charset=utf-8"
+
+
+def optional_body(headers, read: Callable[[int], bytes], limit: int = MAX_JSON) -> bytes:
+    """POST /api/train 처럼 본문이 있어도 없어도 되는 요청의 본문. 없으면 빈 바이트."""
+    value = headers.get("Content-Length", "0") if headers else "0"
+    try:
+        length = int(value)
+    except (TypeError, ValueError):
+        return read(limit)  # 잘못된 길이 헤더는 기존 검사(411)에 맡긴다
+    if length <= 0:
+        return b""
+    return read(limit)
 
 
 def page(path: str) -> Reply | None:
@@ -226,7 +239,7 @@ class Studio:
              lambda kind, number, take: Reply(self.adopt(kind, number, int(take)))),
             ("GET", r"/api/takes/(train|eval)/([\w.-]+)/(\d+)\.wav",
              lambda kind, number, take: self.take_audio(kind, number, int(take))),
-            ("POST", r"/api/train", lambda: Reply(self.train())),
+            ("POST", r"/api/train", lambda: Reply(self.train(optional_body(headers, read, MAX_JSON)))),
             ("POST", r"/api/stop", lambda: Reply(self.stop())),
             ("GET", r"/api/listening/([\w.-]+)", lambda model: Reply(self.listening(model))),
             ("GET", r"/api/listening/([\w.-]+)/([\w.-]+)/([\w-]+)\.wav", self.sound),
@@ -636,6 +649,8 @@ class Studio:
                 "id": model["model_id"], "status": model["status"], "created_at": model["created_at"],
                 "dataset_version": model["dataset_version"], "parent_model_id": model.get("parent_model_id"),
                 "trained": model["dataset_version"] is not None,
+                "model_profile": pretrained_models.identity(model.get("config"), model.get("dataset_version"))[0],
+                "mode": pretrained_models.identity(model.get("config"), model.get("dataset_version"))[1],
                 "gate": gate and {key: gate.get(key) for key in ("passed", "reasons", "cer", "rtf", "p95_sec")},
                 "current": current,
                 "approved": current and bool(listening) and listening["passed"] and listening["baseline"] == state["prod"],
@@ -664,10 +679,68 @@ class Studio:
             self.work = Work(kind, list(commands), self.project.data / "studio" / "work.log")
         return self.work.report()
 
-    def train(self) -> dict:
+    def train(self, body: bytes = b"") -> dict:
+        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode} 로 고른다."""
+        fields: dict = {}
+        if body and body.strip():
+            try:
+                loaded = json.loads(body.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise Problem(422, f"본문을 JSON 으로 읽을 수 없다: {type(exc).__name__}: {exc}") from exc
+            if not isinstance(loaded, dict):
+                raise Problem(422, "본문은 JSON 객체여야 한다.")
+            fields = loaded
+        unknown = sorted(set(fields) - {"model_profile", "mode"})
+        if unknown:
+            raise Problem(422, "모르는 항목이다: " + ", ".join(unknown))
+        configured = (self.project.config.get("engine") or {}).get("model_profile") if isinstance(self.project.config.get("engine"), dict) else None
+        try:
+            profile_id = pretrained_models.resolve_profile_id(fields.get("model_profile") or configured)
+        except pretrained_models.ProfileError as exc:
+            raise Problem(422, str(exc)) from exc
+        profile = pretrained_models.profile(profile_id)
+        mode = fields.get("mode") or "finetune"
+        if mode not in pretrained_models.MODES:
+            raise Problem(422, f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
+        if mode == "zero-shot":
+            if not profile["supports_zero_shot"]:
+                raise Problem(422, f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
+            return self._zero_shot(profile)
+        if not profile["supports_finetune"]:
+            raise Problem(422, f"이 프로필은 파인튜닝을 지원하지 않는다: {profile_id}")
         if missing := self.missing():
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
-        return self._start("train", self._command("intake.py"), self._command("retrain_job.py", "--pause-gateway"))
+        return self._start(
+            "train", self._command("intake.py"),
+            self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id),
+        )
+
+    def _zero_shot(self, profile: dict) -> dict:
+        """사전 학습 가중치를 그대로 Zero-Shot 모델로 등록한다(학습 없음)."""
+        inspected = pretrained_models.inspect_profile(profile["id"], project=self.project)
+        if not inspected["zero_shot_ready"]:
+            raise Problem(
+                409,
+                f"사전 학습 가중치가 없다({profile['id']}): 누락 {', '.join(inspected['missing_zero_shot'])} · "
+                f"경로 {inspected['resolved_dir']} · 확인 명령 {inspected['check_command']} · "
+                f"Windows 기본 경로 예 {inspected['v5_doc_dir_windows'] if profile['pretrained_dir'] == 'gsv-v5-pretrained' else inspected['doc_root_windows']}",
+                details=inspected["missing_zero_shot"],
+            )
+        if not self._recorded("ref"):
+            raise Problem(409, "먼저 녹음할 것이 있다: 참조 음성 1개")
+        model_id = inspected["zero_shot_model_id"]
+        if self.project.model(model_id).exists():
+            return {
+                "kind": "zero-shot", "running": False, "code": 0, "stopped": False,
+                "started_at": None, "lines": [f"이미 등록된 Zero-Shot 모델이다: {model_id}"],
+                "already": True, "model_id": model_id,
+            }
+        state = registry.load_state(self.project)
+        arguments = ["register", model_id, "--model-profile", profile["id"], "--mode", "zero-shot"]
+        if not state["prod"]:
+            arguments.append("--prod")
+        report = self._start("zero-shot", self._command("promote.py", *arguments))
+        return {**report, "already": False, "model_id": model_id}
 
     def _model(self, model: str) -> Path:
         """등록된 모델 폴더. 없거나 형식이 틀린 모델 id 는 404 다(L5)."""
