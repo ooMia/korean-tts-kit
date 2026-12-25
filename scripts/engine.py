@@ -32,12 +32,13 @@ from itertools import groupby
 from operator import mul
 from pathlib import Path
 
+import model_versions
 import registry
 from engines.gpt_sovits.adapter import build_payload, resolve_reference_path
 from prepare_prompts import wav_info
 from registry import InputError, Lock, NotNow, Project
 
-PRETRAINED = "GPT_SoVITS/pretrained_models"
+PRETRAINED = model_versions.PRETRAINED
 FULL_SCALE = 32767
 
 # 목소리가 담긴 요청이 시스템 프록시로 나가지 않게 한다.
@@ -135,6 +136,8 @@ class Engine:
             if not path.is_file():
                 raise EngineError("http", f"가중치 파일이 없다: {path}",
                                   evidence={"engine_kind": "weights_missing", "path": str(path)})
+        if problem := model_versions.unreadable(self.project, weights[1]):
+            raise EngineError("http", problem, evidence={"engine_kind": "version_missing"})
         process = self.process
         if process is None or process.poll() is not None:
             self._start(weights)

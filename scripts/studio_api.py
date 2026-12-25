@@ -7,7 +7,7 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
   GET  /api/studio                      무엇이 준비됐고, 무엇이 돌고 있고, 어떤 모델이 있는지
   GET  /api/prompts/<ref|eval|train>    읽을 문장과 이미 저장한 문장
   POST /api/recordings/<종류>/<번호>     WAV 본문을 저장한다. 같은 문장을 다시 보내면 새 녹음이 대신한다
-  POST /api/train                       검사(intake.py)와 학습·자동 평가(retrain_job.py)
+  POST /api/train                       검사(intake.py)와 학습·자동 평가(retrain_job.py). 본문 {"model_version"} 은 선택
   POST /api/stop                        돌고 있는 작업을 멈춘다
   GET  /api/listening/<모델>            청취 평가 세트의 매니페스트와 소리 목록
   POST /api/models/<모델>/evaluate      자동 평가만 다시 한다(gate_check.py)
@@ -43,6 +43,7 @@ from typing import NamedTuple
 from urllib.parse import unquote
 
 import engine
+import model_versions
 import promote
 import registry
 from engines.base import EngineInputError
@@ -226,7 +227,7 @@ class Studio:
              lambda kind, number, take: Reply(self.adopt(kind, number, int(take)))),
             ("GET", r"/api/takes/(train|eval)/([\w.-]+)/(\d+)\.wav",
              lambda kind, number, take: self.take_audio(kind, number, int(take))),
-            ("POST", r"/api/train", lambda: Reply(self.train())),
+            ("POST", r"/api/train", lambda: Reply(self.train(read(MAX_JSON)))),
             ("POST", r"/api/stop", lambda: Reply(self.stop())),
             ("GET", r"/api/listening/([\w.-]+)", lambda model: Reply(self.listening(model))),
             ("GET", r"/api/listening/([\w.-]+)/([\w.-]+)/([\w-]+)\.wav", self.sound),
@@ -635,7 +636,7 @@ class Studio:
             models.append({
                 "id": model["model_id"], "status": model["status"], "created_at": model["created_at"],
                 "dataset_version": model["dataset_version"], "parent_model_id": model.get("parent_model_id"),
-                "trained": model["dataset_version"] is not None,
+                "trained": model["dataset_version"] is not None, "version": model_versions.of(model),
                 "gate": gate and {key: gate.get(key) for key in ("passed", "reasons", "cer", "rtf", "p95_sec")},
                 "current": current,
                 "approved": current and bool(listening) and listening["passed"] and listening["baseline"] == state["prod"],
@@ -664,10 +665,31 @@ class Studio:
             self.work = Work(kind, list(commands), self.project.data / "studio" / "work.log")
         return self.work.report()
 
-    def train(self) -> dict:
+    def train(self, body: bytes = b"") -> dict:
+        """본문이 없으면 canary.json 의 기본 버전으로 학습한다."""
+        version = self._asked_version(body)
         if missing := self.missing():
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
-        return self._start("train", self._command("intake.py"), self._command("retrain_job.py", "--pause-gateway"))
+        chosen = ["--model-version", version] if version else []
+        return self._start("train", self._command("intake.py"), self._command("retrain_job.py", "--pause-gateway", *chosen))
+
+    def _asked_version(self, body: bytes) -> str | None:
+        if not body.strip():
+            return None
+        try:
+            fields = json.loads(body)
+        except ValueError as exc:
+            raise Problem(422, f"본문이 JSON 이 아니다: {exc}") from exc
+        if not isinstance(fields, dict) or set(fields) - {"model_version"}:
+            raise Problem(422, "본문은 {\"model_version\": \"…\"} 이어야 한다.")
+        name = fields.get("model_version")
+        if name is None or name == model_versions.default(self.project):
+            return None
+        if name not in model_versions.CHOICES:
+            raise Problem(422, f"고를 수 없는 모델 버전이다: {name}. 쓸 수 있는 버전: {', '.join(model_versions.CHOICES)}")
+        if absent := model_versions.missing(self.project, model_versions.get(name)):
+            raise Problem(409, f"{name} 이 설치되어 있지 않다. 없는 파일: {', '.join(absent)}")
+        return name
 
     def _model(self, model: str) -> Path:
         """등록된 모델 폴더. 없거나 형식이 틀린 모델 id 는 404 다(L5)."""

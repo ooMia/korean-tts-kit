@@ -7,6 +7,7 @@
   python scripts/retrain_job.py --if-due --pause-gateway  예약 실행용. 때가 됐을 때만, 서비스를 잠시 내리고 학습한다
   python scripts/retrain_job.py --bundle data/approved/dataset-v20261223/pipeline_bundle.json
   python scripts/retrain_job.py --checkpoint-every 2      2 에포크마다 중간 가중치도 남긴다(디스크를 더 쓴다)
+  python scripts/retrain_job.py --model-version v5turbo   이번 학습만 V5 로 한다(기본은 canary.json 의 engine.version)
 
 - 언제나 사전학습 모델에서 시작해 스냅샷의 학습 쪽 녹음 전부로 학습한다. 지난 결과에 이어서 학습하지 않으므로
   나쁜 녹음을 스냅샷에서 빼면 그 영향도 함께 사라진다.
@@ -38,6 +39,7 @@ from typing import NamedTuple
 import checkpoints
 import engine
 import gate_check
+import model_versions
 import registry
 from engine import PRETRAINED, Engine, EngineError
 from intake import BUNDLE, SUMS, leaks, snapshots, verify_snapshot
@@ -83,16 +85,21 @@ def commit_of(repository: Path) -> str | None:
 class Job:
     """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
 
-    def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None) -> None:
+    def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None,
+                 version: str | None = None) -> None:
         self.project = project
         self.snapshot = snapshot
-        self.settings = {"checkpoint_every": 0, **project.config["retrain"]}
+        self.spec = model_versions.get(version or model_versions.default(project))
+        self.version = self.spec.name
+        # 버전마다 알맞은 에포크가 다르다. retrain_by_version 에 적은 값이 retrain 의 값을 덮는다
+        self.settings = {
+            "checkpoint_every": 0, **project.config["retrain"], **project.config.get("retrain_by_version", {}).get(self.version, {}),
+        }
         if checkpoint_every is not None:
             self.settings["checkpoint_every"] = checkpoint_every
         self.every = self.settings["checkpoint_every"]
         self.epochs = {"sovits": self.settings["sovits_epochs"], "gpt": self.settings["gpt_epochs"]}
         self.half = project.config["engine"]["is_half"]
-        self.version = project.config["engine"]["version"]
         self.items = [item for item in bundle["artifacts"] if item["split"] == "train"]
         self.held_out = len(bundle["artifacts"]) - len(self.items)
         self.names = [Path(item["path"]).name for item in self.items]
@@ -101,17 +108,13 @@ class Job:
         self.id = next(name for name in (stamp, *(f"{stamp}-{n}" for n in range(2, 99))) if name not in taken)
         self.folder = project.data / "runs" / self.id
         self.work = self.folder / "work"  # 특징과 체크포인트. 등록하면 지운다
-        self.pretrained = {
-            "gpt": f"{PRETRAINED}/s1v3.ckpt",
-            "sovits": f"{PRETRAINED}/v2Pro/s2G{self.version}.pth",
-            "sovits_d": f"{PRETRAINED}/v2Pro/s2D{self.version}.pth",
-        }
+        self.pretrained = self.spec.pretrained
         self.features = {
             "bert_pretrained_dir": f"{PRETRAINED}/chinese-roberta-wwm-ext-large",
             "cnhubert_base_dir": f"{PRETRAINED}/chinese-hubert-base",
-            "sv_path": f"{PRETRAINED}/sv/pretrained_eres2netv2w24s4ep4.ckpt",
+            **({"sv_path": f"{PRETRAINED}/sv/pretrained_eres2netv2w24s4ep4.ckpt"} if self.spec.speaker_vectors else {}),
             "pretrained_s2G": self.pretrained["sovits"],
-            "s2config_path": f"GPT_SoVITS/configs/s2{self.version}.json",
+            "s2config_path": self.spec.s2_config,
         }
 
     # --- 순서 ---
@@ -121,9 +124,9 @@ class Job:
         return [
             Step(f"{prepare}/1-get-text.py", (), lambda: self._collect("2-name2text.txt")),
             Step(f"{prepare}/2-get-hubert-wav32k.py", (), lambda: self._require_files({"4-cnhubert": ".pt", "5-wav32k": ""})),
-            Step(f"{prepare}/2-get-sv.py", (), lambda: self._require_files({"7-sv_cn": ".pt"})),
+            *([Step(f"{prepare}/2-get-sv.py", (), lambda: self._require_files({"7-sv_cn": ".pt"}))] if self.spec.speaker_vectors else []),
             Step(f"{prepare}/3-get-semantic.py", (), lambda: self._collect("6-name2semantic.tsv", "item_name\tsemantic_audio\n")),
-            Step("GPT_SoVITS/s2_train.py", ("--config", str(self.folder / "s2.json")), lambda: self._trained("*.pth")),
+            Step(self.spec.trainer, ("--config", str(self.folder / "s2.json")), lambda: self._trained("*.pth")),
             Step("GPT_SoVITS/s1_train.py", ("--config_file", str(self.folder / "s1.yaml")), lambda: self._trained("*.ckpt")),
         ]
 
@@ -156,7 +159,7 @@ class Job:
 
     def missing(self) -> list[str]:
         """학습하기 전에 갖춰야 하는데 없는 것."""
-        needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *self.features.values()]
+        needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *self.features.values(), *self.spec.requires]
         needed += ["GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
         root, found = self.project.sovits_root, []
         if not isinstance(self.every, int) or isinstance(self.every, bool) or self.every < 0:
@@ -166,6 +169,9 @@ class Job:
                 f"checkpoint_every {self.every} 가 {track}_epochs {epochs} 보다 길어 학습기가 가중치를 하나도 저장하지 않는다"
                 for track, epochs in self.epochs.items() if self.every > epochs
             ]
+        rank = self.settings.get("lora_rank")
+        if self.spec.lora and (not isinstance(rank, int) or isinstance(rank, bool) or rank < 1):
+            found.append(f"retrain_by_version.{self.version}.lora_rank 는 1 이상의 정수여야 한다: {rank!r}")
         if not self.items:
             found.append(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다")
         if absent := [path for path in dict.fromkeys(needed) if not (root / path).exists()]:
@@ -202,10 +208,11 @@ class Job:
             text_low_lr_rate=self.settings["text_low_lr_rate"],
             grad_ckpt=self.settings["grad_ckpt"],
             pretrained_s2G=self.pretrained["sovits"],
-            pretrained_s2D=self.pretrained["sovits_d"],
+            pretrained_s2D=self.pretrained.get("sovits_d", ""),
             if_save_latest=True,
             if_save_every_weights=True,
             gpu_numbers="0",
+            **({"lora_rank": self.settings["lora_rank"]} if self.spec.lora else {}),
             **({} if self.half else {"fp16_run": False}),
         )
         s2["model"]["version"] = self.version
@@ -274,8 +281,8 @@ class Job:
     def run(self) -> str:
         """학습하고 시험 합성까지 되면 등록한다. 등록한 모델 이름을 돌려준다."""
         self.state = {
-            "model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {},
-            "checkpoint_every": self.every, "checkpoints": None,
+            "model_id": self.id, "dataset_version": self.snapshot.name, "version": self.version, "started_at": registry.now(),
+            "steps": {}, "checkpoint_every": self.every, "checkpoints": None,
         }
         self.record("running")
         for notice in self.unsaved_ends():
@@ -434,7 +441,7 @@ def retrain(project: Project, args: argparse.Namespace) -> None:
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    job = Job(project, snapshot, bundle, args.checkpoint_every)
+    job = Job(project, snapshot, bundle, args.checkpoint_every, args.model_version)
     problems = list(dict.fromkeys(job.missing() + ([] if args.no_gate else gate_check.missing(project))))
     if args.dry_run:
         job.show()
@@ -470,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
     parser.add_argument("--checkpoint-every", type=_interval, metavar="N",
                         help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: canary.json 의 retrain.checkpoint_every)")
+    parser.add_argument("--model-version", choices=model_versions.CHOICES,
+                        help="학습할 GPT-SoVITS 모델 버전 (기본: canary.json 의 engine.version)")
     return registry.run(retrain, parser.parse_args(argv))
 
 

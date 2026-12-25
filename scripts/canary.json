@@ -43,6 +43,13 @@
     "timeout_hours": 8,
     "checkpoint_every": 0
   },
+  "retrain_by_version": {
+    "v5turbo": {
+      "sovits_epochs": 2,
+      "lora_rank": 32,
+      "grad_ckpt": true
+    }
+  },
   "routing": {
     "auto_probe": "saved_only",
     "loop_limit": 2

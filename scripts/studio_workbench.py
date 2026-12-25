@@ -15,6 +15,8 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   POST /api/bundle/import-recordings          recordings.jsonl 본문 → 번들에 병합 (413/422/409)
   POST /api/bundle/import                     pipeline_bundle.json 본문 병합 (413/422/409)
   GET  /api/runs/config                       canary.json 학습 파라미터(읽기 전용, 경로·명령 제외)
+  GET  /api/model-versions                    고를 수 있는 GPT-SoVITS 버전과 설치 여부
+  POST /api/model-versions/<버전>/register    그 버전의 사전학습 모델을 학습 없이 staging 으로 등록한다
   GET  /api/runs                              data/runs/*/job.json 실행 이력
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
   GET  /api/runs/<id>/checkpoints             실행이 남긴 중간 체크포인트 쌍(파일·체크섬 확인 포함)
@@ -46,6 +48,7 @@ import failure_router
 import gate_migrate
 import gpu_probes
 import intake
+import model_versions
 import promote
 import registry
 import studio_api
@@ -145,6 +148,8 @@ def answer(studio, method: str, path: str, query: str, headers, read):
          lambda: studio_api.Reply(bundle_import_recordings(studio, query, read(studio_api.MAX_JSON)))),
         ("POST", r"/api/bundle/import", lambda: studio_api.Reply(bundle_import(studio, read(studio_api.MAX_JSON)))),
         ("GET", r"/api/runs/config", lambda: studio_api.Reply(runs_config(studio))),
+        ("GET", r"/api/model-versions", lambda: studio_api.Reply(model_versions.report(studio.project))),
+        ("POST", r"/api/model-versions/([\w.-]+)/register", lambda name: studio_api.Reply(model_version_register(studio, name))),
         ("GET", r"/api/runs", lambda: studio_api.Reply(runs(studio))),
         ("GET", r"/api/runs/([\w.-]+)", lambda run: studio_api.Reply(run_detail(studio, run))),
         ("GET", r"/api/runs/([\w.-]+)/checkpoints", lambda run: studio_api.Reply(run_checkpoints(studio, run))),
@@ -648,6 +653,7 @@ def runs_config(studio) -> dict:
     return {
         "read_only": True,
         "retrain": dict(config.get("retrain", {})),
+        "retrain_by_version": dict(config.get("retrain_by_version", {})),
         "intake": dict(config.get("intake", {})),
         "gate": dict(config.get("gate", {})),
         "approval": dict(config.get("approval", {})),
@@ -658,6 +664,16 @@ def runs_config(studio) -> dict:
         },
         "voice": {key: config.get("voice", {}).get(key) for key in ("ref_audio", "ref_text", "human")},
     }
+
+
+def model_version_register(studio, name: str) -> dict:
+    """사전학습 모델을 새 staging 모델로 등록한다. 서비스는 그대로이고 자동 평가부터 거쳐야 한다."""
+    if name not in model_versions.CHOICES:
+        raise studio_api.Problem(404, f"고를 수 없는 모델 버전이다: {name}", code="not_found")
+    with studio.busy:
+        _require_idle(studio)
+        manifest = model_versions.register_base(studio.project, name)  # 설치되지 않았거나 이미 등록했으면 Stop → 409
+    return {"model_id": manifest["model_id"], "version": name}
 
 
 def _run_steps(job: dict) -> list[dict]:
@@ -688,6 +704,7 @@ def _run_summary(project, folder: Path) -> dict | None:
         "id": folder.name,
         "model_id": model_id,
         "dataset_version": job.get("dataset_version"),
+        "version": job.get("version"),
         "status": job.get("status") or "unknown",
         "started_at": job.get("started_at") or "",
         "error": job.get("error"),

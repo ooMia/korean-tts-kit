@@ -4,6 +4,7 @@
 사용 예:
   promote.py register base --gpt GPT_SoVITS/pretrained_models/s1v3.ckpt \\
              --sovits GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --prod    처음 한 번
+  promote.py base v5turbo                        설치된 V5 사전학습 모델을 학습 없이 후보로 등록한다(서비스는 그대로)
   promote.py canary <model_id> --weight 10       트래픽의 10% 를 새 모델로 (10 → 50 → 100 순서로만 올린다)
   promote.py approve <model_id> --results eval_results.json    eval-ui 에서 듣고 내보낸 결과로 승인한다
   promote.py promote <model_id>                  승인된 카나리를 prod 로 바꾼다
@@ -31,6 +32,7 @@ from pathlib import Path
 
 import edge
 import gate_check
+import model_versions
 import registry
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from gate_check import p95
@@ -156,6 +158,15 @@ def register(project: Project, args: argparse.Namespace) -> None:
     print(f"등록했다: {args.model_id}")
     if args.prod:
         change(project, args, "bootstrapped", lambda state: {"prod": args.model_id})
+
+
+def base(project: Project, args: argparse.Namespace) -> None:
+    version = model_versions.get(args.version)
+    if args.dry_run:
+        absent = model_versions.missing(project, version)
+        return print(f"등록할 모델  {version.base_id} (staging)" + (f"\n아직 없는 것: {', '.join(absent)}" if absent else ""))
+    manifest = model_versions.register_base(project, args.version)
+    print(f"학습하지 않은 {version.label} 을 등록했다: {manifest['model_id']}. 다음은 gate_check.py {manifest['model_id']}")
 
 
 def canary(project: Project, args: argparse.Namespace) -> None:
@@ -346,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--parent", metavar="MODEL_ID", help="이 가중치가 나온 모델 (매니페스트의 parent_model_id)")
     add.add_argument("--dataset-version", metavar="NAME", help="학습한 스냅샷 이름. 예: dataset-v20261223")
     add.add_argument("--prod", action="store_true", help="바로 prod 로 쓴다. prod 가 아직 없을 때만 된다")
+    command(base, "사전학습 모델을 학습 없이 후보로 등록한다").add_argument("version", choices=model_versions.CHOICES)
     send = command(canary, "자동 평가를 통과한 모델을 카나리로 내보낸다")
     send.add_argument("model_id")
     send.add_argument("--weight", type=int, choices=STEPS, required=True, help="새 모델로 보낼 트래픽의 %%")
