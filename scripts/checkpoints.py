@@ -110,6 +110,8 @@ def load(project: Project, run_id: str) -> dict | None:
         return None
     try:
         index = json.loads(path.read_text(encoding="utf-8"))
+        if index["run_id"] != run_id:
+            raise ValueError(f"다른 실행의 목록이다: {index['run_id']!r}")
         known = {track: {item["file"]: item["sha256"] for item in index["tracks"][track]} for track in ("sovits", "gpt")}
         for names in known.values():
             for name in names:

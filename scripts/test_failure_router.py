@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 from unittest import mock
 
+import checkpoints
 import engine
 import failure_codes
 import failure_router
@@ -255,6 +256,120 @@ class ProbeTests(RouterTest):
         slow = failure_router.probe_p7_latency_decomp(self.project, {"limits": {"max_p95_sec": 10.0, "max_rtf": 1.0},
                                                                      "rtf": 2.2, "p95_sec": 11.0, "takes": slow_takes})
         self.assertEqual(slow["result"], "consistent_slow")
+
+
+class CheckpointRoutingTests(RouterTest):
+    """N3_CKPT 는 되감을 체크포인트가 있을 때만, 재학습은 프로브 결과를 본 뒤에만."""
+
+    FAILED = [pid for pid in load_sentences(DEFAULT_SENTENCES) if pid in SILENT]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gate_folder, gate = self.run_silent_gate()
+        self.gate_name = gate["folder"]
+        write_voice_base(self.gate_folder, self.FAILED)
+
+    def keep(self, final: bool = True) -> dict:
+        """cand 를 학습한 실행이 체크포인트를 남긴 상태. 마지막 쌍은 등록한 가중치와 같다."""
+        weights = self.tmp / "trained"
+        for epoch, gpt in ((2, 4), (4, 8)):
+            write(weights / f"cand_e{epoch}_s{epoch}.pth", f"s{epoch}")
+            write(weights / f"cand-e{gpt}.ckpt", f"g{gpt}")
+        if final:
+            for kind, name in (("gpt", "cand-e15.ckpt"), ("sovits", "cand_e8_s8.pth")):
+                (weights / name).write_bytes(self.project.weights("cand")[kind == "sovits"].read_bytes())
+        return checkpoints.save(self.project, "cand", weights, dataset_version="dataset-v20260101", every=2,
+                                epochs={"sovits": 8, "gpt": 15})
+
+    def log_probe(self, probe_id: str, result: str, **extra) -> None:
+        failure_router.append_routing_log(self.project, {"event": "probe", "model_id": "cand", "probe": {
+            "id": probe_id, "result": result, "inputs_sha256": f"{probe_id}{extra}{result}", "gate_folder": self.gate_name,
+            "ref_sha256": registry.sha256(self.project.data / "eval" / "ref.wav"), "sentences": ["s03"], "measured": {}, **extra,
+        }})
+
+    def test_a_kept_checkpoint_is_tried_before_training_again(self) -> None:
+        self.keep()
+        routing = self.routing()
+        self.assertEqual(routing["effective"]["target_node"], "N3_CKPT")
+        self.assertEqual(routing["effective"]["route_params"]["probe_id"], "P2_CKPT_PREVIEW")
+        self.assertEqual(routing["effective"]["route_params"]["next_action"], "probe")
+        self.assertNotIn("note", routing["effective"]["route_params"])
+        self.assertIsNone(routing["effective"]["note"])
+        self.assertTrue(routing["checkpoints"]["available"])
+        self.assertEqual([(pair["pair_id"], pair["sha_ok"], pair["is_final"]) for pair in routing["checkpoints"]["pairs"]],
+                         [("p-s2e2_gpte4", True, False), ("p-s2e4_gpte8", True, False), ("p-s2e8_gpte15", True, True)])
+        self.assertEqual(routing["checkpoints"]["suggested"], "p-s2e4_gpte8")  # 탈락한 마지막 쌍의 바로 앞
+
+    def test_without_a_usable_checkpoint_it_falls_back_to_training(self) -> None:
+        routing = self.routing()
+        self.assertEqual((routing["effective"]["target_node"], routing["checkpoints"]["available"]), ("N3_TRAIN", False))
+        self.assertIn("체크포인트 없음", routing["effective"]["route_params"]["note"])
+        # 목록이 깨졌거나 파일이 바뀌었으면 되감을 수 없다
+        index = self.keep()
+        folder = checkpoints.folder_of(self.project, "cand")
+        for item in index["tracks"]["sovits"]:
+            write(folder / item["file"], "바뀜")
+        self.assertEqual(self.routing()["effective"]["target_node"], "N3_TRAIN")
+        write(folder / "index.json", "{")
+        routing = self.routing()
+        self.assertEqual((routing["effective"]["target_node"], routing["checkpoints"]["pairs"]), ("N3_TRAIN", []))
+        self.assertTrue(routing["checkpoints"]["error"])
+
+    def test_training_again_waits_for_the_one_click_probe(self) -> None:
+        routing = self.routing()
+        self.assertEqual((routing["manual_probe"]["probe_id"], routing["manual_probe"]["sentences"]), ("P1_BASE_REPRO", [self.FAILED[0]]))
+        self.assertFalse(routing["retrain"]["allowed"])
+        training = next(link for link in routing["links"] if link["node"] == "N3_TRAIN")
+        self.assertEqual((training["disabled"], training["disabled_reason"]), (True, "프로브 결과를 확인한 뒤 활성화"))
+        # 엔진이 실패한 프로브는 결과가 아니다. 재학습으로 넘어가지 않고 다시 누를 수 있다
+        self.log_probe("P1_BASE_REPRO", "engine_error", error="CUDA out of memory")
+        routing = self.routing()
+        self.assertFalse(routing["retrain"]["allowed"])
+        self.assertEqual(routing["manual_probe"]["last_error"], "CUDA out of memory")
+        self.assertEqual((routing["probe"]["id"], routing["effective"]["branch"]), ("P0_SAVED_WAV", "base_normal"))
+        self.assertIn(("P1_BASE_REPRO", "engine_error"), [(item["id"], item["result"]) for item in routing["probes"]])
+        # 기준이 정상이라고 확인하면 재학습이 열린다
+        self.log_probe("P1_BASE_REPRO", "base_normal")
+        routing = self.routing()
+        self.assertEqual((routing["probe"]["id"], routing["effective"]["branch"]), ("P1_BASE_REPRO", "base_normal"))
+        self.assertEqual((routing["manual_probe"], routing["retrain"]["allowed"]), (None, True))
+        self.assertFalse(any(link.get("disabled") for link in routing["links"]))
+        self.assertIn("P1 기준(base)", routing["headline"])
+
+    def test_the_fresh_base_take_decides_the_branch(self) -> None:
+        for result, branch, target in (("base_silent", "base_silent_or_missing", "N1_REF"), ("base_clipped", "base_silent_or_missing", "N1_REF"),
+                                       ("base_muffled", "base_muffled", "N1_REF")):
+            with self.subTest(result=result):
+                self.log_probe("P1_BASE_REPRO", result)
+                routing = self.routing()
+                self.assertEqual((routing["effective"]["branch"], routing["effective"]["target_node"]), (branch, target))
+                self.assertFalse(any(link["node"] == "N3_TRAIN" for link in routing["links"]))
+        self.assertEqual(failure_router._branch_token("CLIPPING", {"result": "base_clipped"}), "base_clipped_or_missing")
+        # 다른 게이트나 다른 참조 음성으로 한 프로브는 쓰지 않는다
+        self.log_probe("P1_BASE_REPRO", "base_normal", gate_folder="data/gates/other")
+        self.log_probe("P1_BASE_REPRO", "base_normal", ref_sha256="0" * 64)
+        self.assertEqual(self.routing()["effective"]["branch"], "base_muffled")
+
+    def test_previewed_checkpoints_decide_between_rewinding_and_training(self) -> None:
+        self.keep()
+        self.log_probe("P2_CKPT_PREVIEW", "checkpoint_bad", pair_id="p-s2e4_gpte8")
+        routing = self.routing()
+        self.assertEqual((routing["effective"]["target_node"], routing["checkpoints"]["suggested"]), ("N3_CKPT", "p-s2e2_gpte4"))
+        self.assertIn("P2_CKPT_PREVIEW", [item["id"] for item in routing["probes"]])
+        # 실패한 미리듣기는 나쁜 체크포인트라는 뜻이 아니다
+        self.log_probe("P2_CKPT_PREVIEW", "engine_error", pair_id="p-s2e2_gpte4")
+        self.assertEqual(self.routing()["effective"]["target_node"], "N3_CKPT")
+        # 앞선 쌍이 모두 나쁘면 그때 재학습이고, 들어 본 것이 있으므로 막지 않는다
+        self.log_probe("P2_CKPT_PREVIEW", "checkpoint_bad", pair_id="p-s2e2_gpte4")
+        routing = self.routing()
+        self.assertEqual((routing["effective"]["target_node"], routing["effective"]["checkpoint_branch"]), ("N3_TRAIN", "all_checkpoints_bad"))
+        self.assertTrue(routing["retrain"]["allowed"])
+        self.assertIn("불량", routing["effective"]["note"])
+        # 하나라도 정상이면 그 쌍으로 되감는다
+        self.log_probe("P2_CKPT_PREVIEW", "checkpoint_ok", pair_id="p-s2e2_gpte4")
+        routing = self.routing()
+        self.assertEqual((routing["effective"]["target_node"], routing["effective"]["checkpoint_branch"]), ("N3_CKPT", "checkpoint_ok"))
+        self.assertEqual(routing["checkpoints"]["suggested"], "p-s2e2_gpte4")
 
 
 class RoutingTests(RouterTest):

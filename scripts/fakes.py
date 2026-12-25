@@ -37,9 +37,10 @@ RATE = 16000
 # --- 합성음 --------------------------------------------------------------------------------
 
 
-def make_wav(text: str, voice: int = 100, seconds: float | None = None, *, level: float = 1.0, clipped: bool = False) -> bytes:
-    """말한 글과 목소리 번호가 들어 있는 200Hz 신호음. 앞뒤 0.25초는 무음이다."""
-    cycle = array("h", (round(8000 * level * math.sin(2 * math.pi * i / 80)) for i in range(80)))
+def make_wav(text: str, voice: int = 100, seconds: float | None = None, *, level: float = 1.0, clipped: bool = False,
+             bright: bool = False) -> bytes:
+    """말한 글과 목소리 번호가 들어 있는 200Hz 신호음. 앞뒤 0.25초는 무음이다. bright 는 고역(4kHz)도 섞는다."""
+    cycle = array("h", (round(8000 * level * (math.sin(2 * math.pi * i / 80) + bright * 0.2 * math.sin(math.pi * i / 2))) for i in range(80)))
     if clipped:
         cycle = array("h", (32767 if i < 40 else -32768 for i in range(80)))
     total = round(RATE * (seconds if seconds is not None else 0.6 + 0.08 * len(text)))
@@ -165,7 +166,7 @@ class FakeEngineHandler(BaseHTTPRequestHandler):
             return self.reply(200, b"", "audio/wav")
         if mode == "mumble":
             text = re.sub(r"[가-힣]", lambda m: "" if m.start() % 4 == 0 else m[0], text)
-        self.reply(200, make_wav(text, voice, clipped=mode == "clipped"), "audio/wav")
+        self.reply(200, make_wav(text, voice, clipped=mode == "clipped", bright=mode == "bright"), "audio/wav")
 
     def log_message(self, *_args) -> None: ...
 

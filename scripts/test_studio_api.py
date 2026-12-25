@@ -3,16 +3,19 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 import urllib.parse
 from pathlib import Path
 from unittest import mock
 
+import checkpoints
 import registry
 import engine
 import failure_codes
@@ -1268,6 +1271,266 @@ class WorkbenchPhase2Tests(StudioTest):
         self.assertEqual(self.ask("GET", "/studio/legacy/", Host="tts.example.com")[0], 404)
         self.assertEqual(self.ask("GET", "/studio/connect-legacy.js", Host="localhost")[0], 200)
         self.assertEqual(self.ask("GET", "/studio/legacy/", Host="localhost")[0], 200)  # 토큰 없이 페이지(공유 JS)는 열린다
+
+
+class GpuProbeTests(StudioTest):
+    """④ 1클릭 GPU 프로브와 ③ 체크포인트 미리듣기·되감기. 엔진은 가짜이고, 실행 하나를 학습해 둔 상태에서 시작한다."""
+
+    RUN = "ft-20260101-000000"
+    FAILED = ["s03", "q01", "l02"]
+    FOLDER = f"data/gates/20260101-{RUN}"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.reference = self.ensure_ref()
+        registry.register(self.project, self.RUN, *self.weights("final", 101, mode="silent"), parent="base",
+                          dataset_version="dataset-v20260101")
+        folder = self.project.data / "runs" / self.RUN
+        write(folder / "job.json", json.dumps({
+            "model_id": self.RUN, "dataset_version": "dataset-v20260101", "started_at": registry.now(), "status": "registered", "steps": {},
+        }))
+
+    def baseline(self, mode: str, name: str | None = None) -> str:
+        """mode 대로 말하는 기준 모델과, 그 기준으로 탈락한 게이트."""
+        name = name or f"base-{mode}"
+        registry.register(self.project, name, *self.weights(name, 100, mode=mode))
+        self.write_gate(name)
+        return name
+
+    def write_gate(self, baseline: str, folder: str | None = None) -> None:
+        records = [{"sentence": pid, "code": "SILENT_OUTPUT", "detail": {"loudness_dbfs": -64.0, "threshold_dbfs": -50.0}} for pid in self.FAILED]
+        metrics = {"cer": False, "rtf": False, "p95": False}
+        gate = {
+            "schema_version": 2, "model_id": self.RUN, "passed": False, "baseline": baseline, "at": registry.now(),
+            "folder": folder or self.FOLDER, "limits": dict(self.project.config["gate"]), "reference": self.reference, "reasons": ["무음"],
+            "takes": {}, "metrics_evaluated": metrics,
+            "failure_codes": failure_codes.classify_records(records, {
+                "model_id": self.RUN, "gate_baseline": baseline, "gate_folder": folder or self.FOLDER, "metrics_evaluated": metrics,
+            }),
+        }
+        write(self.project.root / (folder or self.FOLDER) / "gate.json", json.dumps(gate, ensure_ascii=False))
+        registry.record_evaluation(self.project, self.RUN, gate={key: value for key, value in gate.items() if key != "takes"})
+
+    def keep(self, first: str = "bright", second: str = "silent") -> dict:
+        """실행이 남긴 체크포인트 두 쌍. first, second 는 그 쌍이 말하는 방식이다."""
+        weights = self.tmp / "trained"
+        for (sovits, gpt), mode in (((2, 4), first), ((8, 15), second)):
+            text = json.dumps({"voice": 200 + sovits, "mode": mode})
+            write(weights / f"{self.RUN}_e{sovits}_s{sovits}.pth", text)
+            write(weights / f"{self.RUN}-e{gpt}.ckpt", text)
+        return checkpoints.save(self.project, self.RUN, weights, dataset_version="dataset-v20260101", every=2,
+                                epochs={"sovits": 8, "gpt": 15})
+
+    def probe(self, probe_id: str = "P1_BASE_REPRO", **fields) -> tuple[int, dict]:
+        return self.api("POST", "/api/routing/probe", {"model": self.RUN, "gate_folder": self.FOLDER, "probe_id": probe_id, **fields})
+
+    def pair_path(self, pair: str, action: str, run: str | None = None) -> str:
+        return f"/api/runs/{run or self.RUN}/checkpoints/{pair}/{action}"
+
+    def served(self) -> tuple:
+        """프로브가 바꾸면 안 되는 것."""
+        return registry.load_state(self.project), registry.manifests(self.project)
+
+    def logged(self) -> list[dict]:
+        return [event["probe"] for event in failure_router.read_routing_log(self.project) if event["event"] == "probe"
+                and event["probe"]["id"] in ("P1_BASE_REPRO", "P2_CKPT_PREVIEW")]
+
+    def test_the_base_model_reads_the_failed_sentence_again(self) -> None:
+        for mode, result in (("bright", "base_normal"), ("silent", "base_silent"), ("ok", "base_muffled"), ("clipped", "base_clipped")):
+            with self.subTest(result=result):
+                baseline, before = self.baseline(mode), self.served()
+                status, reply = self.probe()
+                self.assertEqual((status, reply["cached"]), (200, False), reply)
+                probe = reply["probe"]
+                self.assertEqual((probe["id"], probe["result"], probe["gate_baseline"]), ("P1_BASE_REPRO", result, baseline))
+                self.assertEqual((probe["sentences"], list(probe["measured"])), (["s03"], ["s03"]))
+                self.assertEqual(set(probe["measured"]["s03"]), {"rms_dbfs", "audio_sec", "clipped", "high_ratio_db"})
+                self.assertEqual(probe["cost"]["gpu"], True)
+                self.assertRegex(probe["inputs_sha256"], r"^[0-9a-f]{64}$")
+                # 배너를 바로 다시 그릴 수 있게 새 라우팅이 함께 온다
+                self.assertEqual((reply["routing"]["probe"]["id"], reply["routing"]["probe"]["result"]), ("P1_BASE_REPRO", result))
+                # 모델과 서빙 상태는 그대로이고, 소리는 data/probes/ 에만 있다
+                self.assertEqual(self.served(), before)
+                if result != "base_silent":
+                    self.assertEqual(voice_of((self.project.data / "probes" / f"20260101-{self.RUN}" / "base_s03.wav").read_bytes()), 100)
+                shutil.rmtree(self.project.data / "probes", ignore_errors=True)
+                self.assertEqual([p for p in self.project.root.rglob("base_s03.wav")], [])
+                (self.project.data / "studio" / "routing_log.jsonl").unlink()
+
+    def test_the_gateway_comes_back_after_a_probe(self) -> None:
+        self.baseline("bright")
+        until(lambda: self.health()[0] == 200)
+        self.assertEqual(self.probe()[1]["probe"]["result"], "base_normal")
+        until(lambda: self.health()[0] == 200)
+        self.assertEqual(self.voice(), 100)
+
+    def test_the_same_question_is_answered_from_the_log(self) -> None:
+        self.baseline("bright")
+        first = self.probe()[1]
+        with mock.patch.object(engine, "gpu", side_effect=AssertionError("GPU 를 다시 썼다")):
+            status, again = self.probe()
+        self.assertEqual((status, again["cached"], again["probe"]["result"]), (200, True, "base_normal"))
+        self.assertEqual(again["probe"]["inputs_sha256"], first["probe"]["inputs_sha256"])
+        self.assertEqual(len(self.logged()), 1)
+        # 다른 문장이면 다시 잰다
+        status, other = self.probe(sentences=["q01", "l02"])
+        self.assertEqual((status, other["cached"], other["probe"]["sentences"]), (200, False, ["q01", "l02"]))
+
+    def test_an_engine_that_fails_is_reported_and_can_be_tried_again(self) -> None:
+        self.baseline("error")
+        status, reply = self.probe()
+        self.assertEqual((status, reply["probe"]["result"]), (200, "engine_error"), reply)
+        self.assertIn("boom", reply["probe"]["error"])
+        self.assertNotEqual(reply["routing"]["effective"]["branch"], "base_normal")
+        # 실패를 기억해 두면 다시 해 볼 수 없으므로, 두 번째도 엔진을 켠다
+        self.assertEqual(self.probe()[1]["cached"], False)
+        self.assertEqual([item["result"] for item in self.logged()], ["engine_error"] * 2)
+        # 엔진은 남지 않는다
+        lock = registry.Lock(self.project, "pause")
+        self.assertTrue(lock.acquire())
+        lock.release()
+
+    def test_requests_that_cannot_be_probed(self) -> None:
+        self.baseline("bright")
+        write(self.project.data / "secret" / "gate.json", "{}")
+        self.add_other_gate()
+        for status, change in (
+            (422, {"probe_id": "P0_SAVED_WAV"}), (422, {"probe_id": "P4_BASE_NEWREF"}), (422, {"probe_id": None}),
+            (422, {"model": None}), (422, {"model": 3}), (422, {"gate_folder": None}), (422, {"gate_folder": ""}),
+            (422, {"gate_folder": "data/secret"}), (422, {"gate_folder": "data/gates/../secret"}), (422, {"gate_folder": "/etc"}),
+            (422, {"gate_folder": "data/gates"}), (422, {"gate_folder": "data/gates/20260101-other"}),
+            (422, {"sentences": "s03"}), (422, {"sentences": []}), (422, {"sentences": ["../s03"]}), (422, {"sentences": [3]}),
+            (422, {"command": "rm"}), (422, {"pair_id": "p-s2e2_gpte4"}),
+            (404, {"model": "ghost"}), (404, {"gate_folder": "data/gates/ghost"}),
+            (404, {"probe_id": "P2_CKPT_PREVIEW"}), (404, {"probe_id": "P2_CKPT_PREVIEW", "pair_id": "p-s2e2_gpte4"}),
+        ):
+            with self.subTest(change=change):
+                fields = {"model": self.RUN, "gate_folder": self.FOLDER, "probe_id": "P1_BASE_REPRO", **change}
+                got, reply = self.api("POST", "/api/routing/probe", {key: value for key, value in fields.items() if value is not None})
+                self.assertEqual(got, status, reply)
+        self.assertEqual(self.api("POST", "/api/routing/probe", b"{")[0], 422)
+        self.assertEqual(self.api("POST", "/api/routing/probe", b"")[0], 422)
+        self.assertEqual(self.api("GET", "/api/routing/probe")[0], 405)
+        self.assertIn("자동", self.probe("P0_SAVED_WAV")[1]["error"]["message"])
+        self.assertEqual(self.logged(), [])
+
+    def add_other_gate(self) -> None:
+        registry.register(self.project, "other", *self.weights("other", 102))
+        write(self.project.data / "gates" / "20260101-other" / "gate.json", json.dumps({"model_id": "other", "baseline": "base"}))
+
+    def test_nothing_runs_while_the_gpu_is_in_use(self) -> None:
+        self.baseline("bright")
+        self.keep()
+        rewind = self.pair_path("p-s2e2_gpte4", "rewind")
+        with mock.patch.object(studio_api.Studio, "running", True):
+            for status, reply in (self.probe(), self.probe("P2_CKPT_PREVIEW"), self.api("POST", self.pair_path("p-s2e2_gpte4", "preview")),
+                                  self.api("POST", rewind)):
+                self.assertEqual(status, 409, reply)
+                self.assertIn("끝난 뒤", reply["error"]["message"])
+        # 화면 밖에서(예약 실행) 도는 학습도 마찬가지다
+        lock = registry.Lock(self.project, "pause")
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        with mock.patch.object(engine.Lock, "acquire", return_value=False):
+            self.assertEqual(self.probe()[0], 409)
+        self.assertEqual(self.logged(), [])
+
+    def test_checkpoints_of_a_run_are_listed(self) -> None:
+        path = f"/api/runs/{self.RUN}/checkpoints"
+        status, reply = self.api("GET", path)
+        self.assertEqual((status, reply["pairs"], reply["run_id"]), (200, [], self.RUN))
+        self.assertIn("체크포인트 없음", reply["note"])
+        index = self.keep()
+        status, reply = self.api("GET", path)
+        self.assertEqual((status, reply["checkpoint_every"], reply["dataset_version"]), (200, 2, "dataset-v20260101"))
+        self.assertEqual(reply["tracks"], index["tracks"])
+        self.assertEqual([(pair["pair_id"], pair["files_present"], pair["sha_ok"]) for pair in reply["pairs"]],
+                         [("p-s2e2_gpte4", True, True), ("p-s2e8_gpte15", True, True)])
+        folder = checkpoints.folder_of(self.project, self.RUN)
+        write(folder / index["pairs"][0]["sovits"], "바뀜")
+        (folder / index["pairs"][1]["gpt"]).unlink()
+        self.assertEqual([(pair["files_present"], pair["sha_ok"]) for pair in self.api("GET", path)[1]["pairs"]], [(True, False), (False, False)])
+        for text in ("{", "[]", json.dumps({**index, "run_id": "../x"}), json.dumps(index).replace(index["pairs"][0]["gpt"], "../../job.json")):
+            write(folder / "index.json", text)
+            self.assertEqual(self.api("GET", path)[0], 409, text[:40])
+        for missing in ("ghost", ".."):
+            self.assertEqual(self.api("GET", f"/api/runs/{missing}/checkpoints")[0], 404)
+
+    def test_a_checkpoint_can_be_heard_without_becoming_a_model(self) -> None:
+        self.baseline("bright")
+        self.keep()
+        self.assertEqual(self.probe(sentences=self.FAILED)[0], 200)
+        before = self.served()
+        status, reply = self.api("POST", self.pair_path("p-s2e2_gpte4", "preview"))
+        self.assertEqual((status, reply["cached"]), (200, False), reply)
+        probe = reply["probe"]
+        self.assertEqual((probe["id"], probe["result"], probe["pair_id"]), ("P2_CKPT_PREVIEW", "checkpoint_ok", "p-s2e2_gpte4"))
+        self.assertEqual([item["sentence"] for item in probe["preview"]], ["s03", "q01"])  # 실패한 문장 가운데 대표 둘
+        for item in probe["preview"]:
+            self.assertEqual(item["result"], "checkpoint_ok")
+            self.assertEqual(voice_of(base64.b64decode(item["audio_wav_base64"])), 202)
+            self.assertIsNotNone(item["measured"]["base_high_ratio_db"])
+        self.assertEqual(reply["routing"]["effective"]["checkpoint_branch"], "checkpoint_ok")
+        self.assertEqual(self.served(), before)
+        # 원장에는 소리를 넣지 않고, 다시 물으면 저장해 둔 소리로 답한다
+        self.assertNotIn("audio_wav_base64", json.dumps(self.logged()))
+        with mock.patch.object(engine, "gpu", side_effect=AssertionError("GPU 를 다시 썼다")):
+            again = self.probe("P2_CKPT_PREVIEW", pair_id="p-s2e2_gpte4")[1]
+        self.assertEqual((again["cached"], again["probe"]["preview"]), (True, probe["preview"]))
+        # 다른 쌍은 다른 질문이다. 무음이면 나쁜 체크포인트다
+        status, reply = self.probe("P2_CKPT_PREVIEW", pair_id="p-s2e8_gpte15")
+        self.assertEqual((status, reply["cached"], reply["probe"]["result"]), (200, False, "checkpoint_bad"))
+        self.assertIsNone(reply["probe"]["preview"][0]["audio_wav_base64"])
+
+    def test_a_checkpoint_duller_than_the_base_is_bad(self) -> None:
+        self.baseline("bright")
+        self.keep(first="ok", second="clipped")
+        self.probe(sentences=["s03", "q01"])
+        for pair in ("p-s2e2_gpte4", "p-s2e8_gpte15"):
+            self.assertEqual(self.api("POST", self.pair_path(pair, "preview"))[1]["probe"]["result"], "checkpoint_bad", pair)
+
+    def test_a_preview_that_could_not_run_is_not_a_bad_checkpoint(self) -> None:
+        self.baseline("bright")
+        self.keep(first="error")
+        status, reply = self.api("POST", self.pair_path("p-s2e2_gpte4", "preview"))
+        self.assertEqual((status, reply["probe"]["result"]), (200, "engine_error"))
+        self.assertEqual(reply["routing"]["effective"]["checkpoint_branch"], None)
+
+    def test_a_run_that_was_never_evaluated_can_still_be_heard(self) -> None:
+        self.keep()
+        status, reply = self.api("POST", self.pair_path("p-s2e2_gpte4", "preview"), {"sentences": ["n01"]})
+        self.assertEqual((status, reply["probe"]["result"]), (200, "checkpoint_ok"), reply)
+        self.assertEqual([item["sentence"] for item in reply["probe"]["preview"]], ["n01"])
+        self.assertIsNone(reply["probe"]["preview"][0]["measured"]["base_high_ratio_db"])
+        self.assertEqual(len(self.api("POST", self.pair_path("p-s2e2_gpte4", "preview"))[1]["probe"]["preview"]), 2)
+
+    def test_rewinding_makes_a_new_candidate_with_its_lineage(self) -> None:
+        self.keep()
+        before = registry.load_state(self.project)
+        status, reply = self.api("POST", self.pair_path("p-s2e2_gpte4", "rewind"))
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply, {"model_id": f"{self.RUN}-p-s2e2-gpte4", "parent_model_id": self.RUN, "dataset_version": "dataset-v20260101"})
+        manifest = registry.load_manifest(self.project, reply["model_id"])
+        self.assertEqual((manifest["status"], manifest["parent_model_id"], manifest["dataset_version"]), ("staging", self.RUN, "dataset-v20260101"))
+        self.assertEqual((manifest["config"]["rewind"]["run_id"], manifest["config"]["rewind"]["pair_id"]), (self.RUN, "p-s2e2_gpte4"))
+        self.assertEqual([json.loads(path.read_text(encoding="utf-8"))["voice"] for path in self.project.weights(reply["model_id"])], [202, 202])
+        self.assertEqual((manifest["eval_summary"], registry.load_state(self.project)), ({}, before))  # 평가와 서빙은 다음 단계다
+        self.assertFalse(self.studio.running)
+        # 두 번 만들 수 없다
+        self.assertEqual(self.api("POST", self.pair_path("p-s2e2_gpte4", "rewind"))[0], 409)
+
+    def test_changed_or_missing_checkpoints_are_refused(self) -> None:
+        index = self.keep()
+        write(checkpoints.folder_of(self.project, self.RUN) / index["pairs"][0]["gpt"], "바뀜")
+        for action in ("preview", "rewind"):
+            with self.subTest(action=action):
+                self.assertEqual(self.api("POST", self.pair_path("p-s2e2_gpte4", action))[0], 409)
+                self.assertEqual(self.api("POST", self.pair_path("p-s2e9_gpte9", action))[0], 404)
+                self.assertEqual(self.api("POST", self.pair_path("p-s2e2_gpte4", action, run="ghost"))[0], 404)
+                self.assertEqual(self.api("GET", self.pair_path("p-s2e2_gpte4", action))[0], 405)
+        write(checkpoints.folder_of(self.project, self.RUN) / "index.json", "{")
+        self.assertEqual(self.api("POST", self.pair_path("p-s2e2_gpte4", "rewind"))[0], 409)
+        self.assertEqual({model["model_id"] for model in registry.manifests(self.project)}, {"base", self.RUN})
 
 
 class ReferenceVersioningTests(StudioTest):

@@ -3,7 +3,8 @@
 
 studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 모듈로 넘긴다.
 규칙 판정은 새로 만들지 않고 기존 원천(bundle_cli · intake · gate_check · promote · quality_gate_cli)을
-그대로 부른다. 대부분 읽기 전용이고, 바꾸는 것(번들 가져오기 · 카나리)만 Studio.busy 를 함께 쓴다.
+그대로 부른다. 대부분 읽기 전용이고, 바꾸는 것(번들 가져오기 · 카나리 · 되감기)과 GPU 를 쓰는 것(프로브 ·
+미리듣기)만 Studio.busy 를 함께 쓴다.
 
   GET  /api/voice-spec                        참조 음성 실측과 품질 게이트(11항목) 기준
   GET  /api/dataset                           데이터 스냅샷 목록 · 최신 스냅샷 · 작업용 번들 검증·게이트
@@ -15,6 +16,10 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   GET  /api/runs/config                       canary.json 학습 파라미터(읽기 전용, 경로·명령 제외)
   GET  /api/runs                              data/runs/*/job.json 실행 이력
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
+  GET  /api/runs/<id>/checkpoints             실행이 남긴 중간 체크포인트 쌍(파일·체크섬 확인 포함)
+  POST /api/runs/<id>/checkpoints/<쌍>/preview  그 쌍으로 실패 문장을 읽어 본다(GPU, P2_CKPT_PREVIEW). 등록하지 않는다
+  POST /api/runs/<id>/checkpoints/<쌍>/rewind   그 쌍을 새 staging 모델로 등록한다. 자동 평가는 ④ 에서 따로 한다
+  POST /api/routing/probe                     사람이 누르는 GPU 프로브(P1_BASE_REPRO · P2_CKPT_PREVIEW)
   GET  /api/models/<id>/gate                  자동 게이트 결과(파일 기반, 게이트 전 gate: null) + 버튼 준비 상태
   GET  /api/models/<id>/regression?baseline=  기준 모델과의 회귀 지표 · 청취 승인 요약(미측정=null)
   GET  /api/models/<id>/routing?baseline=     실패 회귀 라우팅 — 권장 조치·0-GPU 프로브·루프 차단기·탭 링크
@@ -35,11 +40,15 @@ import wave
 from pathlib import Path
 from urllib.parse import parse_qs
 
-import intake
+import checkpoints
 import failure_router
+import gate_migrate
+import gpu_probes
+import intake
 import promote
 import registry
 import studio_api
+from eval_tts import DEFAULT_SENTENCES, load_sentences
 from prepare_prompts import wav_info, write_atomic
 from quality_gate_cli import (
     ACTIVE_RMS_FAIL_DB,
@@ -135,6 +144,12 @@ def answer(studio, method: str, path: str, query: str, headers, read):
         ("GET", r"/api/runs/config", lambda: studio_api.Reply(runs_config(studio))),
         ("GET", r"/api/runs", lambda: studio_api.Reply(runs(studio))),
         ("GET", r"/api/runs/([\w.-]+)", lambda run: studio_api.Reply(run_detail(studio, run))),
+        ("GET", r"/api/runs/([\w.-]+)/checkpoints", lambda run: studio_api.Reply(run_checkpoints(studio, run))),
+        ("POST", r"/api/runs/([\w.-]+)/checkpoints/([\w.-]+)/preview",
+         lambda run, pair: studio_api.Reply(checkpoint_preview(studio, run, pair, read(studio_api.MAX_JSON)))),
+        ("POST", r"/api/runs/([\w.-]+)/checkpoints/([\w.-]+)/rewind",
+         lambda run, pair: studio_api.Reply(checkpoint_rewind(studio, run, pair))),
+        ("POST", r"/api/routing/probe", lambda: studio_api.Reply(routing_probe(studio, query, read(studio_api.MAX_JSON)))),
         ("GET", r"/api/models/([\w.-]+)/gate", lambda model: studio_api.Reply(model_gate(studio, model))),
         ("GET", r"/api/models/([\w.-]+)/regression",
          lambda model: studio_api.Reply(model_regression(studio, model, query))),
@@ -675,8 +690,8 @@ def _tail(path: Path, lines: int) -> list[str]:
     return text.splitlines()[-lines:]
 
 
-def run_detail(studio, run_id: str) -> dict:
-    project = studio.project
+def _run_job(project, run_id: str) -> tuple[Path, dict]:
+    """(실행 폴더, job.json). 없는 실행이면 404, 읽을 수 없으면 409."""
     root = (project.data / "runs").resolve()
     folder = (root / run_id).resolve()
     try:
@@ -690,13 +705,183 @@ def run_detail(studio, run_id: str) -> dict:
         job = json.loads(job_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise studio_api.Problem(409, f"실행 기록을 읽을 수 없다: {job_path.name} ({exc})") from exc
+    return folder, job if isinstance(job, dict) else {}
+
+
+def run_detail(studio, run_id: str) -> dict:
+    project = studio.project
+    folder, job = _run_job(project, run_id)
     summary = _run_summary(project, folder) or {}
     return {
-        "job": job if isinstance(job, dict) else {},
+        "job": job,
         "summary": summary,
         "log_tail": _tail(folder / "job.log", studio_api.LOG_LINES),
         "log_lines": studio_api.LOG_LINES,
     }
+
+
+# --- 중간 체크포인트 (③) · GPU 프로브 (④) -------------------------------------------------------
+
+
+def run_checkpoints(studio, run_id: str) -> dict:
+    project = studio.project
+    folder, job = _run_job(project, run_id)
+    index = checkpoints.load(project, folder.name)  # 깨졌으면 Stop → 409
+    if index is None:
+        return {
+            "run_id": folder.name, "dataset_version": job.get("dataset_version"), "checkpoint_every": job.get("checkpoint_every") or 0,
+            "tracks": {"sovits": [], "gpt": []}, "pairs": [],
+            "note": "체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다",
+        }
+    return {
+        "run_id": folder.name, "dataset_version": index.get("dataset_version"), "checkpoint_every": index.get("checkpoint_every"),
+        "tracks": index["tracks"], "pairs": checkpoints.state(project, index),
+    }
+
+
+def _fields(body: bytes, *names: str) -> dict:
+    fields = _parse_json_body(body)
+    if not isinstance(fields, dict):
+        raise studio_api.Problem(422, "본문은 JSON 객체여야 한다.")
+    if unknown := sorted(set(fields) - set(names)):
+        raise studio_api.Problem(422, f"알 수 없는 요청 항목이다: {', '.join(unknown)}")
+    return fields
+
+
+def _sentences(fields: dict, default: list[str]) -> list[str]:
+    """요청이 고른 평가 문장. 고르지 않았으면 default."""
+    if "sentences" not in fields:
+        return default
+    known, asked = load_sentences(DEFAULT_SENTENCES), fields["sentences"]
+    if not isinstance(asked, list) or not asked or not all(isinstance(pid, str) and pid in known for pid in asked):
+        raise studio_api.Problem(422, "sentences 는 평가 문장 번호의 목록이어야 한다. 예: [\"s03\"]")
+    return list(dict.fromkeys(asked))
+
+
+def _require_idle(studio) -> None:
+    if studio.running:
+        raise studio_api.Problem(409, "학습이나 평가가 돌고 있다. 끝난 뒤에 다시 한다.")
+
+
+def _gate_at(project, gate_folder: object, model: str) -> tuple[dict, Path]:
+    """요청이 가리키는 게이트 결과. data/gates 밖이면 422, 없으면 404."""
+    root = (project.data / "gates").resolve()
+    folder = (project.root / gate_folder).resolve() if isinstance(gate_folder, str) and gate_folder else root
+    if root not in folder.parents:
+        raise studio_api.Problem(422, "gate_folder 는 data/gates 아래의 폴더여야 한다.")
+    path = folder / "gate.json"
+    if not path.is_file():
+        raise studio_api.Problem(404, f"없는 게이트 결과다: {gate_folder}", code="not_found")
+    try:
+        gate = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(gate, dict):
+            raise ValueError("JSON 객체가 아니다")
+    except (OSError, ValueError) as exc:
+        raise studio_api.Problem(409, f"게이트 결과를 읽을 수 없다: {gate_folder} ({exc})") from exc
+    if gate.get("model_id", model) != model:
+        raise studio_api.Problem(422, f"{model} 의 게이트 결과가 아니다: {gate_folder}")
+    if not isinstance(gate.get("failure_codes"), list):  # v1 게이트는 옆에 둔 분류 결과를 쓴다
+        gate["failure_codes"] = (gate_migrate.read_sidecar(path, gate) or {}).get("failure_codes") or []
+    return gate, folder
+
+
+def _pair_of(project, run_id: str, pair_id: str | None) -> tuple[dict, dict]:
+    """(목록, 쌍). pair_id 가 없으면 첫 쌍. 없는 쌍이면 404, 목록이 깨졌으면 Stop → 409."""
+    index = checkpoints.load(project, run_id)
+    pair = checkpoints.find(index, pair_id) if pair_id is not None else next(iter((index or {}).get("pairs", [])), None)
+    if pair is None:
+        raise studio_api.Problem(404, f"없는 체크포인트다: {run_id} {pair_id or ''}".rstrip(), code="not_found")
+    return index, pair
+
+
+def _preview(studio, run_id: str, pair_id: str | None, model: str, gate: dict | None, folder: Path | None, fields: dict) -> tuple[dict, bool]:
+    project = studio.project
+    index, pair = _pair_of(project, run_id, pair_id)
+    known = list(load_sentences(DEFAULT_SENTENCES))
+    failed = [pid for pid in failure_router.failed_sentences(gate or {}) if pid in known]
+    sentences = _sentences(fields, (failed or known)[:gpu_probes.PREVIEW_SENTENCES])
+    with studio.busy:
+        _require_idle(studio)
+        return gpu_probes.checkpoint_preview(
+            project, run_id=run_id, index=index, pair=pair, model_id=model, gate=gate, gate_folder=folder, sentences=sentences,
+        )
+
+
+def routing_probe(studio, query: str, body: bytes) -> dict:
+    """사람이 누른 GPU 프로브 하나를 돌리고, 그 결과를 반영한 라우팅을 함께 돌려준다."""
+    fields = _fields(body, "model", "gate_folder", "probe_id", "sentences", "pair_id")
+    probe_id = fields.get("probe_id")
+    if probe_id not in (failure_router.P1_BASE_REPRO, failure_router.P2_CKPT_PREVIEW):
+        raise studio_api.Problem(422, f"여기서 돌릴 수 없는 프로브다: {probe_id}. P1_BASE_REPRO 와 P2_CKPT_PREVIEW 만 된다. "
+                                      "P0·P3·P7 은 자동으로 돌고, P4·P5 는 아직 없다.")
+    model = fields.get("model")
+    if not isinstance(model, str) or not model:
+        raise studio_api.Problem(422, "model 은 등록된 모델 이름이어야 한다.")
+    studio._model(model)  # 404
+    gate, folder = _gate_at(studio.project, fields.get("gate_folder"), model)
+    if probe_id == failure_router.P2_CKPT_PREVIEW:
+        pair_id = fields.get("pair_id")
+        if pair_id is not None and not isinstance(pair_id, str):
+            raise studio_api.Problem(422, "pair_id 는 문자열이어야 한다.")
+        probe, cached = _preview(studio, model, pair_id, model, gate, folder, fields)
+    else:
+        if "pair_id" in fields:
+            raise studio_api.Problem(422, "pair_id 는 P2_CKPT_PREVIEW 에만 쓴다.")
+        probe, cached = _base_repro(studio, model, gate, folder, fields)
+    # Studio.busy 는 다시 잡을 수 없는 잠금이고 model_routing 도 잡으므로, 놓은 뒤에 부른다
+    return {"probe": probe, "cached": cached, "routing": model_routing(studio, model, query)}
+
+
+def _base_repro(studio, model: str, gate: dict, folder: Path, fields: dict) -> tuple[dict, bool]:
+    project = studio.project
+    baseline = gate.get("baseline")
+    if not isinstance(baseline, str) or not (project.models / baseline / "manifest.json").is_file():
+        raise studio_api.Problem(409, f"게이트의 기준 모델이 등록돼 있지 않다: {baseline}")
+    known = load_sentences(DEFAULT_SENTENCES)
+    sentences = _sentences(fields, [pid for pid in failure_router.failed_sentences(gate) if pid in known][:1])
+    if not sentences:
+        raise studio_api.Problem(422, "이 게이트에는 실패한 문장이 없다. sentences 로 문장을 고른다.")
+    with studio.busy:
+        _require_idle(studio)
+        return gpu_probes.base_repro(project, model_id=model, gate=gate, gate_folder=folder, sentences=sentences)
+
+
+def checkpoint_preview(studio, run_id: str, pair_id: str, body: bytes) -> dict:
+    """③ 의 미리듣기. ④ 의 P2_CKPT_PREVIEW 와 같은 프로브이고, 평가하지 않은 실행도 들어 볼 수 있다."""
+    project = studio.project
+    folder, job = _run_job(project, run_id)
+    fields = _fields(body, "sentences") if body.strip() else {}
+    model = str(job.get("model_id") or folder.name)
+    gate, gate_folder = None, None
+    registered = (project.models / model / "manifest.json").is_file()
+    if registered:
+        gate, path, _kind, _sidecar = failure_router.load_gate(project, model, registry.load_manifest(project, model))
+        gate_folder = path.parent if gate and path else None
+    probe, cached = _preview(studio, folder.name, pair_id, model, gate if gate_folder else None, gate_folder, fields)
+    return {"probe": probe, "cached": cached, "routing": model_routing(studio, model, "") if registered else None}
+
+
+def checkpoint_rewind(studio, run_id: str, pair_id: str) -> dict:
+    """체크포인트 한 쌍을 새 staging 모델로 등록한다. 서비스는 그대로이고 자동 평가부터 다시 거쳐야 한다."""
+    project = studio.project
+    folder, job = _run_job(project, run_id)
+    index, pair = _pair_of(project, folder.name, pair_id)
+    source = str(job.get("model_id") or folder.name)
+    model_id = f"{folder.name}-{pair['pair_id']}".replace("_", "-")  # 모델 이름에는 밑줄을 쓸 수 없다(manifest.schema.json)
+    with studio.busy:
+        _require_idle(studio)
+        if (project.model(model_id)).exists():
+            raise studio_api.Problem(409, f"이미 만든 후보다: {model_id}")
+        weights = checkpoints.verify(project, index, pair)
+        registered = (project.models / source / "manifest.json").is_file()
+        config = dict(registry.load_manifest(project, source)["config"]) if registered else {}
+        config.pop("registered_epochs", None)  # 원래 모델(마지막 쌍)의 에포크다. 이 모델의 것은 rewind 에 적는다
+        epochs = {kind: item["epoch"] for kind, item in checkpoints.recorded(index, pair).items()}
+        manifest = registry.register(
+            project, model_id, *weights, parent=source, dataset_version=job.get("dataset_version"),
+            config={**config, "rewind": {"run_id": folder.name, **{key: pair[key] for key in ("pair_id", "gpt", "sovits", "progress")}, "epochs": epochs}},
+        )
+    return {key: manifest[key] for key in ("model_id", "parent_model_id", "dataset_version")}
 
 
 # --- ④ Eval & Canary -------------------------------------------------------------------------
