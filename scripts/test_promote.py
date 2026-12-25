@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 import promote
+import gate_check
 import registry
 from fakes import write
 from fixtures import ReadyTest, listening
@@ -32,8 +33,9 @@ class PromoteTest(ReadyTest):
         self.assertEqual((registry.load_state(self.project), registry.manifests(self.project), registry.events(self.project)), before)
         return out
 
-    def pass_gate(self, name: str = "cand", baseline: str = "base") -> None:
-        registry.record_evaluation(self.project, name, gate={"passed": True, "baseline": baseline, "at": registry.now()})
+    def pass_gate(self, name: str = "cand", baseline: str = "base", reference: dict | None = None) -> None:
+        ref = gate_check.reference_snapshot(self.project) if reference is None else reference
+        registry.record_evaluation(self.project, name, gate={"passed": True, "baseline": baseline, "at": registry.now(), "reference": ref})
 
     def results(self, data: dict) -> str:
         return str(write(self.tmp / "eval_results.json", json.dumps(data)))
@@ -122,6 +124,40 @@ class CanaryTests(PromoteTest):
         path.chmod(0o644)
         write(path, "{}")
         self.assertIn("gpt.ckpt", self.refused("canary", "cand", "--weight", "10"))
+
+    # --- D3: 참조 sha 가 없는(v1) 합격 게이트·다른 참조의 게이트는 카나리 전에 재평가 ---
+
+    def test_a_legacy_gate_without_reference_must_be_re_evaluated(self) -> None:
+        registry.record_evaluation(self.project, "cand", gate={"passed": True, "baseline": "base", "at": registry.now()})
+        out = self.refused("canary", "cand", "--weight", "10")
+        self.assertIn("재평가 필요", out)
+        self.assertIn("참조 기록이 없다", out)
+        self.assertIn("gate_check.py cand", out)
+        self.assertEqual(self.state["canary"], None)
+
+    def test_a_gate_made_with_another_reference_must_be_re_evaluated(self) -> None:
+        self.pass_gate(reference={"audio": "data/eval/ref.wav", "sha256": "0" * 64, "text_sha256": "1" * 64})
+        out = self.refused("canary", "cand", "--weight", "10")
+        self.assertIn("재평가 필요", out)
+        self.assertIn("참조 음성이 게이트 때와 다르다", out)
+        self.assertEqual(self.state["canary"], None)
+
+    def test_a_reference_recorded_gate_may_go_out(self) -> None:
+        self.pass_gate()
+        self.run_ok("canary", "cand", "--weight", "10")
+        self.assertEqual(self.state["canary"], "cand")
+
+    def test_a_reference_change_after_a_pass_blocks_all_traffic_and_promotion(self) -> None:
+        self.pass_gate()
+        self.run_ok("canary", "cand", "--weight", "10")
+        self.approve()
+        (self.project.data / "eval" / "ref.wav").write_bytes(
+            (self.project.data / "eval" / "ref.wav").read_bytes()[:-2] + b"\x00\x00"
+        )
+        out = self.refused("promote", "cand")
+        self.assertIn("재평가 필요", out)
+        self.assertIn("참조 음성이 게이트 때와 다르다", out)
+        self.assertEqual(self.state["prod"], "base")
 
 
 class ForceTests(PromoteTest):

@@ -16,7 +16,8 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   GET  /api/runs                              data/runs/*/job.json 실행 이력
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
   GET  /api/models/<id>/gate                  자동 게이트 결과(파일 기반, 게이트 전 gate: null) + 버튼 준비 상태
-  GET  /api/models/<id>/regression?baseline=  기준 모델과의 회귀 지표 · 청취 승인 요약
+  GET  /api/models/<id>/regression?baseline=  기준 모델과의 회귀 지표 · 청취 승인 요약(미측정=null)
+  GET  /api/models/<id>/routing?baseline=     실패 회귀 라우팅 — 권장 조치·0-GPU 프로브·루프 차단기·탭 링크
   POST /api/models/<id>/canary                카나리 비중 10 → 50 → 100
 
 오류 계약: 404 없는 모델·실행·질의, 409 조건 미충족·충돌·손상, 422 형식 오류, 413 본문 초과.
@@ -35,6 +36,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import intake
+import failure_router
 import promote
 import registry
 import studio_api
@@ -136,6 +138,8 @@ def answer(studio, method: str, path: str, query: str, headers, read):
         ("GET", r"/api/models/([\w.-]+)/gate", lambda model: studio_api.Reply(model_gate(studio, model))),
         ("GET", r"/api/models/([\w.-]+)/regression",
          lambda model: studio_api.Reply(model_regression(studio, model, query))),
+        ("GET", r"/api/models/([\w.-]+)/routing",
+         lambda model: studio_api.Reply(model_routing(studio, model, query))),
         ("POST", r"/api/models/([\w.-]+)/canary",
          lambda model: studio_api.Reply(model_canary(studio, model, read(studio_api.MAX_JSON)))),
     )
@@ -810,23 +814,29 @@ def _regression_rows(project, gate: dict) -> list[dict]:
 
     cer_limit = number(limits.get("max_cer_increase"))
     cer_delta = number(cer.get("difference"))
+    cer_value_ok = cer_delta is not None and cer_limit is not None and cer.get("candidate") is not None
     rows.append({
         "metric": "CER", "unit": "%", "baseline": number(cer.get("baseline")), "candidate": number(cer.get("candidate")),
         "delta": cer_delta, "interval": cer.get("interval"), "limit": cer_limit,
         "limit_label": f"증가 +{cer_limit}%p 이내" if cer_limit is not None else None,
-        "pass": bool(cer_delta is not None and cer_limit is not None and cer_delta <= cer_limit),
+        "pass": (cer_delta <= cer_limit) if cer_value_ok else None,
+        "status": ("pass" if cer_delta <= cer_limit else "fail") if cer_value_ok else "not_evaluated",
     })
     rtf, rtf_limit = number(gate.get("rtf")), number(limits.get("max_rtf"))
+    rtf_ok = rtf is not None and rtf_limit is not None
     rows.append({
         "metric": "RTF", "unit": "", "baseline": None, "candidate": rtf, "delta": None, "limit": rtf_limit,
         "limit_label": f"{rtf_limit} 이내" if rtf_limit is not None else None,
-        "pass": bool(rtf is not None and rtf_limit is not None and rtf <= rtf_limit),
+        "pass": (rtf <= rtf_limit) if rtf_ok else None,
+        "status": ("pass" if rtf <= rtf_limit else "fail") if rtf_ok else "not_evaluated",
     })
     p95_sec, p95_limit = number(gate.get("p95_sec")), number(limits.get("max_p95_sec"))
+    p95_ok = p95_sec is not None and p95_limit is not None
     rows.append({
         "metric": "p95", "unit": "초", "baseline": None, "candidate": p95_sec, "delta": None, "limit": p95_limit,
         "limit_label": f"{p95_limit}초 이내" if p95_limit is not None else None,
-        "pass": bool(p95_sec is not None and p95_limit is not None and p95_sec <= p95_limit),
+        "pass": (p95_sec <= p95_limit) if p95_ok else None,
+        "status": ("pass" if p95_sec <= p95_limit else "fail") if p95_ok else "not_evaluated",
     })
     return rows
 
@@ -867,11 +877,37 @@ def model_regression(studio, model: str, query: str) -> dict:
     reply["gate"] = _gate_brief(record)
     reply["rows"] = _regression_rows(project, gate)
     reply["failures"] = list(gate.get("reasons") or [])
+    evaluated = gate.get("metrics_evaluated") if isinstance(gate.get("metrics_evaluated"), dict) else None
+    reply["metrics_evaluated"] = {
+        "cer": bool(evaluated.get("cer")) if evaluated else gate.get("cer") is not None,
+        "rtf": bool(evaluated.get("rtf")) if evaluated else gate.get("rtf") is not None,
+        "p95": bool(evaluated.get("p95")) if evaluated else gate.get("p95_sec") is not None,
+    }
+    reply["not_evaluated"] = [row["metric"] for row in reply["rows"] if row["status"] == "not_evaluated"]
+    gate_baseline = gate.get("baseline")
+    reply["gate_baseline"] = gate_baseline
+    reply["baseline_guard"] = {
+        "gate_baseline": gate_baseline,
+        "requested_baseline": baseline,
+        "requested_differs": bool(gate_baseline) and gate_baseline != baseline,
+        "message": (
+            f"화면 회귀 기준({baseline})이 게이트 기준({gate_baseline})과 다릅니다. "
+            f"라우팅은 게이트 기준({gate_baseline})으로 판정합니다."
+        ) if gate_baseline and gate_baseline != baseline else None,
+    }
     if record.get("baseline") != baseline:
         reply["reason"] = f"자동 게이트의 비교 대상은 {record.get('baseline')} 이고 요청한 기준은 {baseline} 이다. 기준이 바뀌면 자동 평가를 다시 한다."
     else:
         reply["comparable"] = True
     return reply
+
+
+def model_routing(studio, model: str, query: str) -> dict:
+    """실패 회귀 라우팅 (§9 Phase A): 권장 회귀 조치·0-GPU 프로브·루프 차단기·대상 탭 링크."""
+    studio._model(model)  # 404
+    requested = _query(query, "baseline")
+    with studio.busy:
+        return failure_router.routing_for_model(studio.project, model, requested_baseline=requested, append=True)
 
 
 def model_canary(studio, model: str, body: bytes) -> dict:

@@ -79,6 +79,29 @@ class SpeakTests(VoiceTest):
         self.assertEqual(self.failure(mode="error"), "http")
         self.assertEqual(self.failure(speak_sec=1.5), "timeout")
 
+    def test_failures_carry_a_structured_code_and_evidence(self) -> None:
+        # 실패 상태 그래프가 문자열을 읽지 않도록 판정하는 자리에서 코드·근거를 남긴다
+        cases = {
+            "silent": ("SILENT_OUTPUT", {"threshold_dbfs": self.project.config["synthesis"]["silence_dbfs"]}),
+            "empty": ("ENGINE_ERROR", {"engine_kind": "audio_unreadable"}),
+            "error": ("ENGINE_ERROR", {"engine_kind": "http", "http_status": 400}),
+        }
+        for mode, (code, evidence) in cases.items():
+            with self.subTest(mode=mode), self.assertRaises(engine.EngineError) as caught:
+                self.speak(mode=mode)
+            error = caught.exception
+            self.assertEqual(error.code, code)
+            for key, value in evidence.items():
+                self.assertEqual(error.evidence.get(key), value, error.evidence)
+        with self.assertRaises(engine.EngineError) as caught:
+            self.speak(speak_sec=1.5)
+        self.assertEqual(caught.exception.code, "ENGINE_ERROR")
+        self.assertEqual(caught.exception.evidence.get("engine_kind"), "timeout")
+        # 무음 근거는 실제 측정값이다
+        with self.assertRaises(engine.EngineError) as caught:
+            self.speak(mode="silent")
+        self.assertLess(caught.exception.evidence["loudness_dbfs"], -90)
+
     def test_a_server_that_is_gone_is_a_network_error(self) -> None:
         with self.assertRaises(engine.EngineError) as caught:
             engine.Engine(self.project, self.project.config["engine"]["ports"][0]).speak("안녕하세요.", timeout=1)

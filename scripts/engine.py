@@ -45,11 +45,18 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class EngineError(Exception):
-    """합성 실패. kind 는 timeout(답이 없음), network(연결 안 됨), http(거절), audio(빈 소리나 무음)."""
+    """합성 실패. kind 는 timeout(답이 없음), network(연결 안 됨), http(거절), audio(빈 소리나 무음).
 
-    def __init__(self, kind: str, message: str) -> None:
+    code·evidence 는 실패 상태 그래프(`failure_codes.py`)가 문자열을 읽지 않고 분류할 수 있게
+    판정하는 그 자리에서 남기는 구조화 값이다. 예: code="SILENT_OUTPUT",
+    evidence={"loudness_dbfs": -64.0, "threshold_dbfs": -50.0}.
+    """
+
+    def __init__(self, kind: str, message: str, code: str | None = None, evidence: dict | None = None) -> None:
         super().__init__(message)
         self.kind = kind
+        self.code = code or "ENGINE_ERROR"
+        self.evidence = dict(evidence or {})
 
 
 def measure(wav: bytes) -> tuple[float, float, int]:
@@ -60,9 +67,10 @@ def measure(wav: bytes) -> tuple[float, float, int]:
                 raise wave.Error("16-bit 가 아니다")
             rate, samples = file.getframerate(), array("h", file.readframes(file.getnframes()))
     except (wave.Error, EOFError, ValueError) as exc:
-        raise EngineError("audio", f"WAV 로 읽을 수 없다({len(wav)}바이트, {exc})") from exc
+        raise EngineError("audio", f"WAV 로 읽을 수 없다({len(wav)}바이트, {exc})",
+                          evidence={"engine_kind": "audio_unreadable"}) from exc
     if not samples:
-        raise EngineError("audio", "소리가 비어 있다")
+        raise EngineError("audio", "소리가 비어 있다", evidence={"engine_kind": "audio_empty"})
     power = sum(map(mul, samples, samples)) / len(samples)
     clipped = 0
     if max(samples) >= FULL_SCALE or min(samples) <= -FULL_SCALE:
@@ -125,7 +133,8 @@ class Engine:
         """(GPT, SoVITS) 가중치로 말할 준비를 한다. 꺼져 있으면 켜고, 다른 가중치가 올라가 있으면 바꾼다."""
         for path in weights:
             if not path.is_file():
-                raise EngineError("http", f"가중치 파일이 없다: {path}")
+                raise EngineError("http", f"가중치 파일이 없다: {path}",
+                                  evidence={"engine_kind": "weights_missing", "path": str(path)})
         process = self.process
         if process is None or process.poll() is not None:
             self._start(weights)
@@ -142,7 +151,7 @@ class Engine:
             return False
         with contextlib.suppress(EngineError):
             self._call("/control?command=exit", timeout=5)
-        self._wait(lambda: not _listening(self.port), 10, f"포트를 다른 프로그램이 쓰고 있다: {self.port}")
+        self._wait(lambda: not _listening(self.port), 10, f"포트를 다른 프로그램이 쓰고 있다: {self.port}", evidence_kind="port_busy")
         return True
 
     def _start(self, weights: tuple[Path, Path]) -> None:
@@ -169,9 +178,9 @@ class Engine:
                 cwd=self.project.sovits_root, stdin=subprocess.DEVNULL, stdout=file, stderr=file, start_new_session=True,
             )
         # 모델을 다 올린 뒤에야 포트가 열린다.
-        self._wait(lambda: _listening(self.port), settings["start_timeout_sec"], "엔진이 켜지지 않는다", process)
+        self._wait(lambda: _listening(self.port), settings["start_timeout_sec"], "엔진이 켜지지 않는다", process, evidence_kind="start_failed")
 
-    def _wait(self, done, seconds: float, problem: str, process: subprocess.Popen | None = None) -> None:
+    def _wait(self, done, seconds: float, problem: str, process: subprocess.Popen | None = None, *, evidence_kind: str | None = None) -> None:
         deadline = time.monotonic() + seconds
         while not done():
             died = process is not None and process.poll() is not None
@@ -179,7 +188,11 @@ class Engine:
                 self.stop()
                 log = self.project.data / "engine" / f"{self.port}.log"
                 tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if process else []
-                raise EngineError("network" if died else "timeout", " / ".join([problem, *tail]))
+                kind = "network" if died else "timeout"
+                evidence = {"engine_kind": evidence_kind or ("start_failed" if died else "timeout"), "timeout_sec": seconds}
+                if tail:
+                    evidence["log_tail"] = " / ".join(tail)
+                raise EngineError(kind, " / ".join([problem, *tail]), evidence=evidence)
             time.sleep(0.05)
 
     def stop(self) -> None:
@@ -197,11 +210,13 @@ class Engine:
                 return response.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:300].decode("utf-8", errors="replace")
-            raise EngineError("http", f"엔진이 거절했다({exc.code}): {detail}") from exc
+            raise EngineError("http", f"엔진이 거절했다({exc.code}): {detail}",
+                              evidence={"engine_kind": "http", "http_status": exc.code, "message_excerpt": detail[:200]}) from exc
         except (OSError, http.client.HTTPException) as exc:
             if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
-                raise EngineError("timeout", f"엔진이 {timeout:.0f}초 안에 답하지 않았다") from exc
-            raise EngineError("network", f"엔진에 연결하지 못했다: {exc}") from exc
+                raise EngineError("timeout", f"엔진이 {timeout:.0f}초 안에 답하지 않았다",
+                                  evidence={"engine_kind": "timeout", "timeout_sec": timeout}) from exc
+            raise EngineError("network", f"엔진에 연결하지 못했다: {exc}", evidence={"engine_kind": "network"}) from exc
 
     def speak(
         self,
@@ -227,7 +242,10 @@ class Engine:
         wav = self._call("/tts", timeout, build_payload(text, (audio, script), merged))
         loudness = measure(wav)[1]
         if loudness < silence:
-            raise EngineError("audio", f"무음이 돌아왔다({loudness:.0f} dBFS)")
+            raise EngineError(
+                "audio", f"무음이 돌아왔다({loudness:.0f} dBFS)",
+                code="SILENT_OUTPUT", evidence={"loudness_dbfs": round(loudness, 2), "threshold_dbfs": silence},
+            )
         return wav
 
 

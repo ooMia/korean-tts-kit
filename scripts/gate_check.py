@@ -15,6 +15,10 @@
 - 음성과 점수는 data/gates/<시각>-<model_id>/ 에 남고, 판정은 그 모델의 manifest.json 에 적힌다.
 - 받아쓰기는 CPU 로 하며, 그동안 GPU 는 서비스에 돌려준다.
 
+`gate.json` 은 v2(schema_version 2)다. 실패는 문자열을 다시 읽지 않고 판정하는 자리에서 구조화 코드
+(`sentence_failures` · `failure_codes[]`, 계약은 `failure_codes.py`)로 적는다. 게이트가 쓴 참조 음성의
+내용 해시(`reference.sha256`)도 함께 남겨, 참조가 바뀐 뒤의 합격 게이트를 `promote.require` 가 거른다.
+
 종료 코드: 0 통과, 1 통과하지 못함, 2 입력 문제, 3 GPU 가 쓰이는 중이라 지금은 못 함
 """
 
@@ -22,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import math
@@ -31,6 +36,7 @@ import time
 
 import engine
 import eval_tts
+import failure_codes
 import prepare_eval_set
 import registry
 from engine import Engine, EngineError
@@ -43,12 +49,67 @@ def p95(values: list[float]) -> float:
     return sorted(values)[math.ceil(0.95 * len(values)) - 1]
 
 
+def _gateway_stats(project: Project) -> dict | None:
+    """게이트웨이 요청 통계(requests.jsonl) 요약. 게이트 때의 참조용."""
+    try:
+        lines = project.request_log.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    seen: dict[str, list[dict]] = {}
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("model"), str):
+            seen.setdefault(entry["model"], []).append(entry)
+    if not seen:
+        return None
+    summary = {}
+    for model, requests in seen.items():
+        answered = [r["elapsed_sec"] for r in requests if r.get("ok")]
+        summary[model] = {
+            "count": len(requests),
+            "failed": len(requests) - len(answered),
+            "p95_sec": round(p95(answered), 3) if answered else None,
+        }
+    return summary
+
+
 def conditions(project: Project) -> str:
     limits = project.config["gate"]
     return (
         f"생성 실패·무음·클리핑 0건, CER 증가 {limits['max_cer_increase']}%p 이내, "
         f"RTF {limits['max_rtf']} 이내, p95 {limits['max_p95_sec']}초 이내"
     )
+
+
+def reference_snapshot(project: Project) -> dict:
+    """게이트가 쓰는 참조 음성의 스냅샷 — 내용 해시(sha256)·대본 해시·포인터 갱신 시각.
+
+    이 값이 gate.json v2 의 `reference` 로 남고, `promote.require` 와 라우터가 지금 참조와 비교한다.
+    """
+    audio, text = engine.reference(project)
+    try:
+        relative = audio.resolve().relative_to(project.root.resolve()).as_posix()
+    except ValueError:
+        relative = str(audio)
+    updated_at = None
+    pointer = project.data / "eval" / "ref.current.json"
+    try:
+        data = json.loads(pointer.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and data.get("file") == audio.name:
+        updated_at = data.get("updated_at")
+    digest = registry.sha256(audio)
+    return {
+        "audio": relative,
+        "sha256": digest,
+        "sha12": digest[:12],
+        "text_sha256": hashlib.sha256(text.strip().encode("utf-8")).hexdigest(),
+        "pointer_updated_at": updated_at,
+    }
 
 
 def missing(project: Project) -> list[str]:
@@ -80,32 +141,82 @@ class Gate:
         self.limits = project.config["gate"]
         self.baseline = registry.load_state(project)["prod"]
         self.sentences = eval_tts.load_sentences(eval_tts.DEFAULT_SENTENCES)
-        registry.load_manifest(project, model_id)
+        manifest = registry.load_manifest(project, model_id)
+        self.dataset_version = manifest.get("dataset_version")
         if model_id == self.baseline:
             raise InputError(f"지금 서비스하는 모델이다: {model_id}. 비교할 새 모델을 지정한다.")
+        self.folder = None
+        self.reference: dict | None = None
+        self.reference_end: dict | None = None
+        self.takes: dict[str, dict] = {}
+        self.baseline_takes: dict[str, dict] = {}
+        self.failures: list[str] = []
+        self.baseline_failures: list[str] = []
+        self.sentence_failures: dict[str, dict] = {}
+        self.baseline_sentence_failures: dict[str, dict] = {}
+        self.blocker: dict | None = None
+        self.blocker_message: str | None = None
 
     # --- GPU 를 쓰는 부분 ---
 
     def synthesize(self) -> None:
-        for model_id in (self.baseline, self.model_id):
-            registry.verify_weights(self.project, model_id)
         self.folder = self.project.data / "gates" / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.model_id}"
+        self.reference = reference_snapshot(self.project)
+        for model_id in (self.baseline, self.model_id):
+            try:
+                registry.verify_weights(self.project, model_id)
+            except Rejected as exc:
+                self.blocker = {"code": "WEIGHTS_CHANGED", "detail": {"model_id": model_id, "message": str(exc)}}
+                self.blocker_message = str(exc)
+                return
         gateway = self.project.config["gateway"]
         speaker = Engine(self.project, self.project.config["engine"]["ports"][0])
         try:
-            _, failures = self._read(speaker, self.baseline, gateway["sync_budget_sec"])
-            if failures:
-                raise Rejected(f"기준 모델이 문장을 다 읽지 못해 비교할 수 없다({self.baseline}). " + " / ".join(failures[:3]))
+            self.baseline_takes, self.baseline_failures, self.baseline_sentence_failures = self._read(
+                speaker, self.baseline, gateway["sync_budget_sec"]
+            )
+            if self.baseline_failures:
+                self.blocker = {
+                    "code": "BASELINE_UNREADABLE",
+                    "detail": {
+                        "baseline_model": self.baseline,
+                        "failures_count": len(self.baseline_failures),
+                        "first_failures": [
+                            {"sentence": record.get("sentence"), "code": record.get("code"), "detail": record.get("detail")}
+                            for record in self.baseline_sentence_failures.values()
+                        ],
+                    },
+                }
+                self.blocker_message = (
+                    f"기준 모델이 문장을 다 읽지 못해 비교할 수 없다({self.baseline}). "
+                    + " / ".join(self.baseline_failures[:3])
+                )
+                return
             # 새 모델은 카나리로 나갔을 때와 같은 시간 안에 답해야 한다
-            self.takes, self.failures = self._read(speaker, self.model_id, gateway["canary_timeout_sec"])
+            self.takes, self.failures, self.sentence_failures = self._read(
+                speaker, self.model_id, gateway["canary_timeout_sec"]
+            )
         finally:
             speaker.stop()
 
-    def _read(self, speaker: Engine, model_id: str, timeout: float) -> tuple[dict[str, dict], list[str]]:
-        """평가 문장을 읽어 저장한다. (문장별 걸린 시간과 소리 길이, 실패 이유)"""
+    def _record(self, sentence: str | None, exc: EngineError) -> dict:
+        detail = dict(exc.evidence or {})
+        if not detail.get("engine_kind"):
+            detail["engine_kind"] = {
+                "timeout": "timeout", "network": "network", "http": "http", "audio": "audio_unreadable",
+            }.get(exc.kind, exc.kind)
+        code = exc.code or "ENGINE_ERROR"
+        if code != "SILENT_OUTPUT":
+            detail.setdefault("message_excerpt", str(exc)[:200])
+        return {"sentence": sentence, "code": code, "detail": detail}
+
+    def _read(self, speaker: Engine, model_id: str, timeout: float) -> tuple[dict[str, dict], list[str], dict[str, dict]]:
+        """평가 문장을 읽어 저장한다. (문장별 걸린 시간과 소리 길이, 실패 이유, 구조화 실패 레코드)"""
         folder = self.folder / model_id
-        folder.mkdir(parents=True)
-        takes, failures = {}, []
+        folder.mkdir(parents=True, exist_ok=True)
+        takes: dict[str, dict] = {}
+        failures: list[str] = []
+        records: dict[str, dict] = {}
         what = "준비"
         try:
             speaker.ensure(self.project.weights(model_id))
@@ -119,6 +230,7 @@ class Gate:
                     if exc.kind in ("timeout", "network"):  # 엔진이 멈췄으므로 나머지도 답하지 못한다
                         raise
                     failures.append(f"{what}: {exc}")
+                    records[what] = self._record(what, exc)
                     continue
                 elapsed = time.monotonic() - started
                 seconds, _, clipped = engine.measure(wav)
@@ -126,31 +238,109 @@ class Gate:
                 takes[what] = {"elapsed_sec": round(elapsed, 3), "audio_sec": round(seconds, 3)}
                 if clipped >= self.limits["clip_run"]:
                     failures.append(f"{what}: 클리핑(최대 진폭에 {clipped}샘플 이어서 붙었다)")
+                    records[what] = {
+                        "sentence": what, "code": "CLIPPING",
+                        "detail": {"run_samples": clipped, "clip_run": self.limits["clip_run"], "source": "gate",
+                                   "threshold": "abs >= 32767 연속"},
+                    }
         except EngineError as exc:
             failures.append(f"{what}: {exc}")
+            records[what] = self._record(what if what != "준비" else None, exc)
         print(f"{model_id}: {len(takes)}/{len(self.sentences)}문장을 읽었다", flush=True)
-        return takes, failures
+        return takes, failures, records
 
     # --- GPU 를 쓰지 않는 부분 ---
 
-    def judge(self) -> None:
-        """조건을 따져 manifest 에 적는다. 통과하지 못하면 Rejected."""
-        result = {
+    def _summary(self) -> dict:
+        """schema_version 2 gate.json 의 틀. 나머지 키는 judge 가 채운다."""
+        return {
+            "schema_version": failure_codes.SCHEMA_VERSION,
+            "model_id": self.model_id,
             "passed": False,
             "baseline": self.baseline,
             "at": registry.now(),
             "folder": self.folder.relative_to(self.project.root).as_posix(),
             "limits": self.limits,
-            "reasons": self.failures,
+            "reference": self.reference,
+            "reference_end": self.reference_end,
+            "dataset_version": self.dataset_version,
+            "reasons": [],
+            "takes": self.takes,
+            "baseline_takes": self.baseline_takes,
+            "sentence_failures": {
+                pid: {"code": record["code"], "detail": record["detail"]}
+                for pid, record in self.sentence_failures.items()
+            },
+            "metrics_evaluated": {"cer": False, "rtf": False, "p95": False, "clarity": False, "bandwidth": False, "loudness": False},
+            "measurements": {
+                "candidate": {
+                    "sentences_ok": len(self.takes),
+                    "sentences_failed": len(self.sentences) - len(self.takes),
+                    "clarity_db_median": None, "high_ratio_db_median": None, "active_rms_dbfs_median": None,
+                },
+                "baseline": {
+                    "sentences_ok": len(self.baseline_takes),
+                    "sentences_failed": len(self.sentences) - len(self.baseline_takes),
+                    "clarity_db_median": None, "high_ratio_db_median": None, "active_rms_dbfs_median": None,
+                },
+            },
+            "failure_codes": [],
         }
+
+    def _context(self, result: dict, records: list[dict]) -> dict:
+        return {
+            "model_id": self.model_id,
+            "gate_baseline": self.baseline,
+            "dataset_version": self.dataset_version,
+            "gate_folder": result["folder"],
+            "metrics_evaluated": result["metrics_evaluated"],
+            "sentence_order": list(self.sentences),
+            "clip_run": self.limits["clip_run"],
+        }
+
+    def judge(self) -> None:
+        """조건을 따져 manifest 에 적는다. 통과하지 못하면 Rejected."""
+        try:
+            self.reference_end = reference_snapshot(self.project)
+        except InputError:
+            self.reference_end = None
+        result = self._summary()
+        result["reference_end"] = self.reference_end
+
+        if self.blocker is not None:
+            result["reasons"] = [self.blocker_message or "자동 평가를 진행할 수 없다"]
+            records = [{"sentence": None, "code": self.blocker["code"], "detail": self.blocker["detail"]}]
+            result["failure_codes"] = failure_codes.classify_records(records, self._context(result, records))
+            registry.write_json(self.folder / "gate.json", result)
+            raise Rejected(result["reasons"][0])
+
+        extra_records: list[dict] = []
         if not self.failures:  # 이미 실패했으면 몇 분 걸리는 받아쓰기는 하지 않는다
-            result.update(self._measure())
-            result["reasons"] = self._exceeded(result)
-            result["passed"] = not result["reasons"]
-        registry.write_json(self.folder / "gate.json", {**result, "takes": self.takes})
+            measured = self._measure()
+            result.update(measured)
+            result["metrics_evaluated"].update({"cer": True, "rtf": True, "p95": True})
+            reasons, exceeded_records = self._exceeded_records(result)
+            result["reasons"] = reasons
+            extra_records.extend(exceeded_records)
+        else:
+            result["reasons"] = list(self.failures)
+        if (
+            self.reference
+            and self.reference_end
+            and self.reference.get("sha256") != self.reference_end.get("sha256")
+        ):
+            extra_records.append({
+                "sentence": None, "code": "REF_STALE",
+                "detail": {"gate_ref": self.reference, "current_ref": self.reference_end, "changed_during_gate": True},
+            })
+        records = list(self.sentence_failures.values()) + extra_records
+        result["failure_codes"] = failure_codes.classify_records(records, self._context(result, records))
+        result["passed"] = not result["reasons"]
+        registry.write_json(self.folder / "gate.json", result)
+        summary = {key: value for key, value in result.items() if key not in ("takes", "baseline_takes")}
         if result["passed"]:
             self._prepare_listening()
-        registry.record_evaluation(self.project, self.model_id, gate=result)
+        registry.record_evaluation(self.project, self.model_id, gate=summary)
         if not result["passed"]:
             raise Rejected(f"자동 평가를 통과하지 못했다: {self.model_id}\n- " + "\n- ".join(result["reasons"]))
         print(f"자동 평가를 통과했다: {self.model_id}. 서비스는 그대로다.")
@@ -158,17 +348,28 @@ class Gate:
 
     def _measure(self) -> dict:
         errors = {}
+        heard = {}
         for model_id in (self.baseline, self.model_id):
             folder = self.folder / model_id
             eval_tts.cmd_transcribe(argparse.Namespace(
                 wav_dir=folder, sentences=eval_tts.DEFAULT_SENTENCES, model=self.limits["asr_model"], device="cpu",
             ))
-            heard = eval_tts.load_heard(folder)
-            errors[model_id] = [eval_tts.score(sentence, heard[pid]) for pid, sentence in self.sentences.items()]
+            heard[model_id] = eval_tts.load_heard(folder)
+            errors[model_id] = [eval_tts.score(sentence, heard[model_id][pid]) for pid, sentence in self.sentences.items()]
         before, after = errors[self.baseline], errors[self.model_id]
         gap, low, high = eval_tts.difference(before, after)
         elapsed = [take["elapsed_sec"] for take in self.takes.values()]
         audio = [take["audio_sec"] for take in self.takes.values()]
+        self._error_rows = [
+            {
+                "pid": pid,
+                "errors": after[index][0],
+                "baseline_errors": before[index][0],
+                "letters": after[index][1],
+                "heard": heard[self.model_id].get(pid, ""),
+            }
+            for index, pid in enumerate(self.sentences)
+        ]
         return {
             "cer": {
                 "baseline": round(eval_tts.cer(before), 2),
@@ -181,17 +382,62 @@ class Gate:
         }
 
     def _exceeded(self, result: dict) -> list[str]:
+        reasons, _ = self._exceeded_records(result)
+        return reasons
+
+    def _exceeded_records(self, result: dict) -> tuple[list[str], list[dict]]:
         cer, limits = result["cer"], self.limits
         print(f"CER {cer['baseline']}% → {cer['candidate']}% (차이의 95% 구간 {cer['interval'][0]:+} ~ {cer['interval'][1]:+}%p)")
         print(f"RTF {result['rtf']}, p95 {result['p95_sec']}초")
-        reasons = []
+        reasons: list[str] = []
+        records: list[dict] = []
         if cer["difference"] > limits["max_cer_increase"]:
             reasons.append(f"CER 이 {cer['difference']:+}%p 달라졌다(기준 +{limits['max_cer_increase']}%p 이내)")
+            worst = sorted(self._error_rows, key=lambda row: (-row["errors"], row["pid"]))[:3]
+            records.append({
+                "sentence": None, "code": "CER_REGRESSION",
+                "detail": {
+                    "cer_baseline": cer["baseline"], "cer_candidate": cer["candidate"],
+                    "difference": cer["difference"], "interval": cer["interval"],
+                    "limit_pct_point": limits["max_cer_increase"],
+                    "worst_sentences": [
+                        {"pid": row["pid"], "errors": row["errors"], "letters": row["letters"], "heard": row["heard"]}
+                        for row in worst
+                    ],
+                },
+            })
+        elapsed = [take["elapsed_sec"] for take in self.takes.values()]
+        audio = [take["audio_sec"] for take in self.takes.values()]
         if result["rtf"] > limits["max_rtf"]:
             reasons.append(f"RTF 가 {result['rtf']} 이다(기준 {limits['max_rtf']} 이내)")
+            records.append({
+                "sentence": None, "code": "RTF_HIGH",
+                "detail": {
+                    "rtf": result["rtf"], "limit": limits["max_rtf"],
+                    "total_elapsed_sec": round(sum(elapsed), 3), "total_audio_sec": round(sum(audio), 3),
+                    "n": len(elapsed),
+                },
+            })
         if result["p95_sec"] > limits["max_p95_sec"]:
             reasons.append(f"응답 시간 p95 가 {result['p95_sec']}초다(기준 {limits['max_p95_sec']}초 이내)")
-        return reasons
+            slowest = sorted(
+                (
+                    {"pid": pid, "elapsed_sec": take["elapsed_sec"], "audio_sec": take["audio_sec"]}
+                    for pid, take in self.takes.items()
+                ),
+                key=lambda row: (-row["elapsed_sec"], row["pid"]),
+            )[:3]
+            guarded = _gateway_stats(self.project)
+            records.append({
+                "sentence": None, "code": "LATENCY_P95",
+                "detail": {
+                    "p95_sec": result["p95_sec"], "limit_sec": limits["max_p95_sec"],
+                    "n": len(elapsed), "p95_index": math.ceil(0.95 * len(elapsed)) - 1 if elapsed else None,
+                    "rtf": result["rtf"], "slowest": slowest,
+                    "gateway": guarded,
+                },
+            })
+        return reasons, records
 
     def _prepare_listening(self) -> None:
         """사람 녹음을 옆에 복사하고 eval-ui 가 읽는 매니페스트를 만든다. 시스템 이름은 모델 이름 그대로다."""

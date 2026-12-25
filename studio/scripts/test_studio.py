@@ -1052,6 +1052,26 @@ class WorkbenchStaticTests(unittest.TestCase):
         self.assertIn("../recorder/recorder/index.html", html)
         self.assertIn("../eval-ui/index.html", html)
 
+    def test_phase_a_routing_banner_and_context_banner_markers(self):
+        # Phase A: ④ 권장 회귀 조치 배너 · 대상 탭 회귀 컨텍스트 배너 · "미측정" 표시
+        html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
+        for marker in (
+            "routingBanner", "routingBody", "routingStatusPill",
+            "routing-context-engine", "routing-context-dataset", "routing-context-training",
+            "권장 회귀 조치",
+        ):
+            self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
+        script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
+        for marker in (
+            "/routing", "routingBanner", "renderRouting", "loadRouting", "routing-context-",
+            "from", "sentences", "gate_baseline", "미측정", "not_evaluated", "HOLD_BLOCKED",
+            "routingHoldChecklist", "routingFixBaseline", "routingContextBack", "baseline_guard", "probe_id",
+        ):
+            self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
+        # 라우팅 링크는 ④ 에서 대상 탭으로 넘기는 고정 쿼리를 쓴다
+        self.assertIn("'/workbench/?tab=eval&model='", script)
+        self.assertIn("encodeURIComponent(ctx.model)", script)
+
     @unittest.skipUnless(NODE, "Node.js 가 없어 구문 검사를 건너뜁니다")
     def test_workbench_scripts_syntax_node_check(self):
         for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js"):
