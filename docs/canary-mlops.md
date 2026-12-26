@@ -108,6 +108,7 @@ GPT-SoVITS 사전 학습 모델의 경로·버전·파일명은 `scripts/pretrai
 - 공식 위키 [GPT-SoVITS-features(Latest-Including-v5)](https://github.com/bilibili/GPT-SoVITS/wiki/GPT%E2%80%90SoVITS%E2%80%90features(Latest%E2%80%90Including%E2%80%90v5))(2026-10-07): **v5-turbo** 4스텝 no-CFG DMD 증류판은 실사용 고속 Zero-Shot 권장, **v5-dev** 32스텝 CFG는 연구·벤치마크용(일반 사용엔 느림).
 - **v5 는 Zero-Shot 전용이고 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이다(2026-12-25 정정).** 고정한 업스트림 커밋 `e91506f` 의 `GPT_SoVITS/s2_train_v3_lora.py` · `GPT_SoVITS/s2_train_v3.py` 에는 `v5` · `v5turbo` · `v5dev` · `models_v5` · `vocoder` 참조가 전부 0건이라 v5 파인튜닝 경로가 아예 없다. 그래서 `v5-turbo` · `v5-dev` 는 `supports_finetune: false` · `finetune_maturity: "unsupported"` 이고, UI·CLI·매니페스트·`job.json` 에 `Zero-Shot 전용 · 업스트림 파인튜닝 미지원` 안내를 단다. `v5` 프로필로 파인튜닝을 요청하면 `retrain_job.py` 는 종료 코드 2, `POST /api/train` 은 HTTP 400 으로 거절한다.
 - v5 도 GPT 가중치는 `s1v3.ckpt` 를 공용하고, `vocoder.pth` 가 필요하며 speaker verification(`sv/`)은 쓰지 않는다. v2ProPlus 파인튜닝은 `GPT_SoVITS/s2_train.py` + `configs/s2v2ProPlus.json` 이다.
+- **장기 방향(2026-12-26):** `GPT-SoVITS` 와 `gsv-v5-pretrained` 의존성을 모두 떼어내고 모델을 갈아끼울 수 있는 **독립 백엔드**는 별도 로드맵으로 분리한다. 지금은 위 세 프로필(`v2ProPlus` 소수 데이터셋 파인튜닝 · `v5-turbo`·`v5-dev` Zero-Shot 전용) 구성을 유지하고, v5 파인튜닝·오버레이 추가 작업은 하지 않는다.
 - 로컬 파일(MIT): `gsv-v5-pretrained/` 아래 `s2Gv5dev.pth`·`s2Gv5turbo.pth`·`vocoder.pth` (합계 약 1.59GB).
 
 ### 사전 학습 모델 폴더(root)

@@ -649,7 +649,7 @@ class ModelErrorTests(StudioTest):
 
 
 class ModelProfileApiTests(StudioTest):
-    """사전 학습 모델 프로필 API · Zero-Shot 등록 · v5 실험적 파인튜닝 요청."""
+    """사전 학습 모델 프로필 API · Zero-Shot 등록 · v5 파인튜닝 400 거절(Zero-Shot 전용)."""
 
     def test_profiles_endpoint_reports_registry_and_local_weight_state(self) -> None:
         status, body = self.api("GET", "/api/models/profiles")
