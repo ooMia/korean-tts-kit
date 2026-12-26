@@ -4,6 +4,16 @@
 
 **지금 상태(2026-12-25):** 대본 고르기, 녹음, 검사, 학습 목록 만들기, 평가표, 재학습과 카나리 배포까지의 도구와 테스트가 있다. GPU 없는 Linux에서 가짜 엔진과 합성 음성(eSpeak NG)으로 녹음부터 합성까지 돌려 봤고, **실제 GPU·사람 목소리 품질은 아직 확인하지 않았다**(확인 범위는 [`docs/docker.md`](docs/docker.md) 5절). 첫 할 일은 아래 1번이다.
 
+## GPU 없이 클론 직후 먼저 보기 (독립 UI)
+
+GPU·GPT-SoVITS·가중치 없이 9880 에서 독립 엔진 콘솔을 바로 연다. 엔진은 `TTS_BACKEND` 로 고른다(`mock` 기본 · `http-vendor` · `gpt-sovits` · `all`).
+
+```bash
+python3 scripts/serve_standalone.py   # 또는 docker compose -f compose.standalone.yaml up --build -d
+```
+
+실행 환경·성공 확인 기준·외부 HTTP 벤더 계약·새 벤더 추가 체크리스트는 [`docs/standalone-ui.md`](docs/standalone-ui.md)에 있다. 기존 GPT-SoVITS 통합 모드(`compose.yaml` · `scripts/serve.py`)는 그대로다.
+
 ## 한 번에 쓰기
 
 녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.

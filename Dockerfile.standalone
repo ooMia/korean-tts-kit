@@ -1,0 +1,25 @@
+# 독립(CPU-only) UI 이미지 — GPU·GPT-SoVITS·가중치 없이 MockEngine 또는 외부 HTTP 벤더로 9880 을 연다.
+# 쓰는 법: docs/standalone-ui.md · docker compose -f compose.standalone.yaml up --build -d
+# 표준 라이브러리만 쓰므로 pip 설치가 없다. engines/gpt_sovits/ 는 이미지에 아예 넣지 않는다.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUTF8=1 \
+    TTS_BACKEND=mock
+
+WORKDIR /app
+
+COPY controller/__init__.py controller/app.py controller/schema_validator.py ./controller/
+COPY engines/__init__.py engines/base.py engines/mock.py engines/http_vendor.py engines/registry.py ./engines/
+COPY studio/standalone.html studio/engine-console.js studio/session.js studio/ui-state.js ./studio/
+COPY scripts/serve_standalone.py ./scripts/
+COPY docs/standalone-ui.md ./docs/
+
+RUN mkdir -p /app/data
+
+EXPOSE 9880
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9880/health', timeout=3).read()"]
+
+CMD ["python", "scripts/serve_standalone.py", "--host", "0.0.0.0", "--port", "9880"]
