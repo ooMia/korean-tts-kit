@@ -120,4 +120,4 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
 - **음질.** 사람 목소리로 들어 본 적이 없다.
-- **v5 코드 오버레이와 gsv-v5-pretrained 마운트, `resampy==0.4.3` 설치.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 합성·학습해 보지 않았다(그래서 진짜 이미지에서 `import resampy` 도 아직 확인하지 않았다).
+- **v5 코드 오버레이와 gsv-v5-pretrained 마운트, `resampy==0.4.3` 설치.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 Zero-Shot 합성해 보지 않았다(그래서 진짜 이미지에서 `import resampy` 도 아직 확인하지 않았다).

@@ -161,7 +161,7 @@ class RegistryTests(unittest.TestCase):
             self.assertFalse(turbo_after["ok"])
             self.assertIn("gsv-v5-pretrained/vocoder.pth", turbo_after["missing_zero_shot"])
 
-    def test_command_plan_for_v2_and_v5_zero_shot_and_finetune(self) -> None:
+    def test_command_plan_for_v2_and_v5_zero_shot_and_finetune_rejection(self) -> None:
         expected_zero = {"v2ProPlus": "base", "v5-turbo": "base-v5turbo", "v5-dev": "base-v5dev"}
         for profile_id in pretrained_models.profile_ids():
             with self.subTest(profile=profile_id):
