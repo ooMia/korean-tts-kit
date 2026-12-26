@@ -1,0 +1,27 @@
+# 독립(CPU-only) 모드 — GPU·GPT-SoVITS·가중치 마운트 없이 9880 에서 독립 UI 를 연다.
+#   켜기: docker compose -f compose.standalone.yaml up --build -d
+#   다른 벤더로 바꾸기: cp .env.standalone.example .env.standalone 후
+#                      docker compose -f compose.standalone.yaml --env-file .env.standalone up --build -d
+#   기존 GPT-SoVITS 통합 모드는 compose.yaml 그대로다(이 파일과 별개).
+services:
+  tts-standalone:
+    build:
+      context: .
+      dockerfile: Dockerfile.standalone
+    image: korean-tts-kit-standalone
+    init: true
+    ports:
+      - "127.0.0.1:9880:9880" # 이 PC 에서만 연다
+    environment:
+      TTS_BACKEND: ${TTS_BACKEND:-mock} # mock | http-vendor
+      TTS_CONTROLLER_TOKEN: ${TTS_CONTROLLER_TOKEN:-} # 비우면 컨테이너가 data/standalone/token 에 토큰을 만들어 쓰고 로그에 주소를 찍는다
+      TTS_VENDOR_BASE_URL: ${TTS_VENDOR_BASE_URL:-}
+      TTS_VENDOR_API_KEY: ${TTS_VENDOR_API_KEY:-}
+      TTS_VENDOR_ID: ${TTS_VENDOR_ID:-http-vendor}
+      TTS_VENDOR_TIMEOUT_SEC: ${TTS_VENDOR_TIMEOUT_SEC:-30}
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # Linux Docker Engine 에서도 호스트의 벤더 서버에 붙게 한다
+    volumes:
+      - ./data:/app/data
+    stop_grace_period: 15s
+    restart: unless-stopped

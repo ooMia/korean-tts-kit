@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import http.client
 import io
@@ -53,10 +54,12 @@ from engines.base import (  # noqa: E402
 )
 from engines.gpt_sovits import adapter as gsv  # noqa: E402
 from engines.gpt_sovits.gateway_adapter import GatewayGSVEngine  # noqa: E402
+from engines.http_vendor import HttpVendorEngine  # noqa: E402
 from engines.mock import MockEngine  # noqa: E402
 from engines.registry import EngineNotFound, EngineRegistry, build_registry  # noqa: E402
 
 STUDIO_HTML = ROOT / "studio" / "engine-console.html"
+STANDALONE_HTML = ROOT / "studio" / "standalone.html"
 ENGINE_CONSOLE_JS = ROOT / "studio" / "engine-console.js"
 WORKBENCH_HTML = ROOT / "studio" / "workbench.html"
 WORKBENCH_JS = ROOT / "studio" / "workbench.js"
@@ -675,6 +678,60 @@ class RegistryTests(unittest.TestCase):
         by_id = {item["engine_id"]: item for item in catalog}
         self.assertEqual(by_id["gpt_sovits"]["capabilities"]["styles"], [])
 
+    def test_build_registry_honors_tts_backend_env(self) -> None:
+        """TTS_BACKEND=mock | http-vendor 는 GPT-SoVITS 없이 그 엔진만 올린다(기본은 예전과 같은 all)."""
+        with mock.patch.dict(os.environ):
+            for key in list(os.environ):
+                if key.startswith("TTS_"):
+                    os.environ.pop(key)
+            os.environ["TTS_BACKEND"] = "mock"
+            self.assertEqual(build_registry(refs_dir=ROOT / "data" / "definitely-missing-refs").ids(), ["mock"])
+
+            os.environ["TTS_BACKEND"] = "http-vendor"
+            os.environ["TTS_VENDOR_BASE_URL"] = "http://127.0.0.1:8081"
+            os.environ["TTS_VENDOR_ID"] = "vendor-x"
+            registry = build_registry()
+            self.assertEqual(registry.ids(), ["vendor-x"])
+            self.assertIsInstance(registry.get("vendor-x"), HttpVendorEngine)
+
+            os.environ.pop("TTS_BACKEND")
+            os.environ.pop("TTS_VENDOR_BASE_URL")
+            os.environ.pop("TTS_VENDOR_ID")
+            self.assertEqual(
+                build_registry(refs_dir=ROOT / "data" / "definitely-missing-refs").ids(),
+                ["mock", "gpt_sovits"],
+            )
+            with self.assertRaises(ValueError):
+                build_registry(backend="not-a-backend")
+
+
+class BoundaryImportIsolationTests(unittest.TestCase):
+    """mock/http-vendor 경로가 GPT-SoVITS 모듈을 import 하지 않는다는 구조적 경계."""
+
+    def _imports(self, path: Path, *, top_level_only: bool) -> list[str]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        nodes = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))] if top_level_only else list(ast.walk(tree))
+        found: list[str] = []
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                found.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                found.append(node.module)
+        return found
+
+    def test_registry_imports_gpt_sovits_only_lazily_inside_branches(self) -> None:
+        top = self._imports(ROOT / "engines" / "registry.py", top_level_only=True)
+        self.assertFalse([name for name in top if name.startswith("engines.gpt_sovits")])
+        self.assertIn("engines.mock", self._imports(ROOT / "engines" / "registry.py", top_level_only=False))
+
+    def test_http_vendor_and_standalone_server_never_import_gpt_sovits(self) -> None:
+        for path in (ROOT / "engines" / "http_vendor.py", ROOT / "scripts" / "serve_standalone.py"):
+            names = self._imports(path, top_level_only=False)
+            self.assertFalse(
+                [name for name in names if name.startswith("engines.gpt_sovits")],
+                f"{path.name} 이 GPT-SoVITS 모듈을 import 한다",
+            )
+
 
 class GPTSoVITSTimeoutSettingTests(unittest.TestCase):
     """합성 제한 시간: CLI > 환경 변수 > 어댑터 기본값(60초)."""
@@ -1161,6 +1218,23 @@ class StudioConsoleStaticTests(unittest.TestCase):
                        "query('model')", "rememberSentence", "localStorage"):
             self.assertIn(marker, self.ui_state, f"ui-state.js 에 빠졌다: {marker}")
         self.assertIn("uiState", self.ui_state)
+
+    def test_standalone_console_is_generic_embedded_ui(self) -> None:
+        """독립 UI(studio/standalone.html)도 엔진 ID·서드파티 필드를 모르고 같은 콘솔 스크립트를 쓴다."""
+        self.assertTrue(STANDALONE_HTML.is_file(), f"없는 파일: {STANDALONE_HTML}")
+        html = STANDALONE_HTML.read_text(encoding="utf-8")
+        for forbidden in ("https://", "http://cdn", "cdn.", "unpkg", "jsdelivr", "googleapis", 'type="module"'):
+            self.assertNotIn(forbidden, html, f"standalone.html 에 외부 의존이 있다: {forbidden}")
+        for marker in (
+            'engineConsole.mount({ embedded: true })', '<script src="/studio/session.js"></script>',
+            '<script src="/studio/engine-console.js"></script>', 'id="synthBtn"', 'id="optionsForm"',
+            'id="healthList"', 'id="engineSelect"', 'id="styleSelect"', 'id="audioPlayer"',
+        ):
+            self.assertIn(marker, html, f"standalone.html 에 빠졌다: {marker}")
+        for engine_specific in (
+            "gpt_sovits", "mock", "api_v2", "temperature", "top_k", "text_split_method", "ref_audio_path",
+        ):
+            self.assertNotIn(engine_specific, html, f"standalone.html 이 엔진 고유 정보를 안다: {engine_specific}")
 
 
 

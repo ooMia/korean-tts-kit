@@ -38,3 +38,4 @@ __pycache__/
 *.pyc
 # compose 가 읽는 토큰
 /.env
+/.env.standalone

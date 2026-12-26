@@ -1,13 +1,50 @@
 #!/usr/bin/env python3
-"""엔진 등록·조회·목록. GET /api/engines 응답의 원천이다."""
+"""엔진 등록·조회·목록. GET /api/engines 응답의 원천이다.
+
+TTS_BACKEND 환경 변수로 어떤 엔진을 올릴지 고른다(기본값은 예전과 같은 all):
+  mock        MockEngine 만 (engines/gpt_sovits/ 를 import 하지 않는다)
+  http-vendor 범용 HTTP 벤더 어댑터만 (TTS_VENDOR_* 환경 변수, gpt_sovits import 없음)
+  gpt-sovits  GPT-SoVITS 어댑터만
+  all         MockEngine + GPT-SoVITS (환경 변수가 없을 때의 예전 동작 그대로)
+
+mock/http-vendor 는 GPT-SoVITS 코드를 전혀 불러오지 않으므로 독립 실행에 쓸 수 있다.
+"""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Iterable
 
 from engines.base import TtsEngine
+
+BACKENDS = ("mock", "http-vendor", "gpt-sovits", "all")
+DEFAULT_BACKEND = "all"
+_BACKEND_ALIASES = {
+    "gptsovits": "gpt-sovits",
+    "gpt": "gpt-sovits",
+    "httpvendor": "http-vendor",
+    "vendor": "http-vendor",
+    "http": "http-vendor",
+}
+
+
+def normalize_backend(value: str | None = None) -> str:
+    """TTS_BACKEND 값을 mock | http-vendor | gpt-sovits | all 로 정규화한다.
+
+    value 가 None 이면 환경 변수 TTS_BACKEND 를 읽고, 비어 있으면 예전 기본값 all 을 돌려준다.
+    모르는 값이면 ValueError.
+    """
+    raw = os.environ.get("TTS_BACKEND", "") if value is None else value
+    normalized = (raw or "").strip().lower().replace("_", "-")
+    if not normalized:
+        return DEFAULT_BACKEND
+    normalized = _BACKEND_ALIASES.get(normalized, normalized)
+    if normalized not in BACKENDS:
+        allowed = ", ".join(BACKENDS)
+        raise ValueError(f"TTS_BACKEND 값이 올바르지 않다: {raw!r}. 쓸 수 있는 값: {allowed}")
+    return normalized
 
 
 class EngineNotFound(KeyError):
@@ -75,19 +112,40 @@ def build_registry(
     default_style: str | None = None,
     gateway_synthesize: Callable[[str, str, dict[str, Any]], bytes] | None = None,
     gateway_status: Callable[[], dict[str, Any]] | None = None,
+    backend: str | None = None,
 ) -> EngineRegistry:
-    """기본 엔진 묶음: MockEngine + GPT-SoVITS.
+    """TTS_BACKEND(또는 backend 인자)에 따라 엔진 묶음을 만든다.
 
-    gateway_synthesize 가 있으면 9880 게이트웨이 엔진 풀에 직접 붙는 GatewayGSVEngine 을 쓴다
-    (별도 HTTP·별도 포트 없음). 없으면 이미 켜진 api_v2.py 에 HTTP 로 붙는 GPTSoVITSAdapter 를 쓴다.
+    - mock / http-vendor: 해당 엔진 하나만 올리고 engines/gpt_sovits/ 를 import 하지 않는다.
+    - gpt-sovits: GPT-SoVITS 어댑터 하나만 올린다.
+    - all(기본): MockEngine(+ include_mock) + GPT-SoVITS — 예전 동작 그대로.
+
+    gateway_synthesize 가 있으면(9880 통합 서버) all/gpt-sovits 에서는 9880 게이트웨이 엔진 풀에
+    직접 붙는 GatewayGSVEngine 을 쓴다(별도 HTTP·별도 포트 없음). 없으면 이미 켜진 api_v2.py 에
+    HTTP 로 붙는 GPTSoVITSAdapter 를 쓴다. http-vendor 는 gateway 여부와 상관없이 HTTP 벤더 어댑터다.
     """
-    from engines.gpt_sovits.adapter import DEFAULT_REFS_DIR, GPTSoVITSAdapter
+    mode = normalize_backend(backend)
+
+    if mode == "mock":
+        if not include_mock:
+            raise ValueError("TTS_BACKEND=mock 과 include_mock=False 는 함께 쓸 수 없다.")
+        from engines.mock import MockEngine
+
+        return EngineRegistry([MockEngine()])
+
+    if mode == "http-vendor":
+        from engines.http_vendor import HttpVendorEngine
+
+        return EngineRegistry([HttpVendorEngine.from_env()])
+
+    # 아래부터는 GPT-SoVITS 코드를 부른다(gpt-sovits | all).
     from engines.mock import MockEngine
 
     engines: list[TtsEngine] = []
-    if include_mock:
+    if mode == "all" and include_mock:
         engines.append(MockEngine())
     if gateway_synthesize is not None:
+        from engines.gpt_sovits.adapter import DEFAULT_REFS_DIR
         from engines.gpt_sovits.gateway_adapter import GATEWAY_DEFAULT_STYLE, GatewayGSVEngine
 
         gateway_options: dict[str, Any] = {
@@ -100,6 +158,9 @@ def build_registry(
             GatewayGSVEngine(gateway_synthesize, refs_dir or DEFAULT_REFS_DIR, **gateway_options)
         )
         return EngineRegistry(engines)
+
+    from engines.gpt_sovits.adapter import DEFAULT_REFS_DIR, GPTSoVITSAdapter
+
     options: dict[str, Any] = {"refs_dir": refs_dir}
     if api_base:
         options["api_base"] = api_base
