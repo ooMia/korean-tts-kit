@@ -207,7 +207,17 @@ python3 -m controller.app --host 127.0.0.1 --port 8000 \
   다시 띄운다(사용자 입력으로 URL 을 바꾸면 SSRF 경로가 된다).
 - 이 세션에서는 Cloudflare Named Tunnel·Tailscale·Modal·GCP 경로를 실제로 구성하거나 측정하지 않았다.
 
+## 독립 실행과 비교 경계
+
+공통 레지스트리의 all은 mock과 gpt_sovits 조합이다. 독립 서버에서는 mock 또는 http-vendor만
+선택하며 두 경로 모두 GPT 모듈을 가져오지 않는다. [비교 계획](backend-comparison.md)의
+로컬·관리형 후보는 같은 HTTP 계약을 시험한다. 참조 등록은 각 래퍼의 책임이다.
+`scripts/export_voices_cli.py`는 studio_api의 저장 형식만 읽는다. 서버 상태나
+build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 않으며 품질 판정을 다시 계산하지 않는다.
+
 ## 5. 테스트와 확인 범위
+
+Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상과 루프백 포트 권한이 필요하다. 종료 시 OK를 확인한다.
 
 - 경계 테스트: [`engines/test_boundaries.py`](../engines/test_boundaries.py) — JSON Schema 검증기,
   `TtsEngine` 계약, `MockEngine` WAV, `GPT-SoVITS` 어댑터 payload 변환(가짜 HTTP 서버),
