@@ -8,10 +8,10 @@
 
 GPU·GPT-SoVITS·가중치 없이 9880 에서 독립 엔진 콘솔을 바로 연다. 독립 서버는 `TTS_BACKEND=mock`(기본)과 `http-vendor`를 지원한다. 공통 레지스트리는 `gpt-sovits`와 `all`도 지원한다.
 
-Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상과 빈 9880 포트가 필요하다. 브라우저에서 독립 엔진 콘솔이 열리면 성공이다.
+Windows Native Nushell, cwd 저장소 루트, Python 3.10 이상과 빈 9880 포트가 필요하다. 브라우저에서 독립 엔진 콘솔이 열리면 성공이다.
 
-```bash
-python3 scripts/serve_standalone.py   # 또는 docker compose -f compose.standalone.yaml up --build -d
+```nu
+python scripts/serve_standalone.py   # 또는 docker compose -f compose.standalone.yaml up --build -d
 ```
 
 실행 환경·성공 확인 기준·외부 HTTP 벤더 계약·새 벤더 추가 체크리스트는 [`docs/standalone-ui.md`](docs/standalone-ui.md)에 있다. 기존 GPT-SoVITS 통합 모드(`compose.yaml` · `scripts/serve.py`)는 그대로다.
@@ -19,13 +19,13 @@ python3 scripts/serve_standalone.py   # 또는 docker compose -f compose.standal
 <a id="voice-export"></a>
 ## 비공개 음성 내보내기
 
-Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상. 녹음이 끝난 읽기 가능한 data 폴더와
+Windows Native Nushell, cwd 저장소 루트, Python 3.10 이상. 녹음이 끝난 읽기 가능한 data 폴더와
 저장소 밖의 비공개 출력 공간이 필요하다. 본인 또는 전달 동의를 받은 음성만 사용한다.
 
-```bash
-export TTS_DATA_DIR="$PWD/data"
-python3 scripts/export_voices_cli.py --dry-run
-python3 scripts/export_voices_cli.py --format zip --max-mb 100 --out "$HOME/voices.zip"
+```nu
+$env.TTS_DATA_DIR = ($env.PWD | path join data)
+python scripts/export_voices_cli.py --dry-run
+python scripts/export_voices_cli.py --format zip --max-mb 100 --out ($nu.home-path | path join voices.zip)
 ```
 
 첫 명령으로 원본을 지정하고 미리보기에서 건수·바이트·SHA-256·누락·중복을 확인한다.
@@ -43,14 +43,28 @@ python3 scripts/export_voices_cli.py --format zip --max-mb 100 --out "$HOME/voic
 - 링크·경로 탈출과 흔한 비밀값 패턴을 차단한다. 음성 내용과 모든 태그의 개인정보를 자동 판별할 수 없으므로
   전달 전 직접 확인한다. 원본과 내보낸 파일은 Git에 올리지 않는다. [비교 절차와 비용](docs/backend-comparison.md)을 참고한다.
 
+## GPU 없이 동일한 30문장 비교하기
+
+Windows Native Nushell, cwd 저장소 루트. Python 3.10 이상, 루프백 통신 권한, 위에서 만든
+현재 참조 WAV 한 개가 있는 ZIP과 새 출력 폴더가 필요하다. ZIP 대신 dir 번들도 쓸 수 있다.
+
+```nu
+python scripts/benchmark_backends.py --bundle ($nu.home-path | path join voices.zip) --sentences pipeline/scripts/eval_sentences_ko.tsv --backends 'mock,http-vendor' --dry-run --out-dir data/benchmark
+open data/benchmark/benchmark.json | get mode
+```
+
+두 경로가 각각 30/30이고 모드가 `stub-only`인지 확인한다. JSON과 Markdown은 data/benchmark에 남는다.
+참조 해시와 문장으로 같은 시험음을 생성한다. 실제 화자 복제, GPU 성능, 상용 API 품질은 평가하지 않는다.
+[이슈 #8 체크리스트와 비용 비교](docs/backend-comparison.md#issue-8)를 참고한다.
+
 ## 한 번에 쓰기
 
-Windows PowerShell, cwd 저장소 루트. NVIDIA GPU를 사용할 수 있는 Docker Desktop과 Compose v2,
+Windows Native Nushell, cwd 저장소 루트. NVIDIA GPU를 사용할 수 있는 Docker Desktop과 Compose v2,
 data 쓰기 권한과 빈 9880 포트가 필요하다. 로그에 접속 주소가 표시되는지 확인한다.
 
 녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.
 
-```powershell
+```nu
 docker compose up --build -d
 docker compose logs tts
 ```
@@ -84,9 +98,9 @@ docker compose logs tts
 
 ## 명령
 
-아래 검증은 Windows PowerShell, cwd 리포 루트, Python 3.10 이상에서 실행한다. 각 테스트의 OK 또는 재현 성공을 확인한다. 통합 테스트는 같은 루트를 마운트한 GPT-SoVITS 컨테이너의 bash에서 실행한다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
+아래 검증은 Windows Native Nushell, cwd 리포 루트, Python 3.10 이상에서 실행한다. 각 테스트의 OK 또는 재현 성공을 확인한다. 로컬 HTTP 테스트에 루프백 포트 권한이 필요하다.
 
-```powershell
+```nu
 python -m unittest discover -s pipeline/scripts -p "test_*.py"
 python -m unittest discover -s recorder/scripts -p "test_*.py"
 python voice-spec/scripts/test_tts_voice_spec.py
@@ -95,7 +109,7 @@ python -m unittest discover -s scripts -p "test_*.py"
 python -m unittest discover -s engines -p "test_*.py"
 ```
 
-세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다. 다섯 번째는 GPT-SoVITS 컨테이너 안에서 돌린다. 여섯 번째(3계층 경계)는 표준 라이브러리만 있으면 된다. Windows에서 바로 돌려 보지는 않았다.
+세 번째는 `ffmpeg`, 두 번째의 일부는 Node.js가 필요하다. 네 번째는 인터넷 없이 되는 실험만 다시 돌린다. 다섯 번째는 가짜 엔진으로 실행한다. 여섯 번째(3계층 경계)는 표준 라이브러리만 있으면 된다. Windows에서 바로 돌려 보지는 않았다.
 
 ## 지킬 것
 
