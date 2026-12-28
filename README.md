@@ -6,7 +6,9 @@
 
 ## GPU 없이 클론 직후 먼저 보기 (독립 UI)
 
-GPU·GPT-SoVITS·가중치 없이 9880 에서 독립 엔진 콘솔을 바로 연다. 엔진은 `TTS_BACKEND` 로 고른다(`mock` 기본 · `http-vendor` · `gpt-sovits` · `all`).
+GPU·GPT-SoVITS·가중치 없이 9880 에서 독립 엔진 콘솔을 바로 연다. 독립 서버는 `TTS_BACKEND=mock`(기본)과 `http-vendor`를 지원한다. 공통 레지스트리는 `gpt-sovits`와 `all`도 지원한다.
+
+Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상과 빈 9880 포트가 필요하다. 브라우저에서 독립 엔진 콘솔이 열리면 성공이다.
 
 ```bash
 python3 scripts/serve_standalone.py   # 또는 docker compose -f compose.standalone.yaml up --build -d
@@ -14,7 +16,37 @@ python3 scripts/serve_standalone.py   # 또는 docker compose -f compose.standal
 
 실행 환경·성공 확인 기준·외부 HTTP 벤더 계약·새 벤더 추가 체크리스트는 [`docs/standalone-ui.md`](docs/standalone-ui.md)에 있다. 기존 GPT-SoVITS 통합 모드(`compose.yaml` · `scripts/serve.py`)는 그대로다.
 
+<a id="voice-export"></a>
+## 비공개 음성 내보내기
+
+Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상. 녹음이 끝난 읽기 가능한 data 폴더와
+저장소 밖의 비공개 출력 공간이 필요하다. 본인 또는 전달 동의를 받은 음성만 사용한다.
+
+```bash
+export TTS_DATA_DIR="$PWD/data"
+python3 scripts/export_voices_cli.py --dry-run
+python3 scripts/export_voices_cli.py --format zip --max-mb 100 --out "$HOME/voices.zip"
+```
+
+첫 명령으로 원본을 지정하고 미리보기에서 건수·바이트·SHA-256·누락·중복을 확인한다.
+마지막 명령이 성공하면 새 ZIP 루트에 `voices_manifest.json`, `CODEX_HANDOFF.md`와 선택한 audio 파일이 생긴다.
+기존 대상은 덮어쓰지 않는다. `--format dir`은 새 폴더에 풀어서 쓰고 `--format json`은 새 폴더에 문서 두 개만 쓴다.
+입력 우선순위는 `--data-dir` → `TTS_DATA_DIR` → 저장소 data다. 모든 모드에서 선택한 원본 합계가 기본 100 MiB를 넘으면 중단한다.
+
+- 기본은 recordings.jsonl의 승인 녹음(실패 제외)과 ref.current.json이 가리키는 현재 참조다.
+  `--include-failed`는 거절·실패 녹음, `--all-refs`는 이전 ref_*.wav와 ref.wav,
+  `--include-other`는 미등록 WAV/FLAC/OGG/MP3도 포함한다. 마지막 옵션은 평가·출력 외 사적 파일까지 담을 수 있다.
+- `--include-text`를 지정해야 녹음 전사문과 참조의 같은 이름 .txt가 들어간다.
+  원래 경로와 이름은 익명화한다. WAV는 PCM 헤더로 확인하고 압축 음원은 서명만 확인해 길이·주파수·채널은 null이다.
+  중복 음원은 각각 기록한다. 인덱스 해시는 items를 Python json.dumps의 sort_keys=True, 구분자 쉼표·콜론,
+  기본 ASCII 이스케이프로 직렬화한 바이트의 SHA-256이다.
+- 링크·경로 탈출과 흔한 비밀값 패턴을 차단한다. 음성 내용과 모든 태그의 개인정보를 자동 판별할 수 없으므로
+  전달 전 직접 확인한다. 원본과 내보낸 파일은 Git에 올리지 않는다. [비교 절차와 비용](docs/backend-comparison.md)을 참고한다.
+
 ## 한 번에 쓰기
+
+Windows PowerShell, cwd 저장소 루트. NVIDIA GPU를 사용할 수 있는 Docker Desktop과 Compose v2,
+data 쓰기 권한과 빈 9880 포트가 필요하다. 로그에 접속 주소가 표시되는지 확인한다.
 
 녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.
 
@@ -52,7 +84,7 @@ docker compose logs tts
 
 ## 명령
 
-모든 명령은 리포 루트에서 실행한다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
+아래 검증은 Windows PowerShell, cwd 리포 루트, Python 3.10 이상에서 실행한다. 각 테스트의 OK 또는 재현 성공을 확인한다. 통합 테스트는 같은 루트를 마운트한 GPT-SoVITS 컨테이너의 bash에서 실행한다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
 
 ```powershell
 python -m unittest discover -s pipeline/scripts -p "test_*.py"

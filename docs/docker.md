@@ -14,7 +14,17 @@
 POST /v1/audio/speech     다른 프로그램에서 부른다
 ```
 
+## 독립 모드와 데이터 경계
+
+[CPU Compose 실행법](standalone-ui.md#4-독립-docker-compose-cpu-only)은 mock 또는 http-vendor 전용이다.
+호스트 ./data가 독립 컨테이너의 /app/data, 통합 컨테이너의 /workspace/GPT-SoVITS/voice/data에 대응한다.
+두 서비스가 같은 9880 포트를 동시에 사용할 수 없다. 독립 이미지에는 내보내기 스크립트가 없다.
+[호스트 CLI](../README.md#voice-export)의 TTS_DATA_DIR은 호스트 경로이며 Compose 마운트를 변경하지 않는다.
+
 ## 1. 켜기
+
+이 문서의 Docker 명령은 Windows PowerShell, cwd 저장소 루트, Compose v2와 Docker 실행·data 쓰기 권한을 전제로 한다.
+exec는 tts가 실행 중일 때 컨테이너 기본 작업 디렉터리에서 실행한다.
 
 NVIDIA GPU가 잡힌 Docker가 필요하다. Windows에서는 Docker Desktop(WSL2)을 쓴다. 리포 루트에서 실행한다.
 
@@ -41,7 +51,7 @@ docker compose run --rm --no-deps tts python -c "import resampy"
 
 **v5 는 Zero-Shot 전용이다.** 업스트림 커밋 `e91506f` 의 `s2_train_v3_lora.py` · `s2_train_v3.py` 에는 v5·v5turbo·v5dev·models_v5·vocoder 참조가 0건이라 v5 파인튜닝 경로가 없다. 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이고, `v5-turbo`/`v5-dev` 로 파인튜닝을 요청하면 `retrain_job.py` 는 종료 코드 2, `POST /api/train` 은 400 으로 거절하며 워크벤치는 `소수 데이터셋 파인튜닝` 옵션을 비활성화하고 `Zero-Shot 추론`으로 자동 전환한다.
 
-v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 이 `../GPT_SoVITS/pretrained_models/gsv-v5-pretrained` 를 컨테이너 안 `/workspace/models/pretrained_models/gsv-v5-pretrained` 에 **읽기 전용**으로 마운트한다. 이 리포가 `F:\FDE\GPT-SoVITS\korean-tts-kit` 에 있으면 기본값이 그대로 맞는다. 다른 곳에 두었으면 `.env` 에 `GSV_V5_PRETRAINED_DIR=<호스트 경로>` 를 적는다.
+v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 이 `../GPT_SoVITS/pretrained_models/gsv-v5-pretrained` 를 컨테이너 안 `/workspace/models/pretrained_models/gsv-v5-pretrained` 에 **읽기 전용**으로 마운트한다. 저장소 부모에 `GPT_SoVITS`가 있으면 기본값이 그대로 맞는다. 다른 곳에 두었으면 `.env` 에 `GSV_V5_PRETRAINED_DIR=<호스트 경로>` 를 적는다.
 
 ```powershell
 docker compose up --build -d
@@ -82,6 +92,9 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
   ```
 
 ## 3. 다른 프로그램에서 부르기
+
+Linux/WSL bash, cwd 저장소 루트. 통합 서버가 실행 중이고 curl, 유효한 토큰, 쓰기 권한이 필요하다.
+토큰은 안전하게 주입한다. hello.wav가 재생되면 성공이다.
 
 ```bash
 curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -H "Content-Type: application/json" -d '{"input": "안녕하세요.", "response_format": "wav"}' -o hello.wav

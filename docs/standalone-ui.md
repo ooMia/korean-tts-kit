@@ -4,6 +4,8 @@
 9880 포트에서 **독립 엔진 콘솔**(`/`)과 엔진 API(`/api/engines` · `/v1/synthesize`)를 바로 연다.
 엔진은 `TTS_BACKEND` 로 고른다.
 
+아래는 공통 레지스트리 전체 목록이다. 독립 서버와 독립 이미지는 첫 두 행만 허용한다.
+
 | `TTS_BACKEND` | 올라가는 엔진 | `engines/gpt_sovits/` import | 쓰는 곳 |
 | --- | --- | --- | --- |
 | `mock` (독립 서버 기본) | `MockEngine` (사인파·무음 WAV) | 안 함 | 클론 직후 UI·경계 시험 |
@@ -24,7 +26,15 @@
   - GPU 없음 · GPT-SoVITS 없음 · 사전학습 가중치 없음 — 모두 필요 없다.
   - `http-vendor` 를 쓸 때만: 합성 계약(`/health` · `/capabilities` · `/synthesize`)을 말하는 외부 HTTP 서버 하나.
 
+## 음성 내보내기와 평가
+
+독립 콘솔은 녹음 목록을 만들지 않는다. 통합 Studio에서 녹음·참조를 저장한 뒤 호스트에서
+[내보내기](../README.md#voice-export)를 실행한다. [비교 계획](backend-comparison.md)에 따라
+현재 참조 해시를 대조한다. 번들은 HTTP 요청에 자동 첨부되지 않는다.
+
 ## 2. 로컬 Python 으로 바로 켜기 (mock)
+
+클론 명령만 쓰기 가능한 상위 폴더에서 Git 읽기 권한으로 실행한다. 기존 체크아웃에서는 처음 두 줄을 생략한다.
 
 ### Linux / macOS / WSL2 bash
 
@@ -46,6 +56,8 @@ python scripts/serve_standalone.py
 `http://127.0.0.1:9880` (루프백 바인딩, 토큰 없음 — 이 PC 에서만 접근한다).
 
 ### 성공 확인 기준
+
+서버를 켜 둔 채 같은 cwd의 새 셸에서 실행한다. curl 또는 PowerShell 웹 명령과 WAV 쓰기 권한이 필요하다.
 
 1. 콘솔에 `korean-tts-kit 독립 UI: http://127.0.0.1:9880  (백엔드 mock, 엔진 mock)` 이 찍힌다.
 2. 브라우저에서 `http://127.0.0.1:9880` 을 연다 → "연결됨: 엔진 1개 (mock)" · 엔진 헬스 **준비됨** · 동적 옵션 폼(파형·주파수·길이·고급 항목)이 보인다.
@@ -167,6 +179,9 @@ python scripts/serve_standalone.py
 - DNS 이름으로 내부 주소를 가리키는 경우까지 막지는 않는다 — 벤더 주소는 운영자가 넣는 신뢰된 값이어야 한다.
 
 ## 4. 독립 Docker Compose (CPU-only)
+
+Linux/WSL bash, cwd 저장소 루트. Docker Compose v2, 데몬 접근과 data 쓰기 권한, 빈 9880 포트가 필요하다.
+로그의 주소로 콘솔을 열어 엔진 목록을 확인한다. 벤더 전환은 승인된 서버 정보와 새 .env.standalone 파일이 필요하다.
 
 ```bash
 docker compose -f compose.standalone.yaml up --build -d

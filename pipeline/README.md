@@ -75,7 +75,7 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 | --- | --- | --- | --- |
 | **Fun-CosyVoice3-0.5B** (FunAudioLLM/CosyVoice) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/blob/29e01c4e8d000f4bcd70751be16fa94bf3d85a18/README.md) | ✅ 주력. 단 모델 카드의 "academic purposes only" 면책 문구 해석이 공개 이슈(`QwenAudio/CosyVoice` #1973)로 확인 중 → 상업 배포 전 확인 항목 |
 | **GPT-SoVITS** (bilibili/GPT-SoVITS, 구 RVC-Boss 주소) | **MIT** | [**MIT**](https://huggingface.co/lj1995/GPT-SoVITS/blob/8f8857563c040d542de108a2c18b0425abd6c9c5/README.md) | ✅ 로컬 8GB 주력. UVR5·Damo ASR·Faster Whisper·G2PW·BigVGAN 등 선택 다운로드 구성요소는 각자 라이선스 확인 |
-| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md) | ✅ 선택적 비교군 |
+| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md) | 선택적 비교군. [독립 비교 계획](../docs/backend-comparison.md)에서는 가중치 권리 재확인 전 도입 보류 |
 | F5-TTS | MIT | [**CC-BY-NC-4.0**](https://huggingface.co/SWivid/F5-TTS/blob/84e5a410d9cead4de2f847e7c9369a6440bdfaca/README.md) (Emilia 학습 때문) | ❌ 가중치 제외(비상업) |
 | Fish Speech / OpenAudio | 별도 커뮤니티 라이선스 | [CC-BY-NC-SA-4.0](https://huggingface.co/fishaudio/fish-speech-1.5/blob/275a984d33c33659e39eed41ff5bcd6e67517f4c/README.md)(1.5 기준) | ❌ 제외 |
 | HuBERT (fairseq) | MIT | fairseq README는 사전학습 모델에도 MIT 적용 명시(일부 HF 카드는 Apache-2.0) | ⚠️ 모델별 표기 확인 |
@@ -107,6 +107,10 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 > 모든 명령은 **리포 루트**에서 실행한다. 녹음과 결과는 루트의 `data/` 에 생기고, 루트 `.gitignore` 가 막는다.
 
 명령은 PowerShell과 bash에서 똑같이 동작하도록 한 줄로 적었다. Linux·macOS·WSL2에서는 `python` 대신 `python3` 를 쓴다.
+
+아래 명령은 Windows PowerShell 또는 표시된 bash, cwd 저장소 루트, Python 3.10 이상,
+data 읽기·쓰기 권한을 전제로 한다. GPU 확인은 NVIDIA 드라이버가 필요하다.
+Docker exec는 실행 중인 컨테이너의 GPT-SoVITS 루트에서 동작한다. 테스트는 OK를 확인한다.
 
 ### 6.1 환경 확인
 
@@ -178,6 +182,13 @@ python pipeline/scripts/eval_tts.py report --system rec=data/recordings --senten
 ```
 
 한 문장을 여러 번 읽었으면 이름순으로 마지막 녹음만 받아 적고, 빠진 파일 이름을 끝에 알려 준다. 그 파일도 학습에 쓰려면 직접 들어 확인한다.
+
+### 비교용 음성 고정
+
+검증한 recordings.jsonl과 eval/ref.current.json이 있는 data를 [내보내기 CLI](../README.md#voice-export)로
+미리 확인하고 dir 형식으로 보관한다. 누락이 없고 is_current_ref가 참인 항목이 하나인지 확인한다.
+[백엔드 비교](../docs/backend-comparison.md)에서는 해당 rel_path와 SHA-256을 고정한다.
+내보낸 인덱스는 아래 학습 목록의 입력으로 사용하지 않는다.
 
 ### 6.5 학습 매니페스트 빌드(라이선스 게이트·누수 검증)
 
