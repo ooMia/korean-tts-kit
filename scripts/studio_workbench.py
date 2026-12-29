@@ -766,7 +766,17 @@ def _run_summary(project, folder: Path) -> dict | None:
         "evaluation": _run_evaluation(project, model_id) if registered else None,
         "steps": steps,
         "has_log": (folder / "job.log").is_file(),
+        "dataset_ready": parent_bundle(project, job) is not None,
     }
+
+
+def parent_bundle(project, job: dict) -> Path | None:
+    """이 실행이 학습한 스냅샷의 번들. 스냅샷이 남아 있을 때만 준다. 내용은 학습을 시작할 때 체크섬으로 확인한다."""
+    for folder in intake.snapshots(project):
+        bundle = folder / intake.BUNDLE
+        if folder.name == job.get("dataset_version") and not folder.is_symlink() and not bundle.is_symlink() and bundle.is_file():
+            return bundle
+    return None
 
 
 def runs(studio) -> dict:

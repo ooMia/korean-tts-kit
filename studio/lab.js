@@ -7,7 +7,7 @@
   const $ = function (id) { return document.getElementById(id); };
   const VIEWS = ['synth', 'history', 'experiments', 'release'];
   const NONE = '확인 안 함';
-  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false, pane = 'settings', sound = null;
+  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false, pane = 'settings', dataFor = '', sound = null;
   const PANES = { log: 'log', settings: 'settings', verdict: 'judged' };
   const player = make('audio');
 
@@ -291,6 +291,8 @@
     if (spec.type === 'number' && !Number.isFinite(value)) return '숫자를 입력하세요.';
     if (spec.min !== null && value < spec.min) return spec.min + ' 이상이어야 합니다.';
     if (spec.max !== null && value > spec.max) return spec.max + ' 이하여야 합니다.';
+    const steps = spec.step ? (value - (spec.min || 0)) / spec.step : 0;
+    if (Math.abs(steps - Math.round(steps)) > 1e-6) return (spec.min || 0) + '부터 ' + spec.step + ' 간격이어야 합니다.';
     return '';
   }
   function source(text) {
@@ -372,10 +374,20 @@
     $('diff').textContent = count ? '기본값에서 ' + count + '개를 바꿨습니다.' : '기본 설정과 같습니다.';
     $('resetAll').disabled = !count;
     const reason = !schema.trains ? '지금 엔진으로는 학습할 수 없습니다.' : home.work && home.work.running ? '다른 작업이 끝난 뒤에 시작할 수 있습니다.'
-      : home.missing.length ? '먼저 녹음하세요: ' + home.missing.join(', ') : wrong.length ? '값을 확인하세요: ' + wrong.join(', ') : '';
+      : home.missing.length && !sameData(run) ? '먼저 녹음하세요: ' + home.missing.join(', ') : wrong.length ? '값을 확인하세요: ' + wrong.join(', ') : '';
     $('start').disabled = !!reason;
     $('startReason').textContent = reason;
     $('startReason').className = 'muted';
+  }
+  /** 조건만 바꿔 비교하려면 데이터가 같아야 한다. 스냅샷이 남아 있을 때만 고를 수 있다. */
+  function sameData(run) { return !!run && run.dataset_ready && $('sameData').checked; }
+  function renderData(run) {
+    $('dataRow').hidden = !run;
+    if (!run) return;
+    if (dataFor !== run.run_id) { dataFor = run.run_id; $('sameData').checked = run.dataset_ready; }
+    $('sameData').disabled = !run.dataset_ready;
+    $('sameDataHelp').textContent = !run.dataset_ready ? '이 실행의 데이터가 남아 있지 않아 지금 녹음으로 학습합니다.'
+      : $('sameData').checked ? run.dataset_id + '을 그대로 씁니다. 그 뒤에 한 녹음은 들어가지 않습니다.' : '지금까지 한 녹음을 검사해 새 데이터로 학습합니다.';
   }
   function renderDrawer(run) {
     fill('drawerTitle', run ? run.run_id + ' ' : '첫 학습', run ? badge(reading(run)) : null);
@@ -385,6 +397,7 @@
       fill('fields', ...schema.options_schema.filter(function (spec) { return spec.advanced; }).map(field));
       $('advanced').hidden = !$('fields').children.length;
     }
+    renderData(run);
     if ($('settings').contains(document.activeElement)) review(); else write();
     renderPane();
   }
@@ -417,6 +430,7 @@
   async function start() {
     const run = current(), body = { engine: schema.engine_id, options: changes };
     if (run) body.parent_run_id = run.run_id;
+    if (sameData(run)) body.dataset_id = run.dataset_id;
     $('start').disabled = true;
     try {
       await post('/api/train', body);
@@ -556,6 +570,7 @@
     changes = own.options;
     write();
   });
+  $('sameData').addEventListener('change', function () { renderData(current()); review(); });
   $('resetAll').addEventListener('click', function () { changes = {}; write(); $('start').focus(); });
   ['playBaseline', 'playRun'].forEach(function (id) { $(id).addEventListener('click', function () { play($(id)); }); });
   ['pause', 'ended'].forEach(function (kind) { player.addEventListener(kind, function () { ['playBaseline', 'playRun'].forEach(function (id) { $(id).textContent = $(id).textContent.replace('■', '▶'); }); }); });

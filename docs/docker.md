@@ -165,7 +165,8 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **작업 기록**은 결과만 짧게 보여 준다. 기록을 고르면 실패 이유와 다음 할 일이 나오고, `학습 조건 비교` 가 그 실행을 `실험` 에서 연다.
 - **실험**은 실행마다 학습 조건을 나란히 놓은 표, 기준 모델과의 회귀 비교·듣기·배포, 고른 실행의 로그·학습 설정·평가를 보는 상세 판이다. 상세 판은 넓은 화면에서 오른쪽에 늘 있고, 좁은 화면에서는 아래에서 열린다. 입력 칸은 `GET /api/training/schema` 의 `options_schema` 로 그리므로 엔진이 바뀌면 칸도 바뀐다.
 - 어느 엔진이든 `GET /api/runs` 와 `/api/runs/<id>` 는 `run_id` · `dataset_id` · `status` · `failure_reason`(`code` · `message` · `stage` · `title` · `action`) · `parent_run_id` · `options_snapshot` 을 준다. 이 항목이 생기기 전의 실패는 원인을 추측하지 않고 `unclassified` 로 둔다.
-- `POST /api/train` 은 `{engine, options, parent_run_id}` 를 더 받는다. 모르는 키, 다른 타입, 범위를 벗어난 값은 아무것도 시작하지 않고 422(`invalid_options`)로 답한다. 명령으로는 `retrain_job.py --options '{"gpt_epochs": 20}' --parent-run <run_id>` 다.
+- `POST /api/train` 은 `{engine, options, parent_run_id, dataset_id}` 를 더 받는다. 모르는 키, 다른 타입, 범위나 간격(`step`)을 벗어난 값은 아무것도 시작하지 않고 422(`invalid_options`)로 답한다. 명령으로는 `retrain_job.py --options '{"gpt_epochs": 20}' --parent-run <run_id>` 다. `--options` 는 `--checkpoint-every` · `--style-checkpoint-every` 와 함께 쓰지 않는다.
+- `dataset_id` 를 주면 `parent_run_id` 가 학습한 그 스냅샷으로 다시 학습한다. 새 녹음을 검사해 넣는 단계를 건너뛰므로 조건만 바꾼 비교가 된다. 출발한 실행의 데이터와 다른 이름은 422, 스냅샷이 남아 있지 않으면 409다. 화면의 `이 실행과 같은 데이터로 학습` 이 이것이다. 명령으로는 `retrain_job.py --bundle <스냅샷 폴더>/pipeline_bundle.json` 이다.
 - 새 엔진은 `TrainingBackend.options_schema()` 에 옵션을 선언한다([`engines/training_options.py`](../engines/training_options.py)). `min` · `max` 에는 근거(`source_ref`)가 있어야 하고, 근거가 없으면 `null` 과 `확인 안 함` 메모로 남긴다. 둘 다 아니면 선언할 때 오류가 난다.
 
 ## 4. 이렇게 정한 이유

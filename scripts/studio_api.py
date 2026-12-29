@@ -634,13 +634,15 @@ class Studio:
 
     # --- 상태 ---
 
-    def missing(self) -> list[str]:
-        """학습을 시작하기 전에 더 녹음할 것."""
+    def missing(self, training: bool = True) -> list[str]:
+        """학습을 시작하기 전에 더 녹음할 것. 이미 만든 스냅샷으로 학습하면 학습 문장은 세지 않는다."""
         found = []
         if not self._recorded("ref"):
             found.append("참조 음성 1개")
         if left := len(load_sentences(DEFAULT_SENTENCES)) - len(self._recorded("eval")):
             found.append(f"평가 문장 {left}개")
+        if not training:
+            return found
         # 녹음기에서 내려받아 직접 넣어 둔 폴더도 센다(status.done 과 같은 기준, L4)
         count = sum(not is_rejected_take(row) for _path, row in self._train_row_pairs())
         if count < MIN_TRAIN:
@@ -698,7 +700,10 @@ class Studio:
         return self.work.report()
 
     def train(self, body: bytes = b"") -> dict:
-        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode, options, parent_run_id, engine} 로 고른다."""
+        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode, options, parent_run_id, dataset_id, engine} 로 고른다.
+
+        dataset_id 를 주면 새 녹음을 검사해 넣지 않고 parent_run_id 가 학습한 그 스냅샷으로 다시 학습한다.
+        """
         fields: dict = {}
         if body and body.strip():
             try:
@@ -708,7 +713,7 @@ class Studio:
             if not isinstance(loaded, dict):
                 raise Problem(422, "본문은 JSON 객체여야 한다.")
             fields = loaded
-        unknown = sorted(set(fields) - {"model_profile", "mode", "options", "parent_run_id", "engine"})
+        unknown = sorted(set(fields) - {"model_profile", "mode", "options", "parent_run_id", "dataset_id", "engine"})
         if unknown:
             raise Problem(422, "모르는 항목이다: " + ", ".join(unknown))
         configured = (self.project.config.get("engine") or {}).get("model_profile") if isinstance(self.project.config.get("engine"), dict) else None
@@ -721,7 +726,7 @@ class Studio:
         if mode not in pretrained_models.MODES:
             raise Problem(422, f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
         extra = self._training_options(fields) if mode == "finetune" else []
-        if mode == "zero-shot" and (given := sorted(set(fields) & {"options", "parent_run_id", "engine"})):
+        if mode == "zero-shot" and (given := sorted(set(fields) & {"options", "parent_run_id", "dataset_id", "engine"})):
             raise Problem(422, "학습하지 않는 모드에서는 쓸 수 없는 항목이다: " + ", ".join(given))
         if mode == "zero-shot":
             if not profile["supports_zero_shot"]:
@@ -729,12 +734,29 @@ class Studio:
             return self._zero_shot(profile)
         if not profile["supports_finetune"]:
             raise Problem(400, pretrained_models.finetune_unsupported_message(profile_id))
-        if missing := self.missing():
+        bundle = self._parent_bundle(fields)
+        if missing := self.missing(training=bundle is None):
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
-        return self._start(
-            "train", self._command("intake.py"),
-            self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id, *extra),
-        )
+        command = self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id, *extra)
+        if bundle:
+            return self._start("train", [*command, "--bundle", str(bundle)])
+        return self._start("train", self._command("intake.py"), command)
+
+    def _parent_bundle(self, fields: dict) -> Path | None:
+        """dataset_id 가 있으면 출발한 실행이 학습한 스냅샷의 번들."""
+        if fields.get("dataset_id") is None:
+            return None
+        if fields.get("parent_run_id") is None:
+            raise Problem(422, "dataset_id 는 parent_run_id 와 함께 준다.")
+        import studio_workbench
+
+        _folder, job = studio_workbench._run_job(self.project, fields["parent_run_id"])
+        if fields["dataset_id"] != job.get("dataset_version"):
+            raise Problem(422, "dataset_id 가 출발한 실행이 학습한 데이터와 다르다.")
+        bundle = studio_workbench.parent_bundle(self.project, job)
+        if bundle is None:
+            raise Problem(409, "그 실행이 학습한 데이터 스냅샷이 남아 있지 않다. 지금 녹음으로 다시 학습한다.")
+        return bundle
 
     def training_backend(self) -> TrainingBackend:
         try:

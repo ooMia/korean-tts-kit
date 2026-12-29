@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import Any, NamedTuple
 
 UNVERIFIED = "확인 안 함"
@@ -87,7 +88,7 @@ class OptionPreset(NamedTuple):
 def validate(specs: Iterable[OptionSpec], options: Any) -> dict[str, Any]:
     """받은 옵션을 검사하고 빠진 값은 기본값으로 채워 돌려준다. 맞지 않는 것을 모두 모아 OptionsError 를 낸다.
 
-    형식은 엄격하게 본다. "8", 8.0, true 는 정수가 아니다. 기본값은 이 PC 의 설정에서 온 것이라 다시 검사하지 않는다.
+    형식은 엄격하게 본다. "8", 8.0, true 는 정수가 아니다. step 이 있으면 하한(없으면 0)에서 센 간격에도 맞아야 한다. 기본값은 이 PC 의 설정에서 온 것이라 다시 검사하지 않는다.
     """
     from controller.schema_validator import ValidationError, validate as check  # 엔진을 모르는 순수 모듈이다
 
@@ -106,6 +107,10 @@ def validate(specs: Iterable[OptionSpec], options: Any) -> dict[str, Any]:
             errors += [f"{spec.label}: {error.removeprefix('옵션: ')}" for error in exc.errors]
         except OverflowError:  # 부동소수점으로 바꿀 수 없을 만큼 큰 정수
             errors.append(f"{spec.label}: 너무 큰 수다.")
+        else:
+            # 이진 소수의 오차로 0.35 같은 값을 거절하지 않도록 적힌 그대로의 십진수로 센다
+            if spec.step is not None and (Decimal(str(options[name])) - Decimal(str(spec.min or 0))) % Decimal(str(spec.step)):
+                errors.append(f"{spec.label}: {spec.min or 0}부터 {spec.step} 간격이어야 한다(지금 {options[name]}).")
     if errors:
         raise OptionsError(errors)
     return values

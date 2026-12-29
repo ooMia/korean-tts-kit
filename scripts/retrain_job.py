@@ -91,10 +91,12 @@ def _tell(problems: list[Problem], backend: TrainingBackend) -> list[str]:
     return list(dict.fromkeys(problem.message for problem in problems))
 
 
-def _options(project: Project, text: str | None, backend: TrainingBackend) -> dict | None:
+def _options(project: Project, text: str | None, backend: TrainingBackend, intervals: bool = False) -> dict | None:
     """--options 를 이 백엔드의 선언으로 검사한다. 화면이 이미 검사했어도 다시 한다."""
     if text is None:
         return None
+    if intervals:  # 같은 값을 두 곳에서 받으면 어느 쪽을 썼는지 알기 어렵다
+        raise InputError("--options 와 저장 간격 옵션(--checkpoint-every, --style-checkpoint-every)은 함께 쓸 수 없다. 간격도 --options 에 적는다.")
     try:
         return backend.validate_options(project, json.loads(text))
     except OptionsError as exc:
@@ -105,7 +107,7 @@ def _options(project: Project, text: str | None, backend: TrainingBackend) -> di
 
 def _retrain(project: Project, args: argparse.Namespace, backend: TrainingBackend) -> None:
     backend.check_profile(project, args.model_profile)
-    options = _options(project, args.options, backend)
+    options = _options(project, args.options, backend, (args.checkpoint_every, args.style_checkpoint_every) != (None, None))
     if args.parent_run and not registry.run_exists(project, args.parent_run):
         raise InputError(f"없는 실행이다: {args.parent_run}")
     snapshot = choose(project, args)

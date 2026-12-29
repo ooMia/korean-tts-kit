@@ -1162,7 +1162,7 @@ class LabStaticTests(unittest.TestCase):
         self.assertLessEqual(used, set(re.findall(r'id="([\w-]+)"', self.html)))
 
     def test_the_form_knows_no_engine_option(self) -> None:
-        for name in ("sovits_epochs", "gpt_epochs", "batch_size", "text_low_lr_rate", "checkpoint_every"):
+        for name in ("sovits_epochs", "gpt_epochs", "batch_size", "text_low_lr_rate", "checkpoint_every", "gpt_checkpoint_every"):
             self.assertNotIn(name, self.script + self.html)
 
     def test_nothing_is_loaded_from_outside(self) -> None:

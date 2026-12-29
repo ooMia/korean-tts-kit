@@ -47,7 +47,7 @@ class DeclarationTests(ProjectTest):
         ranges = {name: (spec.default, spec.min, spec.max, spec.step) for name, spec in specs.items()}
         self.assertEqual(ranges, {
             "sovits_epochs": (8, 1, 25, 1), "gpt_epochs": (15, 2, 50, 1), "batch_size": (1, 1, 40, 1),
-            "text_low_lr_rate": (0.4, 0.2, 0.6, 0.05), "checkpoint_every": (0, 0, 25, 1),
+            "text_low_lr_rate": (0.4, 0.2, 0.6, 0.05), "checkpoint_every": (0, 0, 25, 1), "gpt_checkpoint_every": (1, 0, 50, 1),
         })
         for name, spec in specs.items():
             for key, source in spec.source_ref.items():
@@ -85,12 +85,13 @@ class ValidationTests(ProjectTest):
     def test_missing_values_are_filled_in(self) -> None:
         self.assertEqual(self.backend.validate_options(self.project, {"gpt_epochs": 10}), {
             "sovits_epochs": 8, "gpt_epochs": 10, "batch_size": 1, "text_low_lr_rate": 0.4, "checkpoint_every": 0,
+            "gpt_checkpoint_every": 1,
         })
 
     def test_both_ends_of_every_range(self) -> None:
         for spec in self.backend.options_schema(self.project):
             # 간격은 학습 횟수를 넘을 수 없으므로 횟수를 함께 늘려 끝값만 본다
-            room = {"sovits_epochs": 25, "gpt_epochs": 50} if spec.name == "checkpoint_every" else {}
+            room = {"sovits_epochs": 25, "gpt_epochs": 50} if spec.name.endswith("checkpoint_every") else {}
             for value in (spec.min, spec.max):
                 with self.subTest(spec.name, value=value):
                     self.assertEqual(self.backend.validate_options(self.project, {**room, spec.name: value})[spec.name], value)
@@ -117,7 +118,21 @@ class ValidationTests(ProjectTest):
 
     def test_an_interval_longer_than_the_training(self) -> None:
         self.assertIn("음색 학습 횟수(8)", self.refused({"checkpoint_every": 9})[0])
-        self.assertEqual(self.backend.validate_options(self.project, {"checkpoint_every": 8})["checkpoint_every"], 8)
+        self.assertIn("말투 학습 횟수(15)", self.refused({"gpt_checkpoint_every": 16})[0])
+        # 간격은 자기 학습의 횟수하고만 견준다
+        values = self.backend.validate_options(self.project, {"checkpoint_every": 8, "gpt_epochs": 2, "gpt_checkpoint_every": 2})
+        self.assertEqual((values["checkpoint_every"], values["gpt_checkpoint_every"]), (8, 2))
+
+    def test_a_value_between_the_steps(self) -> None:
+        for value in (0.25, 0.3, 0.35, 0.55):  # 이진 소수로는 0.05 의 배수가 아닌 것도 있다
+            with self.subTest(value=value):
+                self.assertEqual(self.backend.validate_options(self.project, {"text_low_lr_rate": value})["text_low_lr_rate"], value)
+        self.assertIn("0.2부터 0.05 간격", self.refused({"text_low_lr_rate": 0.21})[0])
+
+    def test_a_config_without_the_style_interval(self) -> None:
+        del self.project.config["retrain"]["gpt_checkpoint_every"]
+        self.project.config["retrain"]["checkpoint_every"] = 2
+        self.assertEqual(self.backend.validate_options(self.project, {})["gpt_checkpoint_every"], 2)
 
     def test_an_engine_takes_only_its_own_options(self) -> None:
         class Other(type(build_training_backend("mock"))):
@@ -179,14 +194,17 @@ class RunTests(ReadyTest):
         self.assertEqual((core["status"], core["failure_reason"], core["dataset_id"]), ("registered", None, self.snapshot.name))
         self.assertEqual(core["options_snapshot"], {
             "sovits_epochs": 3, "gpt_epochs": 5, "batch_size": 2, "text_low_lr_rate": 0.3, "checkpoint_every": 0,
+            "gpt_checkpoint_every": 1,
         })
         # when: 그 실행의 조건에서 출발해 한 번 더
-        code, out = self.train("--parent-run", run.name)
+        code, out = self.train("--parent-run", run.name, "--options", '{"checkpoint_every": 2, "gpt_checkpoint_every": 5}')
         self.assertEqual((code, self.job()["parent_run_id"]), (0, run.name), out)
         self.assertEqual(self.job()["options_snapshot"]["gpt_epochs"], 15)
+        self.assertEqual((self.job()["checkpoint_every"], self.job()["style_checkpoint_every"]), (2, 5))
 
     def test_wrong_input_starts_nothing(self) -> None:
         for args in (("--options", '{"gpt_epochs": 51}'), ("--options", '{"nope": 1}'), ("--options", "{"), ("--options", "[]"),
+                     ("--options", "{}", "--checkpoint-every", "2"), ("--options", "{}", "--style-checkpoint-every", "2"),
                      ("--parent-run", "ft-none"), ("--parent-run", "../runs")):
             with self.subTest(args):
                 self.assertEqual(self.train(*args)[0], 2)
@@ -263,6 +281,34 @@ class ApiTests(StudioTest):
         self.assertFalse(gate["deploy_ready"])
         self.assertIn("청취 승인", gate["deploy_reasons"][0])
         self.assertIn("이미 운영", self.api("GET", "/api/models/base/gate")[1]["deploy_reasons"][0])
+
+    def test_training_again_on_the_same_data(self) -> None:
+        self.record_all("ref")
+        self.record_all("eval")
+        first = make_snapshot(self.project, 12)
+        make_snapshot(self.project, 12, start=12)
+        folder = self.project.data / "runs" / "ft-first"
+        folder.mkdir(parents=True)
+        registry.write_json(folder / "job.json", {"status": "failed", "error": "x", "dataset_version": first.name})
+        parent = self.api("GET", "/api/runs")[1]["runs"][0]
+        self.assertTrue(parent["dataset_ready"])
+        for body in ({"dataset_id": first.name}, {"dataset_id": "../other", "parent_run_id": "ft-first"}, {"dataset_id": 3, "parent_run_id": "ft-first"},
+                     {"dataset_id": first.name, "mode": "zero-shot"}):
+            with self.subTest(body):
+                self.assertEqual(self.api("POST", "/api/train", body)[0], 422)
+        # when: 학습 문장을 더 녹음하지 않았어도, 새 스냅샷이 있어도 그 데이터로 한다
+        make_sovits_root(self.project.sovits_root)
+        body = {"dataset_id": first.name, "parent_run_id": "ft-first", "options": {"sovits_epochs": 5}}
+        status, reply = self.api("POST", "/api/train", body)
+        self.assertEqual(status, 200, reply)
+        done = self.finish()
+        self.assertEqual((done["work"]["code"], done["serving"]["prod"]), (0, "base"), done["work"]["lines"])
+        again = self.api("GET", "/api/runs")[1]["runs"][0]
+        self.assertEqual((again["dataset_id"], again["parent_run_id"], again["options_snapshot"]["sovits_epochs"]), (first.name, "ft-first", 5))
+        # 스냅샷을 지웠으면 다른 데이터로 바꿔 돌리지 않고 멈춘다
+        first.rename(first.with_name("gone"))
+        self.assertEqual({run["run_id"]: run["dataset_ready"] for run in self.api("GET", "/api/runs")[1]["runs"]}["ft-first"], False)
+        self.assertEqual(self.api("POST", "/api/train", body)[0], 409)
 
     def test_the_page_opens_only_on_this_pc(self) -> None:
         status, _, html = self.ask("GET", "/lab/", Host="localhost", Authorization="")

@@ -119,6 +119,8 @@
   .option .control > input[type="number"]:only-child { width: auto; }
   .option .spread { min-height: 32px; }
   .option .spread button { min-height: 32px; padding: 3px 11px; font-size: 13px; }
+  #dataRow label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  #dataRow input { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
   .option input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
   #startRow { position: sticky; bottom: -22px; background: var(--paper); padding: 14px 22px 20px; margin: 0 -22px -20px; border-top: 1px solid var(--line); }
   #startRow .control { display: flex; gap: 8px; }
@@ -249,6 +251,7 @@
       <div id="judged" role="tabpanel" aria-labelledby="pane-verdict" hidden></div>
       <div id="settings" role="tabpanel" aria-labelledby="pane-settings">
         <p class="muted" id="origin"></p>
+        <div id="dataRow"><label><input type="checkbox" id="sameData" aria-describedby="sameDataHelp"> 이 실행과 같은 데이터로 학습</label><p id="sameDataHelp" class="muted"></p></div>
         <h3>프리셋</h3>
         <div class="presets" id="presets" role="group" aria-label="프리셋"></div>
         <p id="presetHelp" class="muted"></p>
