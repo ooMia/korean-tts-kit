@@ -7,7 +7,9 @@
   const $ = function (id) { return document.getElementById(id); };
   const VIEWS = ['synth', 'history', 'experiments', 'release'];
   const NONE = '확인 안 함';
-  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false;
+  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false, pane = 'settings', sound = null;
+  const PANES = { log: 'log', settings: 'settings', verdict: 'judged' };
+  const player = make('audio');
 
   function make(tag, props, ...children) {
     const node = document.createElement(tag);
@@ -49,7 +51,7 @@
       $(view).hidden = view !== now;
       if (view === now) document.title = tab.textContent + ' · 한국어 TTS 키트';
     });
-    if (now !== 'experiments') toggleDrawer(false);
+    if (now !== 'experiments') { toggleDrawer(false); player.pause(); }
     if (now !== 'history') { selected = ''; $('sheet').hidden = true; }
     render();
   }
@@ -139,18 +141,16 @@
 
   function renderExperiment() {
     const run = current(), wanted = asked().run;
-    $('experiment').hidden = !run;
     $('noRuns').hidden = !!run;
-    if (!run) $('noRuns').textContent = wanted ? '없는 실행입니다: ' + wanted : '아직 학습한 기록이 없습니다. 조건을 정해 첫 학습을 시작할 수 있습니다.';
+    $('noRuns').textContent = wanted ? '없는 실행입니다: ' + wanted : '아직 학습한 기록이 없습니다. 조건을 정해 첫 학습을 시작할 수 있습니다.';
+    $('compare').hidden = !run;
+    renderRuns(run);
     renderDrawer(run);
-    if (!run) return;
-    fill('runSelect', ...runs.map(function (item) { return new Option(item.run_id + ' · ' + reading(item).badge[0], item.run_id, false, item === run); }));
-    const found = reading(run), bad = found.badge[1] === 'bad';
+    const found = run && reading(run), bad = !!run && found.badge[1] === 'bad';
     $('failure').hidden = !bad;
-    if (bad) fill('failure', make('h2', {}, found.name + ' ' + found.badge[0] + ' · ' + found.title), make('p', {}, found.text), make('p', {}, make('b', {}, '다음 할 일 '), found.action));
-    fill('facts', ...[['데이터셋', run.dataset_id || NONE], ['출발한 실행', run.parent_run_id || '없음'],
-      ['걸린 시간', run.steps.length ? minutes(run.total_seconds) : NONE], ['GPU 메모리 최고', run.peak_mib ? run.peak_mib.toLocaleString() + ' MiB' : NONE]]
-      .map(function ([name, value]) { return make('div', {}, make('dt', {}, name), make('dd', {}, value)); }));
+    if (bad) fill('failureText', make('h2', {}, run.run_id + ' ' + found.name + ' ' + found.badge[0]), make('p', {}, make('b', {}, found.title + '. '), found.text), make('p', {}, make('b', {}, '다음 할 일 '), found.action));
+    if (!run) return;
+    fill('runSelect', ...runs.map(function (item) { return new Option(item.run_id, item.run_id, false, item === run); }));
 
     // 자기 자신은 목록에서 뺀다. 기본은 지금 운영 중인 모델이고, 이 실행이 운영 중이면 다른 모델이다
     const others = home.models.filter(function (model) { return model.id !== run.run_id; });
@@ -159,40 +159,123 @@
     const chosen = [$('baseline').value, prod, 'base'].find(has) || (others[0] || {}).id || '';
     fill('baseline', ...(others.length ? others.map(function (model) { return new Option(model.id + (model.id === prod ? ' (prod)' : ''), model.id, false, model.id === chosen); }) : [new Option('비교할 모델이 없습니다', '')]));
     $('baseline').disabled = !others.length;
-    renderParams(run);
     compare(run);
+    renderActions(run);
   }
-  function renderParams(run) {
-    const against = $('baseline').value, model = home.models.find(function (item) { return item.id === against; });
-    const other = runs.find(function (item) { return item.run_id === against; });
-    $('baselineHead').textContent = against || '비교 기준';
+  /** 실행 한 줄에 학습 조건을 나란히 놓는다. 열은 options_schema 순서대로다. 기본값과 다른 값만 강조한다. */
+  function renderRuns(chosen) {
     const cell = function (label, ...inside) { return make('td', { 'data-label': label }, make('span', {}, ...inside)); };
-    fill('params', ...schema.options_schema.map(function (spec) {
-      const mine = run.options_snapshot ? run.options_snapshot[spec.name] : undefined;
-      const theirs = model && !model.trained ? '학습 안 함' : amount(spec, other && other.options_snapshot ? other.options_snapshot[spec.name] : undefined);
-      return make('tr', {}, make('th', { scope: 'row' }, spec.label),
-        cell('이 실행', make('b', {}, amount(spec, mine)), mine !== undefined && mine !== spec.default ? make('span', { className: 'badge' }, '기본값과 다름') : null),
-        cell(against || '비교 기준', theirs), cell('기본값', amount(spec, spec.default)), cell('허용 범위', range(spec)));
-    }));
+    const states = { prod: ['prod', 'good'], staging: ['staging', ''], archived: ['archived', 'off'] };
+    const state = function (id) {
+      const model = home.models.find(function (item) { return item.id === id; });
+      const [text, look] = !model ? ['등록 안 됨', 'off'] : id === home.serving.prod ? states.prod : id === home.serving.canary ? ['canary', ''] : states[model.status] || [model.status, 'off'];
+      return make('span', { className: 'badge ' + look }, text);
+    };
+    fill('runsHead', ...['실행', '데이터셋', ...schema.options_schema.map(function (spec) { return spec.label; }), '결과', '상태'].map(function (text) { return make('th', { scope: 'col' }, text); }));
+    const rows = runs.map(function (run) {
+      const found = reading(run), on = run === chosen;
+      const pick = make('button', { type: 'button', 'aria-pressed': String(on) }, run.run_id);
+      const row = make('tr', { className: 'pick' + (on ? ' on' : '') }, cell('실행', pick, make('small', { className: 'under' }, run.dataset_id || NONE)), cell('데이터셋', run.dataset_id || NONE),
+        ...schema.options_schema.map(function (spec) {
+          const value = run.options_snapshot ? run.options_snapshot[spec.name] : undefined;
+          const text = amount(spec, value);
+          return cell(spec.label, value !== undefined && value !== spec.default ? make('b', { title: '기본값 ' + amount(spec, spec.default) }, text) : text);
+        }),
+        cell('결과', make('span', { className: 'badge ' + found.badge[1] }, found.badge[0]), run.failure_reason ? make('small', {}, found.title) : null), cell('상태', state(run.run_id)));
+      row.addEventListener('click', function () { choose(run.run_id, true); });
+      return row;
+    });
+    // 학습하지 않은 모델(base 등)은 비교 기준으로만 보여 준다
+    const plain = home.models.filter(function (model) { return !runs.some(function (run) { return run.run_id === model.id; }); }).map(function (model) {
+      return make('tr', {}, cell('실행', model.id), cell('데이터셋', model.dataset_version || '없음'),
+        ...schema.options_schema.map(function (spec) { return cell(spec.label, model.trained ? NONE : '–'); }), cell('결과', model.trained ? NONE : '사전 학습'), cell('상태', state(model.id)));
+    });
+    fill('runsBody', ...rows, ...plain);
   }
+  function choose(id, open) {
+    player.pause();
+    if (id !== (current() || {}).run_id) {
+      history.pushState(null, '', '/lab/?' + new URLSearchParams({ view: 'experiments', run: id }));
+      changes = {};
+      render();
+    }
+    if (open) {
+      const row = [...document.querySelectorAll('#runsBody button')].find(function (node) { return node.textContent === id; });
+      if (row) row.focus({ preventScroll: true });
+      toggleDrawer(true);
+    }
+  }
+  const METRICS = { CER: '받아쓰기 오류율', RTF: '소리 1초를 만드는 시간', p95: '느린 응답(p95)' };
+  function measured(row, number) { return number === null ? NONE : number + (row.unit || '초'); }
   async function compare(run) {
-    const against = $('baseline').value;
+    const against = $('baseline').value, id = run.run_id;
+    const still = function () { const now = current(); return now && now.run_id === id && $('baseline').value === against; };
+    const deaf = function (reason) {
+      sound = null;
+      [['playBaseline', against || '기준'], ['playRun', '선택한 실행']].forEach(function ([button, name]) { $(button).disabled = true; $(button).textContent = '▶ ' + name + ' 듣기'; $(button).title = reason; });
+    };
+    deaf('들을 평가 음성이 없습니다.');
     if (!run.registered || !against) {
-      fill('regression', make('p', { className: 'muted' }, against ? '등록되지 않은 실행이라 비교할 평가 결과가 없습니다. 위 표에서 학습 조건만 비교합니다.' : '비교할 다른 모델이 없습니다.'));
+      const reason = against ? '등록되지 않은 실행이라 비교할 평가 결과와 음성이 없습니다. 위 표에서 학습 조건만 비교합니다.' : '비교할 다른 모델이 없습니다.';
+      fill('regression', make('p', { className: 'muted' }, reason));
+      fill('judged', make('p', { className: 'muted' }, run.failure_reason ? '학습이 끝나지 않아 평가하지 않았습니다.' : reason));
       return;
     }
-    let reply;
-    try { reply = await studio.json('/api/models/' + encodeURIComponent(run.run_id) + '/regression?baseline=' + encodeURIComponent(against)); }
-    catch (error) { reply = { reason: error.message }; }
-    if (current() !== run || $('baseline').value !== against) return;  // 기다리는 동안 다른 것을 골랐다
-    if (!reply.comparable) return fill('regression', make('p', { className: 'muted' }, reply.reason));
-    const names = { CER: '받아쓰기 오류율', RTF: '소리 1초를 만드는 시간', p95: '느린 응답(p95)' };
+    const path = '/api/models/' + encodeURIComponent(id) + '/regression?baseline=' + encodeURIComponent(against);
+    const [reply, files] = await Promise.all([
+      studio.json(path).catch(function (error) { return { reason: error.message }; }),
+      run.evaluation ? studio.json('/api/listening/' + encodeURIComponent(id)).then(function (data) { return data.files; }, function () { return []; }) : []]);
+    if (!still()) return;  // 기다리는 동안 다른 것을 골랐다
+    const of = function (name) { return files.filter(function (file) { return file.startsWith(name + '/'); }).map(function (file) { return file.slice(name.length + 1); }); };
+    const both = of(id).filter(function (file) { return of(against).includes(file); })[0];
+    if (both) {
+      sound = { playBaseline: against + '/' + both, playRun: id + '/' + both, model: id };
+      ['playBaseline', 'playRun'].forEach(function (button) { $(button).disabled = false; $(button).title = '같은 평가 문장(' + both.replace('.wav', '') + '번)을 읽은 소리입니다.'; });
+    }
+    if (!reply.comparable) {
+      fill('regression', make('p', { className: 'muted' }, reply.reason));
+      fill('judged', make('p', { className: 'muted' }, reply.reason));
+      return;
+    }
+    const verdict = { pass: ['통과', 'good'], fail: ['탈락', 'bad'] };
     fill('regression', make('div', { className: 'metrics' }, ...reply.rows.map(function (row) {
-      const value = function (number) { return number === null ? NONE : number + (row.unit || '초'); };
-      return make('div', {}, make('small', {}, names[row.metric] || row.metric),
-        make('b', { className: row.status === 'fail' ? 'bad' : '' }, (row.baseline === null ? '' : value(row.baseline) + ' → ') + value(row.candidate)),
-        make('small', {}, ({ pass: '통과', fail: '탈락' }[row.status] || '재지 않음') + (row.limit_label ? ' · ' + row.limit_label : '')));
+      return make('div', {}, make('small', {}, METRICS[row.metric] || row.metric),
+        make('b', { className: row.status === 'fail' ? 'bad' : '' }, (row.baseline === null ? '' : measured(row, row.baseline) + ' → ') + measured(row, row.candidate)));
     })));
+    fill('judged', make('p', { className: 'muted' }, '기준 모델 ' + against + '와 비교한 자동 평가입니다.'), ...reply.rows.map(function (row) {
+      const [text, look] = verdict[row.status] || ['재지 않음', 'off'];
+      return make('div', { className: 'option' }, make('div', { className: 'spread' }, make('b', {}, METRICS[row.metric] || row.metric), make('span', { className: 'badge ' + look }, text)),
+        make('small', {}, '이 실행 ' + measured(row, row.candidate) + (row.baseline === null ? '' : ' · 기준 ' + measured(row, row.baseline)) + (row.limit_label ? ' · 허용 ' + row.limit_label : '')));
+    }), ...(reply.failures || []).map(function (text) { return make('p', { className: 'bad' }, text); }));
+  }
+  async function play(button) {
+    const other = button.id === 'playRun' ? 'playBaseline' : 'playRun';
+    if (!player.paused && player.dataset.from === button.id) return player.pause();
+    try {
+      const file = sound[button.id], reply = await studio.call('/api/listening/' + encodeURIComponent(sound.model) + '/' + file);
+      URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(await reply.blob());
+      player.dataset.from = button.id;
+      $(other).textContent = $(other).textContent.replace('■', '▶');
+      await player.play();
+      button.textContent = button.textContent.replace('▶', '■');
+    } catch (error) { if (error.name !== 'AbortError') say(error.message, true); }
+  }
+  /** 배포 버튼은 숨기지 않고, 못 누르는 이유를 서버의 판정으로 적는다. */
+  async function renderActions(run) {
+    const buttons = ['again', 'canary', 'use'];
+    buttons.forEach(function (id) { $(id).disabled = true; });
+    if (!run.registered) { $('useReason').textContent = '등록된 모델이 없어 평가하거나 배포할 수 없습니다.'; return; }
+    let gate;
+    try { gate = await studio.json('/api/models/' + encodeURIComponent(run.run_id) + '/gate'); }
+    catch (error) { $('useReason').textContent = error.message; return; }
+    if ((current() || {}).run_id !== run.run_id) return;
+    const model = home.models.find(function (item) { return item.id === run.run_id; }), busy = !!home.work && home.work.running;
+    const live = run.run_id === home.serving.prod;
+    $('again').disabled = busy || live;
+    $('canary').disabled = busy || !gate.canary_ready || gate.next_canary_weight !== 10;
+    $('use').disabled = busy || !gate.deploy_ready;
+    $('useReason').textContent = why(model, gate, busy);
   }
 
   // --- 다음 실행 조건. changes 에는 기본값과 다른 것만 둔다 ---
@@ -217,33 +300,40 @@
   }
   function field(spec) {
     const id = 'option-' + spec.name;
-    let input;
+    let input, slider = null;
     if (spec.type === 'boolean') input = make('input', { id: id, type: 'checkbox' });
     else if (spec.choices) input = make('select', { id: id }, ...spec.choices.map(function (choice, index) { return new Option(choice, index); }));
     else {
-      input = make('input', { id: id, type: 'number', inputMode: spec.type === 'integer' ? 'numeric' : 'decimal' });
-      ['min', 'max', 'step'].forEach(function (key) { if (spec[key] !== null) input[key] = spec[key]; });
+      const limits = Object.fromEntries(['min', 'max', 'step'].filter(function (key) { return spec[key] !== null; }).map(function (key) { return [key, spec[key]]; }));
+      input = make('input', Object.assign({ id: id, type: 'number', inputMode: spec.type === 'integer' ? 'numeric' : 'decimal' }, limits));
+      // 양 끝을 아는 옵션만 막대로도 고른다. 모르는 끝을 지어내지 않는다
+      if (spec.min !== null && spec.max !== null) {
+        slider = make('input', Object.assign({ id: id + '-slider', type: 'range', 'aria-label': spec.label + ' 막대' }, limits));
+        slider.addEventListener('input', function () { put(Number(slider.value)); write(); });
+      }
     }
+    const put = function (value) { if (value === spec.default) delete changes[spec.name]; else changes[spec.name] = value; };
     input.setAttribute('aria-describedby', id + '-help ' + id + '-error');
     input.addEventListener('input', function () {
-      const value = spec.type === 'boolean' ? input.checked : spec.choices ? spec.choices[+input.value] : input.value.trim() === '' ? NaN : Number(input.value);
-      if (value === spec.default) delete changes[spec.name]; else changes[spec.name] = value;
+      put(spec.type === 'boolean' ? input.checked : spec.choices ? spec.choices[+input.value] : input.value.trim() === '' ? NaN : Number(input.value));
+      if (slider && Number.isFinite(input.valueAsNumber)) slider.value = input.value;
       review();
     });
-    const reset = make('button', { type: 'button', id: id + '-reset', 'aria-label': spec.label + ' 기본값으로' }, '기본값');
+    const reset = make('button', { type: 'button', id: id + '-reset', 'aria-label': spec.label + ' 원복' }, '원복');
     reset.addEventListener('click', function () { delete changes[spec.name]; write(); input.focus(); });
     const sources = [...new Set(['min', 'max', 'choices'].map(function (key) { return spec.source_ref[key]; }).filter(Boolean))];
-    return make('div', { className: 'option' }, make('label', { htmlFor: id }, spec.label), make('div', { className: 'control' }, input, reset),
-      make('p', { id: id + '-error', className: 'bad' }),
-      make('div', { id: id + '-help' }, make('small', {}, '기본 ' + amount(spec, spec.default) + ' · 범위 ' + range(spec)), make('br'), make('small', {}, spec.help), spec.note ? make('p', {}, make('small', {}, spec.note)) : null),
+    return make('div', { className: 'option' }, make('label', { htmlFor: id }, spec.label), make('div', { className: 'control' }, slider, input),
+      make('div', { className: 'spread' }, make('span', { id: id + '-state' }), reset), make('p', { id: id + '-error', className: 'bad' }),
+      make('div', { id: id + '-help' }, make('small', {}, '범위 ' + range(spec) + '. ' + spec.help), spec.note ? make('p', {}, make('small', {}, spec.note)) : null),
       sources.length ? make('small', {}, '범위의 근거 ', ...sources.flatMap(function (text, index) { return index ? [', ', source(text)] : [source(text)]; })) : null);
   }
   /** changes 를 입력 칸에 옮긴다. 칸을 다시 만들지 않아 쓰던 자리를 잃지 않는다. */
   function write() {
     schema.options_schema.forEach(function (spec) {
-      const input = $('option-' + spec.name), value = spec.name in changes ? changes[spec.name] : spec.default;
+      const input = $('option-' + spec.name), slider = $('option-' + spec.name + '-slider'), value = spec.name in changes ? changes[spec.name] : spec.default;
       if (spec.type === 'boolean') input.checked = value;
       else input.value = spec.choices ? spec.choices.indexOf(value) : value;
+      if (slider) slider.value = value;
     });
     review();
   }
@@ -258,13 +348,16 @@
       if (text) wrong.push(spec.label);
       $('option-' + spec.name + '-error').textContent = text;
       $('option-' + spec.name).setAttribute('aria-invalid', String(!!text));
-      $('option-' + spec.name + '-reset').disabled = !(spec.name in changes);
+      const changed = spec.name in changes, own = run && run.options_snapshot ? run.options_snapshot[spec.name] : undefined;
+      $('option-' + spec.name + '-reset').hidden = !changed;
+      const chip = changed ? make('span', { className: 'badge changed' }, '변경됨: ' + amount(spec, spec.default) + ' → ' + (text ? '확인 필요' : amount(spec, changes[spec.name]))) : make('small', {}, '기본값과 같음');
+      fill('option-' + spec.name + '-state', chip, own !== undefined && own !== spec.default ? make('small', {}, ' · 이 실행은 ' + amount(spec, own)) : null);
     });
-    let matched = false;
+    let matched = null;
     fill('presets', ...presets(run).map(function (preset) {
       const on = !matched && same(changes, preset.options);
-      matched = matched || on;
-      const button = make('button', { type: 'button', 'aria-pressed': String(on) }, preset.label, make('small', {}, preset.help));
+      if (on) matched = preset;
+      const button = make('button', { type: 'button', 'aria-pressed': String(on) }, preset.label);
       button.dataset.preset = preset.id;
       button.addEventListener('click', function () {
         changes = Object.assign({}, preset.options);
@@ -272,11 +365,12 @@
         document.querySelector('[data-preset="' + preset.id + '"]').focus();
       });
       return button;
-    }));
-    const list = schema.options_schema.filter(function (spec) { return spec.name in changes; });
-    $('diff').textContent = !list.length ? '기본 설정과 같습니다.' : (matched ? '' : '사용자 지정 · ') + '기본값에서 바꾼 것: ' + list.map(function (spec) {
-      return spec.label + ' ' + amount(spec, spec.default) + ' → ' + (problem(spec, changes[spec.name]) ? '확인 필요' : amount(spec, changes[spec.name]));
-    }).join(', ');
+    }), matched ? null : make('span', { className: 'badge changed', style: 'align-self:center' }, '직접 조정'));
+    $('presetHelp').textContent = matched ? matched.help : '기본값에서 필요한 항목만 바꿨습니다.';
+    const count = Object.keys(changes).length, hidden = schema.options_schema.filter(function (spec) { return spec.advanced && spec.name in changes; }).length;
+    $('advanced').textContent = '고급 파라미터 조정' + (hidden ? ' (' + hidden + '개 바꿈)' : '');
+    $('diff').textContent = count ? '기본값에서 ' + count + '개를 바꿨습니다.' : '기본 설정과 같습니다.';
+    $('resetAll').disabled = !count;
     const reason = !schema.trains ? '지금 엔진으로는 학습할 수 없습니다.' : home.work && home.work.running ? '다른 작업이 끝난 뒤에 시작할 수 있습니다.'
       : home.missing.length ? '먼저 녹음하세요: ' + home.missing.join(', ') : wrong.length ? '값을 확인하세요: ' + wrong.join(', ') : '';
     $('start').disabled = !!reason;
@@ -284,15 +378,38 @@
     $('startReason').className = 'muted';
   }
   function renderDrawer(run) {
-    $('origin').textContent = run ? run.run_id + '에서 출발합니다. 원래 기록은 바뀌지 않습니다.' : '첫 학습의 조건입니다.';
-    if (!$('fields').children.length) {
-      fill('fields', ...schema.options_schema.slice().sort(function (a, b) { return a.advanced - b.advanced; }).map(field));
-      $('advanced').hidden = !schema.options_schema.length;
+    fill('drawerTitle', run ? run.run_id + ' ' : '첫 학습', run ? badge(reading(run)) : null);
+    $('origin').textContent = run ? '이 실행에서 출발해 새로 학습합니다. 원래 기록은 바뀌지 않습니다.' : '첫 학습의 조건입니다.';
+    if (!$('mainFields').children.length && !$('fields').children.length) {
+      fill('mainFields', ...schema.options_schema.filter(function (spec) { return !spec.advanced; }).map(field));
+      fill('fields', ...schema.options_schema.filter(function (spec) { return spec.advanced; }).map(field));
+      $('advanced').hidden = !$('fields').children.length;
     }
-    if ($('fields').contains(document.activeElement)) review(); else write();
+    if ($('settings').contains(document.activeElement)) review(); else write();
+    renderPane();
   }
+  function renderPane() {
+    Object.entries(PANES).forEach(function ([name, panel]) {
+      $('pane-' + name).setAttribute('aria-selected', String(name === pane));
+      $('pane-' + name).tabIndex = name === pane ? 0 : -1;
+      $(panel).hidden = name !== pane;
+    });
+    if (pane === 'log') renderLog();
+    emphasize();
+  }
+  async function renderLog() {
+    const run = current();
+    if (!run) { fill('facts'); $('logText').textContent = '아직 실행이 없습니다.'; return; }
+    fill('facts', ...[['데이터셋', run.dataset_id || NONE], ['출발한 실행', run.parent_run_id || '없음'],
+      ['걸린 시간', run.steps.length ? minutes(run.total_seconds) : NONE], ['GPU 메모리 최고', run.peak_mib ? run.peak_mib.toLocaleString() + ' MiB' : NONE]]
+      .map(function ([name, value]) { return make('div', {}, make('dt', {}, name), make('dd', {}, value)); }));
+    let text;
+    try { text = (await studio.json('/api/runs/' + encodeURIComponent(run.run_id))).log_tail; } catch (error) { text = error.message; }
+    if ((current() || {}).run_id === run.run_id) $('logText').textContent = (Array.isArray(text) ? text.join('\n') : text) || '남은 로그가 없습니다.';
+  }
+  function openPane(name) { pane = name; renderPane(); toggleDrawer(true); $('pane-' + name).focus({ preventScroll: true }); }
+  /** 넓은 화면에서는 늘 보이고(CSS), 좁은 화면에서만 여닫는다. */
   function toggleDrawer(open) {
-    $('drawer').hidden = !open;
     document.body.classList.toggle('drawer-open', open);
     $('openDrawer').setAttribute('aria-expanded', String(open));
     emphasize();
@@ -315,6 +432,18 @@
 
   // --- 평가·배포 ---
 
+  /** 지금 배포할 수 없는 가장 앞선 이유 하나. 화면이 모르는 이유는 서버의 말을 그대로 옮긴다. */
+  function why(model, gate, busy) {
+    if (busy) return '다른 작업이 끝난 뒤에 배포할 수 있습니다.';
+    if (gate.deploy_ready) return '평가와 승인이 끝나 배포할 수 있습니다.';
+    if (model.id === home.serving.prod) return '이미 운영 중인 모델입니다.';
+    if (!model.gate) return '자동 평가를 통과해야 배포할 수 있습니다.';
+    if (!model.gate.passed) return '자동 평가에서 탈락해 배포할 수 없습니다.';
+    return /청취 승인 기록이 없다/.test(gate.deploy_reasons[0]) ? '직접 듣고 승인해야 배포할 수 있습니다. 평가·배포 화면에서 승인합니다.' : gate.deploy_reasons.join(' ');
+  }
+  async function deploy(model) {
+    if (await confirmed((home.serving.prod || '없음') + ' → ' + model + '. 모든 요청을 새 모델이 읽습니다. 나중에 되돌릴 수 있습니다.')) act('/api/models/' + encodeURIComponent(model) + '/promote', model + ' 모델로 바꿨습니다.');
+  }
   async function renderRelease() {
     const wanted = asked().model, models = home.models;
     const chosen = models.find(function (model) { return model.id === wanted; }) || models.find(function (model) { return model.id !== home.serving.prod; }) || models[0];
@@ -340,10 +469,7 @@
     $('evaluate').hidden = live || !chosen.trained;
     $('evaluate').disabled = busy;
     $('deploy').disabled = !gate.deploy_ready || busy;
-    // 가장 먼저 할 일 하나만 말한다. 화면이 모르는 이유는 서버의 말을 그대로 옮긴다
-    $('deployReason').textContent = busy ? '다른 작업이 끝난 뒤에 배포할 수 있습니다.' : gate.deploy_ready ? '평가와 승인이 끝나 배포할 수 있습니다.'
-      : live ? '이미 운영 중인 모델입니다.' : !chosen.gate ? '자동 평가를 통과해야 배포할 수 있습니다.' : !chosen.gate.passed ? '자동 평가에서 탈락해 배포할 수 없습니다.'
-      : !$('listen').hidden && !chosen.approved && /청취 승인 기록이 없다/.test(gate.deploy_reasons[0]) ? '직접 듣고 승인해야 배포할 수 있습니다.' : gate.deploy_reasons.join(' ');
+    $('deployReason').textContent = why(chosen, gate, busy);
     emphasize();
   }
   function confirmed(text) {
@@ -356,8 +482,8 @@
       emphasize();
     });
   }
-  async function act(path, done) {
-    try { await post(path); say(done); } catch (error) { say(error.message, true); }
+  async function act(path, done, body) {
+    try { await post(path, body); say(done); } catch (error) { say(error.message, true); }
     await refresh();
   }
 
@@ -365,6 +491,11 @@
 
   function render() {
     if (!home || !schema) return;
+    const prod = home.models.find(function (model) { return model.id === home.serving.prod; });
+    $('live').hidden = !prod;
+    $('live').textContent = prod ? 'prod: ' + prod.id + ' · ' + prod.model_profile : '';
+    const busy = home.work && home.work.running;
+    fill('place', make('b', { className: busy || home.missing.length ? '' : 'good' }, busy ? '작업 중' : home.missing.length ? '녹음이 더 필요함' : '학습할 수 있음'), make('br'), location.host);
     const view = asked().view;
     if (view === 'history') renderHistory();
     if (view === 'experiments') renderExperiment();
@@ -390,7 +521,7 @@
     } finally { polling = false; }
   }
 
-  document.querySelectorAll('[role="tab"]').forEach(function (tab, index, tabs) {
+  document.querySelectorAll('.rail [role="tab"]').forEach(function (tab, index, tabs) {
     tab.addEventListener('click', function () { go(VIEWS[index]); });
     tab.addEventListener('keydown', function (event) {
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -407,41 +538,68 @@
     $('fields').hidden = !$('fields').hidden;
     $('advanced').setAttribute('aria-expanded', String(!$('fields').hidden));
   });
-  $('fields').addEventListener('submit', function (event) { event.preventDefault(); });
   $('start').addEventListener('click', start);
-  $('runSelect').addEventListener('change', function () {
-    history.pushState(null, '', '/lab/?' + new URLSearchParams({ view: 'experiments', run: $('runSelect').value }));
-    changes = {};
-    render();
+  $('runSelect').addEventListener('change', function () { choose($('runSelect').value); });
+  $('baseline').addEventListener('change', function () { player.pause(); compare(current()); });
+  Object.keys(PANES).forEach(function (name, index, names) {
+    $('pane-' + name).addEventListener('click', function () { pane = name; renderPane(); });
+    $('pane-' + name).addEventListener('keydown', function (event) {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (step) openPane(names[(index + step + names.length) % names.length]);
+    });
   });
-  $('baseline').addEventListener('change', function () { renderParams(current()); compare(current()); });
+  $('openLog').addEventListener('click', function () { openPane('log'); });
+  $('sameRun').addEventListener('click', function () {
+    const own = presets(current()).find(function (preset) { return preset.id === 'same-run'; });
+    openPane('settings');
+    if (!own) { $('startReason').textContent = '이 실행은 조건이 기록되지 않았습니다.'; return; }
+    changes = own.options;
+    write();
+  });
+  $('resetAll').addEventListener('click', function () { changes = {}; write(); $('start').focus(); });
+  ['playBaseline', 'playRun'].forEach(function (id) { $(id).addEventListener('click', function () { play($(id)); }); });
+  ['pause', 'ended'].forEach(function (kind) { player.addEventListener(kind, function () { ['playBaseline', 'playRun'].forEach(function (id) { $(id).textContent = $(id).textContent.replace('■', '▶'); }); }); });
+  $('again').addEventListener('click', function () { act('/api/models/' + encodeURIComponent(current().run_id) + '/evaluate', '자동 평가를 시작했습니다.'); });
+  $('canary').addEventListener('click', async function () {
+    const model = current().run_id;
+    if (await confirmed(model + '. 요청의 10%를 이 모델이 읽습니다. 평가·배포 화면에서 멈출 수 있습니다.')) act('/api/models/' + encodeURIComponent(model) + '/canary', model + ' 모델을 10%로 내보냈습니다.', { weight: 10 });
+  });
+  $('use').addEventListener('click', function () { deploy(current().run_id); });
   $('target').addEventListener('change', function () { history.replaceState(null, '', '/lab/?' + new URLSearchParams({ view: 'release', model: $('target').value })); render(); });
   $('evaluate').addEventListener('click', function () { act('/api/models/' + encodeURIComponent($('target').value) + '/evaluate', '자동 평가를 시작했습니다.'); });
-  $('deploy').addEventListener('click', async function () {
-    const model = $('target').value;
-    if (await confirmed((home.serving.prod || '없음') + ' → ' + model + '. 모든 요청을 새 모델이 읽습니다. 나중에 되돌릴 수 있습니다.')) act('/api/models/' + encodeURIComponent(model) + '/promote', model + ' 모델로 바꿨습니다.');
-  });
+  $('deploy').addEventListener('click', function () { deploy($('target').value); });
   $('rollback').addEventListener('click', async function () {
     if (await confirmed($('rollback').textContent + '. 서비스하는 모델이 바뀝니다.')) act('/api/rollback', '되돌렸습니다.');
   });
+  async function speak(text) {
+    const catalog = await studio.json('/api/engines');
+    const real = catalog.engines.find(function (item) { return item.engine_id !== 'mock'; }) || catalog.engines[0];
+    const reply = await studio.call('/v1/synthesize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text, engine: real.engine_id, style: real.capabilities.default_style || '' }) });
+    return URL.createObjectURL(await reply.blob());
+  }
   $('synthForm').addEventListener('submit', async function (event) {
     event.preventDefault();
     $('speak').disabled = true;
     $('synthStatus').textContent = '읽는 중…';
     try {
-      const catalog = await studio.json('/api/engines');
-      const real = catalog.engines.find(function (item) { return item.engine_id !== 'mock'; }) || catalog.engines[0];
-      const reply = await studio.call('/v1/synthesize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('text').value, engine: real.engine_id, style: real.capabilities.default_style || '' }) });
-      $('player').src = URL.createObjectURL(await reply.blob());
+      $('player').src = await speak($('text').value);
       $('player').hidden = false;
       $('synthStatus').textContent = '다 읽었습니다.';
     } catch (error) { $('synthStatus').textContent = error.message; }
     $('speak').disabled = false;
   });
+  $('quick').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    const button = $('quick').querySelector('button');
+    button.disabled = true;
+    say('읽는 중…');
+    try { player.pause(); player.src = await speak($('quickText').value); await player.play(); say('지금 운영 중인 모델이 읽고 있습니다.'); } catch (error) { say(error.message, true); }
+    button.disabled = false;
+  });
   $('tokenForm').addEventListener('submit', function (event) { event.preventDefault(); studio.setToken($('tokenInput').value); refresh(); });
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape' || $('confirm').open) return;
-    if (!$('drawer').hidden) $('closeDrawer').click(); else if (!$('sheet').hidden) closeSheet();
+    if (document.body.classList.contains('drawer-open')) { if ($('closeDrawer').getClientRects().length) $('closeDrawer').click(); } else if (!$('sheet').hidden) closeSheet();
   });
   window.addEventListener('popstate', function () { changes = {}; show(); });
   show();

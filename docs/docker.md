@@ -163,7 +163,7 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 간편 모드나 워크벤치 상단의 **`작업 기록·실험`** 으로 들어간다. `합성` · `작업 기록` · `실험` · `평가·배포` 네 화면이 있고, 넓은 화면에서는 왼쪽, 좁은 화면에서는 아래에 같은 이름과 순서로 놓인다. 주소가 `?view=experiments&run=<run_id>` 처럼 화면과 실행을 담으므로 링크와 뒤로 가기가 그대로 된다.
 
 - **작업 기록**은 결과만 짧게 보여 준다. 기록을 고르면 실패 이유와 다음 할 일이 나오고, `학습 조건 비교` 가 그 실행을 `실험` 에서 연다.
-- **실험**은 학습 조건 표, 다른 모델과의 회귀 비교, 다음 실행의 조건을 정하는 서랍이다. 입력 칸은 `GET /api/training/schema` 의 `options_schema` 로 그리므로 엔진이 바뀌면 칸도 바뀐다.
+- **실험**은 실행마다 학습 조건을 나란히 놓은 표, 기준 모델과의 회귀 비교·듣기·배포, 고른 실행의 로그·학습 설정·평가를 보는 상세 판이다. 상세 판은 넓은 화면에서 오른쪽에 늘 있고, 좁은 화면에서는 아래에서 열린다. 입력 칸은 `GET /api/training/schema` 의 `options_schema` 로 그리므로 엔진이 바뀌면 칸도 바뀐다.
 - 어느 엔진이든 `GET /api/runs` 와 `/api/runs/<id>` 는 `run_id` · `dataset_id` · `status` · `failure_reason`(`code` · `message` · `stage` · `title` · `action`) · `parent_run_id` · `options_snapshot` 을 준다. 이 항목이 생기기 전의 실패는 원인을 추측하지 않고 `unclassified` 로 둔다.
 - `POST /api/train` 은 `{engine, options, parent_run_id}` 를 더 받는다. 모르는 키, 다른 타입, 범위를 벗어난 값은 아무것도 시작하지 않고 422(`invalid_options`)로 답한다. 명령으로는 `retrain_job.py --options '{"gpt_epochs": 20}' --parent-run <run_id>` 다.
 - 새 엔진은 `TrainingBackend.options_schema()` 에 옵션을 선언한다([`engines/training_options.py`](../engines/training_options.py)). `min` · `max` 에는 근거(`source_ref`)가 있어야 하고, 근거가 없으면 `null` 과 `확인 안 함` 메모로 남긴다. 둘 다 아니면 선언할 때 오류가 난다.
