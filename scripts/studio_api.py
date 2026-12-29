@@ -42,10 +42,12 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
+import attempts
 import engine
 import pretrained_models
 import promote
 import registry
+import studio_guide
 from engines.base import EngineInputError
 from engines.gpt_sovits.adapter import pointer_file
 from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
@@ -60,7 +62,7 @@ VIA_PROXY_HEADERS = ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "Forwarded
 PAGES = {
     # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
     "/": ("studio/app.html", ()),
-    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js")),
+    "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "guide.js", "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
     # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
@@ -70,7 +72,7 @@ PAGES = {
 SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
-        "session.js", "ui-state.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
+        "session.js", "ui-state.js", "guide.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
         "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js",
     )
 }
@@ -641,7 +643,7 @@ class Studio:
 
     def status(self) -> dict:
         state = registry.load_state(self.project)
-        models = []
+        models, evaluating = [], attempts.running(self.project)
         for model in reversed(registry.manifests(self.project)):
             gate, listening = (model["eval_summary"].get(key) for key in ("gate", "listening"))
             current = bool(gate) and gate["baseline"] == state["prod"]
@@ -651,11 +653,15 @@ class Studio:
                 "trained": model["dataset_version"] is not None,
                 "model_profile": pretrained_models.identity(model.get("config"), model.get("dataset_version"))[0],
                 "mode": pretrained_models.identity(model.get("config"), model.get("dataset_version"))[1],
-                "gate": gate and {key: gate.get(key) for key in ("passed", "reasons", "cer", "rtf", "p95_sec")},
+                "gate": gate and {key: gate.get(key) for key in ("passed", "reasons", "cer", "rtf", "p95_sec", "at")},
                 "current": current,
                 "approved": current and bool(listening) and listening["passed"] and listening["baseline"] == state["prod"],
+                "attempt": self._attempt(model["model_id"], evaluating),
+                "recheck": studio_guide.recheck_reason(self.project, model, state["prod"]),
+                "run": studio_guide.checkpoint_run(self.project, model),
+                "listening_refused": studio_guide.refusal(self.project, model),
             })
-        return {
+        status = {
             "recordings": {
                 kind: {"done": len(self._recorded(kind)), "total": len(self._sentences(kind))} for kind in ("ref", "eval", "train")
             },
@@ -665,6 +671,12 @@ class Studio:
             "serving": {key: state[key] for key in ("prod", "previous_prod", "canary")},
             "models": models,
         }
+        return {**status, "guide": studio_guide.build(self.project, status)}
+
+    def _attempt(self, model: str, evaluating: bool) -> dict | None:
+        """판정까지 가지 못한 마지막 자동 평가. 끝난 평가는 gate 에 있다."""
+        found = attempts.last(self.project, model, evaluating)
+        return found and {key: found[key] for key in ("state", "phase", "at", "message", "action")}
 
     # --- 작업 ---
 
@@ -803,14 +815,18 @@ class Studio:
             raise Problem(422, f"승인 결과 JSON 을 읽을 수 없다: {type(exc).__name__}: {exc}") from exc
         if not isinstance(data, dict):
             raise Problem(422, "승인 결과는 JSON 객체여야 한다.")
+        gate_at = registry.load_manifest(self.project, model)["eval_summary"]["gate"].get("at", "")
         path = folder / "eval_results.json"
         part = folder / "eval_results.json.part"
         write_atomic(part, text if text.endswith("\n") else text + "\n")
         try:
             message = self._promote("approve", model, "--results", str(part))
-        except BaseException:
+        except BaseException as exc:
             part.unlink(missing_ok=True)
+            if isinstance(exc, Problem):
+                studio_guide.remember_refusal(self.project, model, gate_at, str(exc))
             raise
+        studio_guide.remember_refusal(self.project, model, gate_at, None)
         os.replace(part, path)  # 검증·승인이 끝난 뒤에만 정본을 바꾼다
         return {"message": message}
 

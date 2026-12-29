@@ -1108,7 +1108,7 @@ class WorkbenchStaticTests(unittest.TestCase):
     def test_phase_b_checkpoint_table_and_gpu_probe_markers(self):
         # Phase B: ③ 체크포인트 표·미리듣기·되감기 · ④ 1클릭 GPU 프로브·재학습 비활성
         html = (STUDIO / "workbench.html").read_text(encoding="utf-8")
-        for marker in ("checkpointTable", "checkpointNote", "checkpointPreview", "--checkpoint-every 2", "checkpoint_every: 0"):
+        for marker in ("checkpointTable", "checkpointNote", "checkpointPreview", "--checkpoint-every 2", "checkpoint_every: 0", "gpt_checkpoint_every: 1", "compareTable", "compareBtn"):
             self.assertIn(marker, html, f"workbench.html 에 빠졌다: {marker}")
         self.assertNotIn("Phase 3에서 열립니다", html)
         script = (STUDIO / "workbench.js").read_text(encoding="utf-8")
@@ -1116,7 +1116,7 @@ class WorkbenchStaticTests(unittest.TestCase):
             "probeRunBtn", "/api/routing/probe", "재합성 (GPU ~10초 · 게이트웨이 잠시 정지)", "manual_probe", "disabled_reason", "aria-disabled",
             "이전 체크포인트 되감기 가능: ", "?tab=training&run=", "checkpointTable", "previewBtn-", "rewindBtn-", "미리듣기",
             "이 체크포인트로 후보 만들기", "window.confirm", "audio_wav_base64", "?tab=eval&model=",
-            "체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다",
+            "체크포인트 없음", "comparison", "studioGuide.render",
         ):
             self.assertIn(marker, script, f"workbench.js 에 빠졌다: {marker}")
         client = (STUDIO / "run-checkpoints.js").read_text(encoding="utf-8")
@@ -1142,7 +1142,7 @@ class WorkbenchStaticTests(unittest.TestCase):
 
     @unittest.skipUnless(NODE, "Node.js 가 없어 구문 검사를 건너뜁니다")
     def test_workbench_scripts_syntax_node_check(self):
-        for name in ("workbench.js", "connect-legacy.js", "engine-console.js", "ui-state.js", "dataset-recorder.js"):
+        for name in ("workbench.js", "guide.js", "connect-legacy.js", "engine-console.js", "ui-state.js", "dataset-recorder.js"):
             proc = subprocess.run([NODE, "--check", str(STUDIO / name)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
 

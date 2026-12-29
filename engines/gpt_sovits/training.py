@@ -34,6 +34,7 @@ import checkpoints  # noqa: E402
 import engine  # noqa: E402
 import pretrained_models  # noqa: E402
 from engine import Engine, EngineError  # noqa: E402
+from engines.gpt_sovits import style_loss  # noqa: E402
 from engines.gpt_sovits.privacy import hide  # noqa: E402
 from engines.training_base import (  # noqa: E402
     PREPARE_COMMAND, Check, Problem, TrainingBackend, TrainingPlan, TrainingRequest, disk_check,
@@ -46,6 +47,8 @@ TRIAL = "안녕하세요. 새로 배운 목소리로 읽는 첫 문장입니다.
 SAMPLE_SEC = 5  # 학습하는 동안 GPU 메모리를 재는 간격
 DISK_NEED_GB = 10  # 재 본 값이 아니라 넉넉히 잡은 값. 특징, 학습 중 저장본, 등록할 가중치가 들어간다
 TRACKS = {"sovits": "음색 학습", "gpt": "말투 학습"}
+EVERY_KEYS = {"sovits": "checkpoint_every", "gpt": "gpt_checkpoint_every"}
+OPTIONS = {"sovits": "--checkpoint-every", "gpt": "--style-checkpoint-every"}
 IMAGE_ROOT = Path("/workspace/GPT-SoVITS")  # 이 리포의 이미지에서 엔진이 있는 자리
 
 
@@ -102,14 +105,19 @@ class Job:
     """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
 
     def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None,
-                 model_profile: str | None = None, debug: Callable[[str], None] = lambda _text: None) -> None:
+                 model_profile: str | None = None, debug: Callable[[str], None] = lambda _text: None,
+                 style_checkpoint_every: int | None = None) -> None:
         self.project = project
         self.debug = debug  # 내부 이름은 여기로만 내보낸다
         self.snapshot = snapshot
         self.settings = {"checkpoint_every": 0, **project.config["retrain"]}
-        if checkpoint_every is not None:
-            self.settings["checkpoint_every"] = checkpoint_every
-        self.every = self.settings["checkpoint_every"]
+        self.settings.setdefault("gpt_checkpoint_every", self.settings["checkpoint_every"])
+        if checkpoint_every is not None:  # 두 학습에 함께 적용한다. 말투 쪽은 아래에서 다시 정할 수 있다
+            self.settings.update(checkpoint_every=checkpoint_every, gpt_checkpoint_every=checkpoint_every)
+        if style_checkpoint_every is not None:
+            self.settings["gpt_checkpoint_every"] = style_checkpoint_every
+        self.every = {"sovits": self.settings["checkpoint_every"], "gpt": self.settings["gpt_checkpoint_every"]}
+        self.keeps = any(self.every.values())
         self.epochs = {"sovits": self.settings["sovits_epochs"], "gpt": self.settings["gpt_epochs"]}
         self.half = project.config["engine"]["is_half"]
         self.profile_id = trainable_profile(project, model_profile, debug)
@@ -197,14 +205,14 @@ class Job:
     def problems(self) -> list[Problem]:
         """학습하기 전에 갖춰야 하는데 없는 것."""
         root, found = self.project.sovits_root, []
-        if not isinstance(self.every, int) or isinstance(self.every, bool) or self.every < 0:
-            found.append(Problem(f"checkpoint_every 는 0 이상의 정수여야 한다: {self.every!r}"))
-        else:
-            found += [
-                Problem(f"checkpoint_every {self.every} 가 {TRACKS[track]} 횟수 {epochs} 보다 길어 가중치가 하나도 저장되지 않는다. "
-                        f"--checkpoint-every 를 {min(self.epochs.values())} 이하로 준다", f"{track}_epochs {epochs}")
-                for track, epochs in self.epochs.items() if self.every > epochs
-            ]
+        for track, epochs in self.epochs.items():
+            every = self.every[track]
+            if not isinstance(every, int) or isinstance(every, bool) or every < 0:
+                found.append(Problem(f"checkpoint_every({TRACKS[track]})는 0 이상의 정수여야 한다: {every!r}", f"{EVERY_KEYS[track]} {every!r}"))
+            elif every > epochs:
+                found.append(Problem(
+                    f"checkpoint_every {every} 가 {TRACKS[track]} 횟수 {epochs} 보다 길어 가중치가 하나도 저장되지 않는다. "
+                    f"{OPTIONS[track]} 를 {epochs} 이하로 준다", f"{track}_epochs {epochs}"))
         if not self.items:
             found.append(Problem(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다"))
         if absent := [path for path in self.needed() if not (root / path).exists()]:
@@ -222,9 +230,9 @@ class Job:
     def unsaved_ends(self) -> list[Problem]:
         """학습기는 에포크가 간격의 배수일 때만 저장한다. 그래서 마지막 에포크가 남지 않는 쪽을 미리 알린다."""
         return [
-            Problem(f"{TRACKS[track]} 횟수 {epochs} 는 checkpoint_every {self.every} 의 배수가 아니다. "
-                    f"마지막으로 저장되는 것은 {epochs - epochs % self.every} 에포크이고, 그것을 등록한다.", f"{track}_epochs {epochs}")
-            for track, epochs in self.epochs.items() if 0 < self.every < epochs and epochs % self.every
+            Problem(f"{TRACKS[track]} 횟수 {epochs} 는 checkpoint_every {self.every[track]} 의 배수가 아니다. "
+                    f"마지막으로 저장되는 것은 {epochs - epochs % self.every[track]} 에포크이고, 그것을 등록한다.", f"{track}_epochs {epochs}")
+            for track, epochs in self.epochs.items() if 0 < self.every[track] < epochs and epochs % self.every[track]
         ]
 
     def write_inputs(self) -> None:
@@ -241,7 +249,7 @@ class Job:
         s2["train"].update(
             batch_size=batch,
             epochs=self.settings["sovits_epochs"],
-            save_every_epoch=self.every or self.settings["sovits_epochs"],
+            save_every_epoch=self.every["sovits"] or self.settings["sovits_epochs"],
             text_low_lr_rate=self.settings["text_low_lr_rate"],
             grad_ckpt=self.settings["grad_ckpt"],
             pretrained_s2G=self.pretrained["sovits"],
@@ -263,7 +271,7 @@ class Job:
             train={
                 "batch_size": batch,
                 "epochs": self.settings["gpt_epochs"],
-                "save_every_n_epoch": self.every or self.settings["gpt_epochs"],
+                "save_every_n_epoch": self.every["gpt"] or self.settings["gpt_epochs"],
                 "if_save_latest": True,
                 "if_save_every_weights": True,
                 "if_dpo": False,
@@ -281,6 +289,10 @@ class Job:
         (self.folder / "s1.yaml").write_text(s1, encoding="utf-8", newline="\n")
 
     def environment(self) -> dict[str, str]:
+        return self.environment_for(self.folder / "train.list", self.work)
+
+    def environment_for(self, rows: Path, out: Path) -> dict[str, str]:
+        """준비 스크립트와 학습기가 읽는 환경 변수. rows 의 녹음을 읽어 out 에 쓴다."""
         root = self.project.sovits_root
         paths = [root, *(root / p for p in ("GPT_SoVITS/BigVGAN", "tools", "tools/asr", "GPT_SoVITS", "tools/uvr5"))]
         return {
@@ -290,10 +302,10 @@ class Job:
             "version": self.version,
             "is_half": str(self.half),
             "hz": "25hz",
-            "inp_text": str(self.folder / "train.list"),
+            "inp_text": str(rows),
             "inp_wav_dir": "",
             "exp_name": self.id,
-            "opt_dir": str(self.work),
+            "opt_dir": str(out),
             "i_part": "0",
             "all_parts": "1",
             "_CUDA_VISIBLE_DEVICES": "0",
@@ -316,11 +328,15 @@ class Job:
         return (
             f"데이터  {self.snapshot.name}: 학습 {len(self.items)}개({minutes:.1f}분), 검증 {self.held_out}개는 쓰지 않는다",
             f"시작점  {chosen} · 소수 데이터셋 파인튜닝",
-            f"설정    {counts}, 배치 {self.settings['batch_size']}, 중간 저장 {f'{self.every} 에포크마다' if self.every else '안 함'}",
+            f"설정    {counts}, 배치 {self.settings['batch_size']}, 중간 저장 {self._kept()}",
             *(f"주의    {notice.message}" for notice in notices),
             *(f"{number}. {step.label}" for number, step in enumerate(self.steps(), 1)),
             f"{len(self.steps()) + 1}. GPU 메모리가 비는지 보고, 새 가중치로 한 문장을 합성한 뒤 staging 으로 등록",
         )
+
+    def _kept(self) -> str:
+        kept = [f"{TRACKS[track]} {every} 에포크마다" for track, every in self.every.items() if every]
+        return ", ".join(kept) or "안 함"
 
     def record(self, status: str, error: str | None = None) -> None:
         self.state.update(status=status, error=error)
@@ -330,7 +346,7 @@ class Job:
         """학습하고 시험 합성까지 되면 등록한다. 등록한 모델 이름을 돌려준다."""
         self.state = {
             "model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {},
-            "checkpoint_every": self.every, "checkpoints": None,
+            "checkpoint_every": self.every["sovits"], "style_checkpoint_every": self.every["gpt"], "checkpoints": None,
             "model_profile": self.profile_id, "mode": self.mode, "version": self.version,
             "finetune_maturity": self.profile["finetune_maturity"],
         }
@@ -341,7 +357,7 @@ class Job:
             self.write_inputs()
             self._train()
             weights = self._trained("*.ckpt"), self._trained("*.pth")
-            if self.every:
+            if self.keeps:
                 self._keep_checkpoints(weights)
             self._try_out(weights)
             self._register(weights)
@@ -360,8 +376,11 @@ class Job:
         log = self.folder / "job.log"
         shown = log.relative_to(self.project.root).as_posix()
         with open(log, "wb") as output:
-            for step in self.steps():
+            steps = self.steps()
+            for number, step in enumerate(steps, 1):
                 name = Path(step.script).stem
+                self.state["now"] = {"label": step.label, "number": number, "total": len(steps)}
+                self.record("running")  # 화면이 지금 몇 번째 단계인지 읽는다
                 print(f"{time.strftime('%H:%M:%S')} {step.label}", flush=True)
                 self.debug(f"{name}: {step.script}")
                 process = subprocess.Popen(
@@ -407,7 +426,7 @@ class Job:
         self.state["registered_epochs"] = {kind: checkpoints.epoch_of(path)[0] for kind, path in zip(("gpt", "sovits"), weights)}
         try:
             index = checkpoints.save(self.project, self.id, self.work / "weights", dataset_version=self.snapshot.name,
-                                     every=self.every, epochs=self.epochs)
+                                     every=self.every["sovits"], style_every=self.every["gpt"], epochs=self.epochs)
             summary["pairs"] = len(index["pairs"])
             print(f"중간 체크포인트 {summary['pairs']}쌍을 남겼다: {summary['folder']}", flush=True)
         except OSError as exc:
@@ -446,7 +465,7 @@ class Job:
             "model_profile": self.profile_id,
             "mode": self.mode,
             "architecture": self.profile["architecture"],
-            **({"registered_epochs": self.state["registered_epochs"]} if self.every else {}),
+            **({"registered_epochs": self.state["registered_epochs"]} if self.keeps else {}),
         }
         if self.profile["finetune_maturity"] == "experimental":
             config["finetune_maturity"] = "experimental"
@@ -535,7 +554,8 @@ class GptSovitsTrainingBackend(TrainingBackend):
     private_env = (pretrained_models.ENV_ROOT,)
 
     def _job(self, request: TrainingRequest) -> Job:
-        return Job(request.project, request.snapshot, request.bundle, request.checkpoint_every, request.model_profile, self.debug)
+        return Job(request.project, request.snapshot, request.bundle, request.checkpoint_every, request.model_profile, self.debug,
+                   request.style_checkpoint_every)
 
     def check_env(self, project: Project) -> list[Check]:
         import gpu_probes  # 점검할 때만 필요하다
@@ -551,6 +571,11 @@ class GptSovitsTrainingBackend(TrainingBackend):
 
     def train(self, request: TrainingRequest) -> str:
         return self._job(request).run()
+
+    def style_losses(self, project: Project, model_profile: str | None, takes: dict[str, tuple[Path, str]], weights: dict[str, Path],
+                     folder: Path) -> dict[str, dict]:
+        job = Job(project, project.data, {"artifacts": []}, model_profile=model_profile, debug=self.debug)
+        return style_loss.measure(project.sovits_root, job.environment_for(folder / "eval.list", folder), takes, weights, folder, self.debug)
 
     def check_profile(self, project: Project, model_profile: str | None) -> None:
         trainable_profile(project, model_profile, self.debug)

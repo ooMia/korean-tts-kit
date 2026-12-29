@@ -148,7 +148,7 @@ class FakeEngineHandler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(request)
         gpt, sovits = self.server.models["gpt"], self.server.models["sovits"]
-        mode = sovits.get("mode", "ok")
+        mode = gpt.get("style") or sovits.get("mode", "ok")  # style 은 말투만 다른 쌍을 흉내 낼 때 쓴다
         if isinstance(mode, list):
             mode = mode[self.server.spoken % len(mode)]
         self.server.spoken += 1
@@ -166,6 +166,8 @@ class FakeEngineHandler(BaseHTTPRequestHandler):
             return self.reply(200, b"", "audio/wav")
         if mode == "mumble":
             text = re.sub(r"[가-힣]", lambda m: "" if m.start() % 4 == 0 else m[0], text)
+        if mode == "repeat":  # 말투 모델이 과하게 배웠을 때처럼 같은 말을 되풀이한다
+            text += text
         self.reply(200, make_wav(text, voice, clipped=mode == "clipped", bright=mode == "bright"), "audio/wav")
 
     def log_message(self, *_args) -> None: ...
@@ -276,7 +278,10 @@ def run_train(script: str) -> None:
         """interval 의 배수마다, 그리고 마지막 에포크에 저장한다. 실제 학습기는 마지막도 배수일 때만 저장한다."""
         for epoch in range(1, epochs + 1):
             if epoch == epochs or epoch % interval == 0:
-                text = json.dumps({"voice": 201, "mode": failure or "ok", "epoch": epoch})
+                behaviour = {"mode": failure or "ok"}
+                if failure == "overfit":  # 절반을 넘긴 에포크부터 같은 말을 되풀이한다
+                    behaviour = {"mode": "ok", **({"style": "repeat"} if 2 * epoch > epochs else {})}
+                text = json.dumps({"voice": 201, "epoch": epoch, **behaviour})
                 write(Path(folder) / name.format(epoch=epoch, step=30 * epoch), text)
 
     if Path(script).name in ("s2_train.py", "s2_train_v3_lora.py"):

@@ -169,18 +169,45 @@ Register-ScheduledTask -TaskName korean-tts-kit-retrain -Action (New-ScheduledTa
 
 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다. 원인을 고친 뒤 `--bundle data/approved/<스냅샷>/pipeline_bundle.json` 으로 직접 지정한다. 이미 학습한 녹음을 빼려면 WAV 이름 끝의 12자리를 `data/approved/dropped.txt` 에 한 줄씩 적고 `intake.py` 부터 다시 한다. 매번 사전학습 모델에서 시작하므로 다음 모델에는 그 녹음의 영향이 남지 않는다.
 
-### 중간 체크포인트로 되감기
+### 에포크 비교하고 되감기
 
-자동 평가에서 탈락한 원인이 너무 오래 배운 것이라면, 다시 학습하지 않고 앞선 에포크의 가중치로 돌아가 볼 수 있다. 기본은 꺼져 있다(`retrain.checkpoint_every: 0`).
+자동 평가에서 탈락한 원인이 너무 오래 배운 것이라면, 다시 학습하지 않고 앞선 에포크의 가중치로 돌아가 볼 수 있다. 말투(GPT)는 기본으로 에포크마다 남기고(`retrain.gpt_checkpoint_every: 1`), 음색(SoVITS)은 마지막만 남긴다(`retrain.checkpoint_every: 0`). 학습 로그의 손실과 정확도는 **학습에 쓴 문장**에서 잰 값이라 새 문장을 잘 읽는지는 알려 주지 않는다. 그래서 학습하지 않은 평가 문장으로 비교한다.
 
 ```bash
-python scripts/retrain_job.py --checkpoint-every 2 --pause-gateway
+python scripts/compare_epochs.py --dry-run          # 무엇을 몇 번 읽을지만 본다
+python scripts/compare_epochs.py --pause-gateway    # 심화 워크벤치 ③ 의 "에포크 비교하기" 와 같다
 ```
 
-- 중간 가중치와 목록(`index.json`)이 `data/runs/<model_id>/checkpoints/` 에 남는다. 등록하는 것은 그대로 마지막 한 쌍이다. 저절로 지우지 않으므로 필요 없으면 폴더를 지운다.
+- 음색을 마지막 에포크로 고정하고 말투만 바꿔 읽는다. 학습 전 모델과 골고루 고른 8개 에포크가 평가 문장 절반을 시드 3개로 읽고, 남은 것 가운데 셋만 나머지 절반으로 다시 확인한다. 고른 문장으로 다시 재면 점수가 후하게 나오기 때문이다.
+- 표의 **오류율**은 받아쓰기 오류율, **이상한 소리**는 대본이나 본인 녹음보다 눈에 띄게 길거나(반복 의심) 짧은(누락 의심) 소리의 수다. 학습 전보다 나쁜 에포크는 뺀다. 길이 기준은 재서 정한 값이 아니라 넉넉히 잡은 값이다.
+- **토큰 손실**은 평가 문장의 본인 녹음에서 잰 참고값이다. 낮다고 듣기 좋은 것은 아니며, 재지 못해도 비교는 끝까지 한다.
+- 숫자는 들을 것을 줄이는 데만 쓴다. 억양은 재지 못하므로 남은 에포크를 듣고 골라 후보로 만든다.
+- 결과는 `data/runs/<model_id>/epoch_comparison.json`, 소리는 그 옆 `comparison/` 에 남고, 다시 비교하면 새것으로 바뀐다.
+
+간격은 따로 정할 수 있다. `--checkpoint-every` 는 둘에 함께, `--style-checkpoint-every` 는 말투에만 적용된다.
+
+```bash
+python scripts/retrain_job.py --checkpoint-every 2 --style-checkpoint-every 1 --pause-gateway
+```
+
+- 중간 가중치와 목록(`index.json`)이 `data/runs/<model_id>/checkpoints/` 에 남는다. 등록하는 것은 그대로 마지막 한 쌍이다. 저절로 지우지 않으므로 필요 없으면 폴더를 지운다. 말투 가중치 하나가 약 155MB라서 15개면 학습 한 번에 약 2.3GB다(파일 크기로 계산한 값). 남기지 않으려면 `--checkpoint-every 0` 으로 학습한다.
 - 심화 워크벤치 ③에서 실행을 펼치면 쌍마다 **미리듣기**(GPU, 등록하지 않음)와 **이 체크포인트로 후보 만들기**가 있다. 만든 후보는 `parent_model_id` 가 원래 모델인 새 staging 모델이고, 자동 평가부터 다시 거친다.
-- **학습기는 에포크가 간격의 배수일 때만 저장한다.** 지금 설정(SoVITS 8, GPT 15)에 간격 2를 쓰면 GPT의 마지막 15 에포크는 저장되지 않고 14 에포크가 등록된다. 시작할 때 알려 주고 `job.json` 의 `registered_epochs` 에 적는다. 마지막까지 쓰려면 `retrain.gpt_epochs` 를 간격의 배수로 맞춘다.
+- **학습기는 에포크가 간격의 배수일 때만 저장한다.** 기본 간격에서는 둘 다 마지막 에포크까지 저장된다. 지금 설정(SoVITS 8, GPT 15)에서 둘 다 간격 2를 쓰면 GPT의 마지막 15 에포크는 저장되지 않고 14 에포크가 등록된다. 시작할 때 알려 주고 `job.json` 의 `registered_epochs` 에 적는다. 마지막까지 쓰려면 `retrain.gpt_epochs` 를 간격의 배수로 맞춘다.
 - 간격이 에포크 수보다 길면 아무것도 저장되지 않으므로 학습하기 전에 거절한다.
+
+### 자동 평가가 끝까지 가지 못했을 때
+
+판정(통과, 탈락)은 `manifest.json` 과 `gate.json` 에, 판정까지 가지 못한 이유는 `data/evals/<model_id>.json` 에 남는다. 화면 맨 위의 안내가 이 기록을 읽어 어디에서 왜 멈췄는지와 할 일 하나를 보여 준다. 컨테이너를 다시 켜도 그대로다.
+
+| 상태(`state`) | 뜻 | 할 일 |
+| --- | --- | --- |
+| `running` | 진행 중. `phase`, `done`, `total` 이 진행률이다 | 기다린다 |
+| `judged` | 판정했다 | 통과면 듣고 승인, 탈락이면 원인을 본다 |
+| `blocked` | 받아쓰기 모델 내려받기 실패, 기준 모델의 무음, 가중치 변경, 예상하지 못한 오류 | `action` 에 적힌 한 가지를 하고 자동 평가를 다시 한다 |
+| `stopped` | 사람이 멈췄다 | 자동 평가를 다시 한다 |
+| (`running` 인데 프로세스가 없음) | 컨테이너가 꺼졌거나 메모리가 모자라 강제로 끝났다 | 자동 평가를 다시 한다 |
+
+어느 경우든 학습한 모델은 남아 있으므로 다시 학습하지 않는다.
 
 ## 4. 내보내고, 듣고, 승격하고, 되돌리기
 

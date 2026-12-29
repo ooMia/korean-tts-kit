@@ -1609,16 +1609,35 @@ class GpuProbeTests(StudioTest):
         self.assertEqual((status, reply["checkpoint_every"], reply["dataset_version"]), (200, 2, "dataset-v20260101"))
         self.assertEqual(reply["tracks"], index["tracks"])
         self.assertEqual([(pair["pair_id"], pair["files_present"], pair["sha_ok"]) for pair in reply["pairs"]],
-                         [("p-s2e2_gpte4", True, True), ("p-s2e8_gpte15", True, True)])
+                         [("p-s2e2_gpte4", True, True), ("p-s2e8_gpte4", True, True), ("p-s2e8_gpte15", True, True)])
+        self.assertEqual((reply["style_checkpoint_every"], reply["comparable"]), (2, True))
         folder = checkpoints.folder_of(self.project, self.RUN)
         write(folder / index["pairs"][0]["sovits"], "바뀜")
-        (folder / index["pairs"][1]["gpt"]).unlink()
-        self.assertEqual([(pair["files_present"], pair["sha_ok"]) for pair in self.api("GET", path)[1]["pairs"]], [(True, False), (False, False)])
+        (folder / index["pairs"][-1]["gpt"]).unlink()
+        self.assertEqual([(pair["files_present"], pair["sha_ok"]) for pair in self.api("GET", path)[1]["pairs"]], [(True, False), (True, True), (False, False)])
         for text in ("{", "[]", json.dumps({**index, "run_id": "../x"}), json.dumps(index).replace(index["pairs"][0]["gpt"], "../../job.json")):
             write(folder / "index.json", text)
             self.assertEqual(self.api("GET", path)[0], 409, text[:40])
         for missing in ("ghost", ".."):
             self.assertEqual(self.api("GET", f"/api/runs/{missing}/checkpoints")[0], 404)
+
+    def test_style_epochs_are_compared_from_the_screen(self) -> None:
+        path = f"/api/runs/{self.RUN}"
+        self.assertEqual(self.api("GET", f"{path}/comparison")[1], {"run_id": self.RUN, "comparison": None, "work": None})
+        self.assertEqual(self.api("POST", f"{path}/compare")[0], 409)  # 남긴 에포크가 없다
+        self.assertEqual(self.api("POST", "/api/runs/ghost/compare")[0], 404)
+        self.keep()
+        with mock.patch.object(studio_api, "Work", autospec=True) as started:
+            started.return_value.code = None
+            started.return_value.kind = "compare"
+            started.return_value.report.return_value = {"kind": "compare", "running": True, "code": None, "stopped": False, "started_at": "x", "lines": ["소리 만들기 1/3"]}
+            self.assertEqual(self.api("POST", f"{path}/compare")[0], 200)
+            kind, (command,), _log = started.call_args.args
+            started.return_value.commands = [command]
+            self.assertEqual((kind, Path(command[1]).name, command[-2:]), ("compare", "compare_epochs.py", [self.RUN, "--pause-gateway"]))
+            self.assertEqual(self.api("GET", f"{path}/comparison")[1]["work"]["lines"], ["소리 만들기 1/3"])
+            self.assertEqual(self.api("POST", f"{path}/compare")[0], 409)  # 한 번에 하나만 돈다
+        self.studio.work = None
 
     def test_a_checkpoint_can_be_heard_without_becoming_a_model(self) -> None:
         self.baseline("bright")
