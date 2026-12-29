@@ -6,7 +6,7 @@
 
   GET  /                         독립 엔진 콘솔 UI (studio/standalone.html)
   GET  /health · /healthz        엔진 상태 (인증 없음)
-  GET  /api/engines              capabilities + options_schema (UI 동적 폼의 유일한 입력)
+  GET  /api/engines              license + capabilities + options_schema (UI 동적 폼의 유일한 입력)
   GET  /api/engines/health
   GET  /api/engines/presets      엔진 옵션 프리셋 (data/standalone/engine-presets.json)
   POST /api/engines/presets      {"engine_id", "options"}
@@ -322,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     host, port = server.server_address[:2]
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     print(f"korean-tts-kit 독립 UI: http://{shown}:{port}  (백엔드 {mode}, 엔진 {', '.join(registry.ids())})", flush=True)
-    if token:
+    if token and not controller_app.commercial_only():
         print(f"  토큰 포함 주소: http://{shown}:{port}/#token={token}", flush=True)
     print("  GET /health · GET /api/engines · POST /v1/synthesize", flush=True)
     print("Ctrl+C 로 끕니다.", flush=True)

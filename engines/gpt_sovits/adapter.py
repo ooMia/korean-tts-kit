@@ -31,7 +31,7 @@ from array import array
 from pathlib import Path
 from typing import Any
 
-from engines.base import EngineInputError, EngineReferenceError, EngineUpstreamError, SynthesisRequest, TtsEngine
+from engines.base import EngineInputError, EngineLicense, EngineReferenceError, EngineUpstreamError, SynthesisRequest, TtsEngine
 
 DEFAULT_API_BASE = "http://127.0.0.1:9880"
 DEFAULT_REF_STYLE = "default"
@@ -184,6 +184,12 @@ class GSVEngineBase(TtsEngine):
     """GPT-SoVITS 계열 어댑터가 공유하는 메타 계약(capabilities · options_schema · 입력 검사)."""
 
     engine_id = "gpt_sovits"
+    # The pinned code requires redistribution notices. Loaded weights may vary.
+    license = EngineLicense(
+        commercial_use="unknown",
+        credit_required=True,
+        license_url="https://github.com/RVC-Boss/GPT-SoVITS/blob/e91506f1fba265e1841617c3042a1573206a7351/LICENSE",
+    )
 
     def __init__(self, refs_dir: Path | str | None = None, *, default_style: str = DEFAULT_REF_STYLE) -> None:
         self.refs_dir = Path(refs_dir) if refs_dir is not None else DEFAULT_REFS_DIR

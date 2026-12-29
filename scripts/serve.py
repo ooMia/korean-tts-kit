@@ -20,6 +20,7 @@ import pretrained_models
 import registry  # pipeline/ 의 스크립트를 찾을 수 있게 하므로 먼저 부른다
 import prepare_prompts
 import tts_gateway
+from controller.app import commercial_only
 from registry import ROOT, InputError, Project, Rejected
 
 SENTENCES = ROOT / "research" / "data" / "zeroth_unique_sentences.tsv"
@@ -82,7 +83,8 @@ def start(project: Project, args: argparse.Namespace) -> None:
     prepare(project)
     os.environ["TTS_GATEWAY_TOKEN"] = token(project)
     port = project.config["gateway"]["port"]
-    print(f"\n브라우저에서 연다:  http://localhost:{port}/#token={os.environ['TTS_GATEWAY_TOKEN']}\n", flush=True)
+    if not commercial_only():
+        print(f"\n브라우저에서 연다:  http://localhost:{port}/#token={os.environ['TTS_GATEWAY_TOKEN']}\n", flush=True)
     args.studio = True
     tts_gateway.serve(project, args)
 

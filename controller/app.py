@@ -2,7 +2,7 @@
 """3계층 경계의 바깥 — 극히 얇은 외부 HTTP 컨트롤러 (표준 라이브러리만).
 
   GET  /healthz        엔진 상태 포함. 인증 없이 본다
-  GET  /api/engines    등록된 엔진의 capabilities + options_schema (UI 동적 폼의 유일한 입력)
+  GET  /api/engines    등록된 엔진의 license + capabilities + options_schema (UI 동적 폼의 유일한 입력)
   POST /v1/synthesize  {"text","style","engine","options"} -> audio/wav
 
 인증: 환경변수 TTS_CONTROLLER_TOKEN 이 비어 있지 않을 때만 Authorization: Bearer 를 검사한다.
@@ -82,6 +82,10 @@ def allowed_cors_origin(origin: str | None) -> str | None:
         return None
     origin = origin.strip()
     return origin if LOCAL_ORIGIN_RE.match(origin) else None
+
+
+def commercial_only() -> bool:
+    return os.getenv("TTS_COMMERCIAL_ONLY", "").strip().lower() in {"true", "1", "yes", "on"}
 
 
 class Controller:
@@ -214,6 +218,10 @@ def synthesize(controller: Controller, body: bytes) -> tuple[bytes, str]:
         raise RequestError(
             404, "engine_not_found", f"등록되지 않은 엔진이다: '{engine_id}'. 등록된 엔진: {available}"
         )
+
+    # Check before option validation, which can query an upstream vendor.
+    if commercial_only() and engine.license.commercial_use != "allow":
+        raise RequestError(403, "commercial_use_denied", "상업 이용이 승인되지 않은 엔진이다.")
 
     try:
         validated = engine.validate_options(options)

@@ -10,8 +10,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
 
 
 class EngineError(Exception):
@@ -50,10 +50,28 @@ class SynthesisRequest:
     options: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class EngineLicense:
+    """Operator-reviewed deployment, including weights. Never trust vendor self-reporting."""
+
+    commercial_use: Literal["allow", "disallow", "unknown"] = "unknown"
+    credit_required: bool = False
+    license_url: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.commercial_use not in ("allow", "disallow", "unknown"):
+            raise ValueError("invalid commercial_use")
+        if not isinstance(self.credit_required, bool):
+            raise TypeError("credit_required must be boolean")
+        if self.license_url is not None and not isinstance(self.license_url, str):
+            raise TypeError("license_url must be a string or None")
+
+
 class TtsEngine(ABC):
     """서드파티 TTS 엔진 래퍼 하나가 구현하는 계약."""
 
     engine_id: str = ""
+    license: EngineLicense = EngineLicense()
 
     @abstractmethod
     def capabilities(self) -> dict[str, Any]:
@@ -85,6 +103,7 @@ class TtsEngine(ABC):
         """GET /api/engines 에 내보내는 메타 JSON."""
         return {
             "engine_id": self.engine_id,
+            "license": asdict(self.license),
             "capabilities": self.capabilities(),
             "options_schema": self.options_schema(),
         }

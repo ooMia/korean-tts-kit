@@ -47,6 +47,7 @@ from engines import registry as engine_registry  # noqa: E402
 from engines.base import (  # noqa: E402
     EngineError,
     EngineInputError,
+    EngineLicense,
     EngineReferenceError,
     EngineUpstreamError,
     SynthesisRequest,
@@ -384,8 +385,16 @@ class EngineContractTests(unittest.TestCase):
         self.assertTrue(any(prop.get("x-group") for prop in schema["properties"].values()))
 
         described = engine.describe()
-        self.assertEqual(set(described), {"engine_id", "capabilities", "options_schema"})
+        self.assertEqual(set(described), {"engine_id", "license", "capabilities", "options_schema"})
         json.dumps(described)  # JSON 직렬화 가능해야 한다
+
+    def test_license_schema_rejects_invalid_metadata(self):
+        with self.assertRaises(ValueError):
+            EngineLicense("allowed")
+        with self.assertRaises(TypeError):
+            EngineLicense(credit_required="false")
+        with self.assertRaises(TypeError):
+            EngineLicense(license_url=123)
 
     def test_mock_validate_options_merges_defaults_and_blocks_unknown(self) -> None:
         engine = MockEngine()
@@ -849,6 +858,44 @@ class ControllerBasicTests(ControllerTestBase):
         self.assertEqual(engines["gpt_sovits"]["capabilities"]["styles"], ["bright", "default"])
         self.assertEqual(engines["gpt_sovits"]["capabilities"]["default_style"], "default")
 
+    def test_engine_license_is_present_and_conservative(self):
+        status, _, body = self.client.request("GET", "/api/engines")
+        self.assertEqual(status, 200)
+        licenses = {e["engine_id"]: e["license"] for e in self.json_of(body)["engines"]}
+        self.assertEqual(licenses["mock"], {"commercial_use": "unknown", "credit_required": False,
+                                            "license_url": None})
+        self.assertEqual(licenses["gpt_sovits"]["commercial_use"], "unknown")
+        self.assertIs(licenses["gpt_sovits"]["credit_required"], True)
+        self.assertTrue(licenses["gpt_sovits"]["license_url"].endswith("/LICENSE"))
+
+    @mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true")
+    def test_commercial_gate_before_any_vendor_request(self):
+        vendor = HttpVendorEngine("http://127.0.0.1:1")
+        self.registry.register(vendor)
+        with mock.patch.object(vendor, "_request") as upstream:
+            for engine in (None, "", "mock", "gpt_sovits", "http-vendor"):
+                status, _, raw = self.post_synthesize({"text": "test", "engine": engine})
+                self.assertEqual(status, 403)
+                self.assertEqual(self.json_of(raw)["error"]["code"], "commercial_use_denied")
+            upstream.assert_not_called()
+        self.assertEqual(self.post_synthesize({"text": "test", "engine": "missing"})[0], 404)
+
+    @mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="TRUE")
+    def test_only_reviewed_license_passes(self):
+        engine = self.registry.get("mock")
+        engine.license = EngineLicense("disallow")
+        self.assertEqual(self.post_synthesize({"text": "test"})[0], 403)
+        engine.license = EngineLicense("allow", True, "https://example.org/license")
+        status, headers, raw = self.post_synthesize({"text": "test"})
+        self.assertEqual((status, headers["x-tts-engine"], raw[:4]), (200, "mock", b"RIFF"))
+        self.assertEqual(self.registry.catalog()[0]["license"]["commercial_use"], "allow")
+
+    def test_avatar_control_fields_stay_outside_synthesis(self):
+        for field in ("license", "emotionTag", "controlFrame"):
+            status, _, raw = self.post_synthesize({"text": "test", field: "value"})
+            self.assertEqual(status, 400)
+            self.assertEqual(self.json_of(raw)["error"]["code"], "unknown_field")
+
     def test_synthesize_mock_returns_wav(self) -> None:
         status, headers, raw = self.post_synthesize({
             "text": "안녕하세요.", "style": "default", "engine": "mock",
@@ -1023,6 +1070,12 @@ class ControllerBasicTests(ControllerTestBase):
 
 class ControllerAuthTests(ControllerTestBase):
     token = "test-token-1234567890"
+
+    @mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true")
+    def test_authentication_precedes_commercial_check(self):
+        body = {"text": "test"}
+        self.assertEqual(self.post_synthesize(body)[0], 401)
+        self.assertEqual(self.post_synthesize(body, headers={"Authorization": f"Bearer {self.token}"})[0], 403)
 
     def test_healthz_is_open_but_api_requires_bearer(self) -> None:
         self.assertEqual(self.client.request("GET", "/healthz")[0], 200)
