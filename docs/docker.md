@@ -23,29 +23,51 @@ POST /v1/audio/speech     다른 프로그램에서 부른다
 
 ## 1. 켜기
 
-이 문서의 Docker 명령은 Windows PowerShell, cwd 저장소 루트, Compose v2와 Docker 실행·data 쓰기 권한을 전제로 한다.
-exec는 tts가 실행 중일 때 컨테이너 기본 작업 디렉터리에서 실행한다.
+- **실행 환경**: Windows Native Nushell. Docker Desktop(WSL2)과 Compose v2. 이 문서에서 따로 적지 않은 명령은 모두 이 기준이고 PowerShell 에서도 같다.
+- **cwd**: 저장소 루트. `docker compose exec tts …` 뒤의 명령은 컨테이너의 기본 작업 폴더에서 돈다.
+- **사전 조건**: Docker 에서 NVIDIA GPU 를 쓸 수 있고, `data/`·`models/` 에 쓸 수 있고, 9880 포트가 비어 있다.
+- **성공 확인**: 로그에 `http://localhost:9880/#token=…` 이 나오고, 그 주소에서 화면이 열린다.
 
-NVIDIA GPU가 잡힌 Docker가 필요하다. Windows에서는 Docker Desktop(WSL2)을 쓴다. 리포 루트에서 실행한다.
-
-```powershell
+```nu
 docker compose up --build -d
 docker compose logs tts
 ```
 
 출력에 나온 `http://localhost:9880/#token=…` 주소를 연다. 토큰은 그 브라우저에 저장되므로 다음부터는 `http://localhost:9880` 만 열면 된다.
 
+- 이미지를 만드는 파일은 `engines/gpt_sovits/Dockerfile` 로 옮겼다. 위 명령과 서비스 이름 `tts`, 포트, 볼륨은 그대로다. `docker build .` 를 직접 쓰던 경우만 `docker build -f engines/gpt_sovits/Dockerfile -t korean-tts-kit .` 로 바꾼다.
 - 바탕 이미지는 압축 크기로 약 10.9GB다. 처음 한 번 내려받는다.
 - 이전에 쓰던 `GPT-SoVITS-CU128-Lite` 컨테이너가 9880 포트를 쓰고 있으면 먼저 끈다: `docker stop GPT-SoVITS-CU128-Lite`
 - 토큰을 직접 정하려면 `.env` 에 `TTS_GATEWAY_TOKEN=<16자 이상>` 을 적는다. 비워 두면 만들어서 `data/gateway/token` 에 둔다.
+
+<a id="profiles"></a>
+### 다른 엔진 시험하기 (Compose profiles)
+
+엔진마다 이미지가 따로라서 의존성이 섞이지 않는다. 코어는 고치지 않고 켤 서비스만 고른다.
+
+| 켜는 것 | 명령 | 주소 | GPU |
+| --- | --- | --- | --- |
+| 기본 워커 (녹음부터 합성까지) | `docker compose up --build -d` | `127.0.0.1:9880` | 필요 |
+| 기본 워커를 이름으로 고르기 | `docker compose --profile gpt-sovits up --build -d` | `127.0.0.1:9880` | 필요 |
+| 흐름 점검 (시험음만 나온다) | `docker compose --profile mock up --build -d mock` | `127.0.0.1:9890` | 필요 없음 |
+| 후보 엔진 (**미검증, 아직 합성하지 않는다**) | `docker compose --profile voxcpm2 up --build -d voxcpm2-ui` | `127.0.0.1:9891` | 필요 |
+
+- **실행 환경과 cwd**: 위와 같다(Windows Native Nushell, 저장소 루트).
+- **사전 조건**: 쓸 포트가 비어 있다. 후보를 켤 때 GPU 메모리가 8GB 이면 `docker compose stop tts` 로 기본 워커를 먼저 멈춘다.
+- **성공 확인**: `docker compose --profile mock logs mock` 에 나온 주소를 열어 "합성해서 WAV 받기"를 누르면 시험음이 나온다. 후보는 화면이 열리고 상태에 합성할 수 없는 이유가 보이면 여기까지는 된 것이다.
+- **마지막에 서비스 이름을 꼭 적는다.** 기본 워커는 프로필이 없어 늘 켜지는 서비스다. `docker compose --profile mock up -d` 처럼 이름을 빼면 `tts` 도 함께 켜지고, GPU 가 없는 PC 에서는 실패한다.
+- 시험용 서비스는 `data/` 를 바꾸지 않는다. 토큰과 출력은 `worker-data/` 에 둔다. 후보 워커는 `data/` 를 읽기만 하고 인터넷에도 닿지 않는다.
+- 끌 때도 이름을 적는다: `docker compose --profile mock stop mock`
+
+후보의 폴더와 다음 할 일은 [`engines/voxcpm2/README.md`](../engines/voxcpm2/README.md)에, 새 엔진을 붙이는 순서는 [새 엔진 워커 체크리스트](architecture-boundaries.md#engine-worker)에 있다.
 
 ### GPT-SoVITS v5 코드와 `gsv-v5-pretrained` 가중치
 
 바탕 이미지(`cu128-lite-20260617-2d9193`, 2026-06-17)에는 v5 코드가 없다. 그래서 이미지를 빌드할 때 업스트림 `RVC-Boss/GPT-SoVITS` `cuda_graph_accel_v5` 브랜치의 커밋 하나(`e91506f1fba265e1841617c3042a1573206a7351`, 2026-10-09)를 tarball 로 받아 `/workspace/GPT-SoVITS` 위에 소스만 덧씌운다(`GSV_UPSTREAM_REF`). 가중치 폴더(`GPT_SoVITS/pretrained_models` → `/workspace/models/pretrained_models`)와 `GPT_SoVITS/text/G2PWModel` 링크는 그대로 두고, 추가 pip 설치는 `resampy==0.4.3` 하나다(아래).
 
-`resampy==0.4.3` 은 v5 코드의 `GPT_SoVITS/TTS_infer_pack/TTS.py` 가 참조 음성을 16kHz 로 바꿀 때 부르는데(모델 버전을 가리지 않으므로 기본값 `v2ProPlus` 합성도 멈출 수 있다), 바탕 이미지에도 업스트림 `requirements.txt` 에도 없다(`PR #19` 지적). `Dockerfile` 이 빌드 중에 설치하고 `python -c "import resampy"` 로 확인한다. 이미지를 빌드한 뒤에는 이 명령으로 한 번 더 본다.
+`resampy==0.4.3` 은 v5 코드의 `GPT_SoVITS/TTS_infer_pack/TTS.py` 가 참조 음성을 16kHz 로 바꿀 때 부르는데(모델 버전을 가리지 않으므로 기본값 `v2ProPlus` 합성도 멈출 수 있다), 바탕 이미지에도 업스트림 `requirements.txt` 에도 없다(`PR #19` 지적). `engines/gpt_sovits/Dockerfile` 이 빌드 중에 설치하고 `python -c "import resampy"` 로 확인한다. 이미지를 빌드한 뒤에는 이 명령으로 한 번 더 본다.
 
-```powershell
+```nu
 docker compose run --rm --no-deps tts python -c "import resampy"
 ```
 
@@ -53,14 +75,14 @@ docker compose run --rm --no-deps tts python -c "import resampy"
 
 v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 이 `../GPT_SoVITS/pretrained_models/gsv-v5-pretrained` 를 컨테이너 안 `/workspace/models/pretrained_models/gsv-v5-pretrained` 에 **읽기 전용**으로 마운트한다. 저장소 부모에 `GPT_SoVITS`가 있으면 기본값이 그대로 맞는다. 다른 곳에 두었으면 `.env` 에 `GSV_V5_PRETRAINED_DIR=<호스트 경로>` 를 적는다.
 
-```powershell
+```nu
 docker compose up --build -d
 docker compose exec tts python scripts/pretrained_models.py --check fast --verbose
 docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /workspace/GPT-SoVITS/GPT_SoVITS/module/models_v5.py
 ```
 
 - `--check fast` 는 가중치가 빠졌으면 종료 코드 1 로 끝나고, `--verbose` 를 붙이면 빠진 경로까지 출력한다. 마운트가 비어 있으면 먼저 호스트 폴더에 `s2Gv5turbo.pth`·`vocoder.pth` 가 있는지 본다.
-- **올리기·되돌리기:** `GSV_UPSTREAM_REF` 만 바꿔 다시 빌드한다. 바탕 이미지의 코드(2026-06-17)로 되돌리려면 `docker compose build --build-arg GSV_UPSTREAM_REF=2d9193b0d3c0eae0c3a14d8c68a839f1bae157dc` 후 `docker compose up -d`. 빌드 전에 쓰던 이미지를 태그로 남겨 두고 태그만 되돌려도 된다: `docker image tag korean-tts-kit:latest korean-tts-kit:before-gsv-v5` → 되돌릴 때 `docker image tag korean-tts-kit:before-gsv-v5 korean-tts-kit:latest` 후 `docker compose up -d --no-build`.
+- **올리기·되돌리기:** `GSV_UPSTREAM_REF` 만 바꿔 다시 빌드한다. 바탕 이미지의 코드(2026-06-17)로 되돌리려면 `docker compose build tts --build-arg GSV_UPSTREAM_REF=2d9193b0d3c0eae0c3a14d8c68a839f1bae157dc` 후 `docker compose up -d`. 빌드 전에 쓰던 이미지를 태그로 남겨 두고 태그만 되돌려도 된다: `docker image tag korean-tts-kit:latest korean-tts-kit:before-gsv-v5` → 되돌릴 때 `docker image tag korean-tts-kit:before-gsv-v5 korean-tts-kit:latest` 후 `docker compose up -d --no-build`.
 - **의존성:** 업스트림 `requirements.txt` 와 바탕 이미지의 차이는 `funasr>=1.3.7` · `transformers>=4.51,<5` 둘뿐이고, 둘 다 WebUI ASR(Fun-ASR-Nano·SenseVoice)용이다. `api_v2.py` TTS 추론·학습 경로는 바탕 이미지 패키지와 우리가 더한 `resampy==0.4.3` 을 쓴다.
 
 ## 2. 녹음하고 학습하기
@@ -87,7 +109,7 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
 
   > `intake.py` · `retrain_job.py` · `promote.py` · `gate_check.py` 같은 스크립트는 호스트 WSL 이 아니라 반드시 컨테이너 안에서 `docker compose exec tts python scripts/...` 로 실행한다. 호스트에서 직접 돌리면 `PermissionError` 가 나거나 컨테이너 안의 가중치를 못 찾는다.
 
-  ```powershell
+  ```nu
   docker compose exec tts python scripts/promote.py status
   ```
 
@@ -149,12 +171,18 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **실제 이미지와 GPT-SoVITS, CPU**: 이미지를 빌드하고 컨테이너를 켜서 녹음 45개를 API로 저장했다. 학습하기 전 합성, 스냅샷 만들기, 학습 여섯 단계(SoVITS와 GPT 각 1 에폭), 새 모델의 시험 합성과 등록, 자동 평가에 쓸 소리 60개(문장 30개씩 두 모델) 합성까지 됐다. 받아쓰기 모델은 이 환경의 네트워크가 막아 내려받지 못했으므로 **진짜 Whisper로 하는 채점은 확인하지 않았다.** 그렇게 평가가 실패한 뒤에도 원래 모델은 다시 합성했다.
 - **가짜 엔진**: 녹음부터 승인, 새 모델로 바꾸기, 되돌리기까지 HTTP로만 하는 자동 테스트([`test_studio_api.py`](../scripts/test_studio_api.py)). 화면은 Chromium에서 가짜 마이크로 녹음·저장하고 학습을 시작해 평가 화면이 소리 90개를 불러오는 데까지 봤다.
 
+2026-12-29에 Dockerfile 을 엔진 폴더로 옮긴 뒤 GPU 가 없는 Linux 에서 다시 확인했다.
+
+- **기본 워커**: `engines/gpt_sovits/Dockerfile` 로 v5 코드 오버레이와 `resampy==0.4.3` 까지 이미지를 빌드했다. GPU 예약을 빼고 `nvidia-smi` 만 가짜로 넣어 켜니 `base` 모델이 CPU 에 올라갔고, `/healthz` 가 200, `import resampy` 와 `ready_check.py --rehearsal-only` 가 됐다. 합성은 하지 않았다.
+- **mock 프로필**: 빌드하고 켜서 `/v1/synthesize` 로 WAV 를 받았다. 기본 워커와 함께 켜도 포트가 겹치지 않았다.
+- **후보 프로필**: 시스템 패키지(`apt-get`) 단계만 빼고 빌드했다(그 서버가 이 환경에서 막혀 있다). 패키지를 불러오는 것까지 됐고, 코어와 이어 켜니 상태에 합성할 수 없는 이유가 나오고 합성 요청은 502 로 거절됐다. `data/` 쓰기와 인터넷 접속은 막혔다. 모델은 올리지 않았다.
+
 확인하지 않은 것:
 
 - **GPU에서 도는 것 전부.** 학습 시간, 8GB에 들어가는지, 합성 속도, `compose.yaml` 의 GPU 연결.
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
 - **음질.** 사람 목소리로 들어 본 적이 없다.
-- **v5 코드 오버레이와 gsv-v5-pretrained 마운트, `resampy==0.4.3` 설치.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 Zero-Shot 합성해 보지 않았다(그래서 진짜 이미지에서 `import resampy` 도 아직 확인하지 않았다).
+- **v5 가중치로 하는 Zero-Shot 합성과 gsv-v5-pretrained 마운트.** 진짜 v5 가중치 파일이 없는 곳에서만 돌렸다.
 
 <a id="ready-check-scope"></a>
 ### 학습 전 점검에서 실제로 확인한 것 (2026-12-29)

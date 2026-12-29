@@ -535,7 +535,7 @@ class ContractTests(ReadyTest):
             self.assertEqual(registry.make_parser("").parse_args(["--root", "x"]).root, Path("x"))
         os.environ.pop("TTS_KIT_ROOT", None)
         self.assertEqual(registry.make_parser("").parse_args([]).root, registry.ROOT)
-        dockerfile = (registry.ROOT / "Dockerfile").read_text(encoding="utf-8")
+        dockerfile = (registry.ROOT / "engines" / "gpt_sovits" / "Dockerfile").read_text(encoding="utf-8")
         served = re.search(r'"--root", "([^"]+)"', dockerfile)[1]
         self.assertIn(f"TTS_KIT_ROOT={served}", dockerfile)  # 서버와 명령이 같은 폴더를 본다
 

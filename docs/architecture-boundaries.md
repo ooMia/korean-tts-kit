@@ -247,11 +247,67 @@ build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 �
 - `--model-profile` 은 `standard`·`fast`·`research` 로 안내한다. 예전 값(`v2ProPlus`·`v5-turbo`·`v5-dev`)도 계속 받고,
   저장되는 기록과 API 에는 예전 값이 그대로 남는다. 웹 화면은 아직 예전 값을 보여 준다.
 - 새 학습 엔진은 `engines/<이름>/training.py` 에 계약을 구현하고 `build_training_backend()` 에 등록한다. 두 명령은 고치지 않는다.
-- 자동 평가(`gate_check.py`)와 서빙은 아직 내부 기본 엔진의 가중치 형식(파일 두 개)을 쓴다. 다른 엔진으로 바꾸려면 모델
-  등록 형식부터 넓혀야 한다.
+- 자동 평가(`gate_check.py`)와 서빙은 아직 내부 기본 엔진의 가중치 형식(파일 두 개)을 쓴다. 자세한 자리는
+  [두 파일 가중치 제약](#two-file-weights)에 있다.
 
 [`scripts/test_training_boundary.py`](../scripts/test_training_boundary.py) 가 도움말, 성공, 실패의 출력을 실제로 모아
 엔진 이름이 나오면 실패한다.
+
+<a id="engine-worker"></a>
+## 엔진 워커의 경계 — 코어 하나, 엔진마다 이미지 하나
+
+```text
+[코어 · Dockerfile.standalone]  엔진 의존성 0개
+      │  HTTP  GET /health · GET /capabilities · POST /synthesize
+      ▼
+[엔진 워커 · engines/<엔진>/Dockerfile]  의존성, 모델, GPU 는 모두 이쪽
+      │  폴더  data/ 읽기 전용 · worker-data/<엔진>/ 에만 쓰기
+```
+
+- 코어와 워커 사이에는 HTTP(합성)와 폴더·명령(학습)만 있다. 서로의 파이썬 코드를 부르지 않는다.
+- 코어는 `TTS_BACKEND=http-vendor` 와 `TTS_VENDOR_BASE_URL` 로 워커를 가리킨다. 새 엔진의 이름은 `compose.yaml` 에만 나온다.
+- **기본 워커(`tts`)는 예외다.** 녹음, 학습, 평가, 서빙 화면까지 한 이미지에 있고 9880 을 직접 연다. 위 HTTP 계약의
+  워커가 아니다. `compose.yaml` 의 `tts` 는 다른 워커에 붙도록 설정하지 않았고, 후보는 옆에 따로 켠 코어로 시험한다.
+
+### 새 엔진 워커 체크리스트
+
+**합성만 시험할 때** (코어를 고치지 않는다)
+
+- [ ] `engines/<엔진>/Dockerfile` 하나에 의존성을 모두 넣는다. 가중치는 넣지 않고 빌드나 시작 때 내려받지 않는다
+- [ ] `GET /health` 가 2초 안에 `200` 과 `{"ok": bool, "detail": "…"}` 로 답한다. 모델을 다 올려 합성할 수 있을 때만 `ok: true` 다.
+      `ok` 를 빼면 코어는 200 만 보고 준비됐다고 여기므로 반드시 넣는다
+- [ ] `GET /capabilities` 가 5초 안에 JSON 으로 답한다. 없으면 코어가 안전한 기본값(500자, 옵션 검사 없음)을 쓴다
+- [ ] `POST /synthesize` 가 `{"text", "style", "options"}` 를 받아 **16-bit PCM WAV** 를 돌려준다. 빈 소리, 무음, 64MB 초과는 코어가 거절한다
+- [ ] 입력이 잘못되면 400·413·422, 엔진이 실패하면 5xx 로 답한다. 실패를 소리로 꾸미지 않는다
+- [ ] `TTS_VENDOR_TIMEOUT_SEC` 안에 답한다(코어 기본 30초, 후보 프로필은 120초)
+- [ ] `compose.yaml` 에 프로필 하나로 워커와 코어를 더한다. 9880 이 아닌 빈 포트, `data/` 읽기 전용, 출력은 `worker-data/<엔진>/`,
+      워커는 `internal` 네트워크에만 붙인다. 본보기는 `voxcpm2` 다
+- [ ] 사용자에게 보이는 글(`detail`, `display_name`, 오류)에 엔진 이름을 넣지 않는다
+- [ ] [`engines/test_engine_workers.py`](../engines/test_engine_workers.py) 의 `PROFILES` 에 새 프로필을 더하고 통과시킨다
+
+HTTP 응답과 오류를 코어가 어떻게 바꾸는지는 [표준 중립 계약](standalone-ui.md#표준-중립-계약-벤더-서버가-지키는-것)에 있다.
+
+**학습까지 맡길 때** (위에 더해)
+
+- [ ] `engines/<엔진>/training.py` 에 [학습 계약](#training-backend) `check_env`·`problems`·`dry_run`·`train` 을 구현하고 `build_training_backend()` 에 등록한다
+- [ ] 입력은 승인된 스냅샷 폴더(`TrainingRequest.snapshot`)와 번들만 쓴다
+- [ ] 결과를 등록하려면 아래 제약을 먼저 푼다
+
+<a id="two-file-weights"></a>
+### 두 파일 가중치 제약
+
+모델 등록과 그 뒤의 평가·서빙은 **가중치가 정확히 두 파일**(`gpt.ckpt`, `sovits.pth`)이라고 정해 두었다. 파일이 하나이거나
+폴더째인 엔진은 합성은 시험할 수 있어도 등록, 자동 평가, 카나리, 승격, 되돌리기는 쓸 수 없다. 묶여 있는 자리는 여기다.
+
+| 자리 | 묶인 것 |
+| --- | --- |
+| [`models/manifest.schema.json`](../models/manifest.schema.json) | `weights_sha256` 이 `gpt`·`sovits` 두 값을 요구하고 다른 값을 막는다 |
+| [`scripts/registry.py`](../scripts/registry.py) | `WEIGHTS`, `Project.weights()`, `register(gpt, sovits)`, `verify_weights()` |
+| [`scripts/promote.py`](../scripts/promote.py) | `register` 가 `--style-weights` 와 `--voice-weights` 를 한 쌍으로 받는다 |
+| [`scripts/engine.py`](../scripts/engine.py) · [`scripts/tts_gateway.py`](../scripts/tts_gateway.py) · [`scripts/gate_check.py`](../scripts/gate_check.py) | 두 파일을 기본 엔진의 서버에 차례로 올려 합성한다 |
+
+풀 때는 매니페스트가 파일 이름과 SHA-256 의 목록을 담게 넓히고, 이미 등록된 두 파일 모델을 그대로 읽는 것부터 시험한다.
+가짜 두 번째 파일을 만들어 맞추지 않는다. 해시와 되돌리기 기록이 사실과 달라진다.
 
 ## 5. 테스트와 확인 범위
 
