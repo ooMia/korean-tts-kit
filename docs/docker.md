@@ -88,7 +88,7 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
   > `intake.py` · `retrain_job.py` · `promote.py` · `gate_check.py` 같은 스크립트는 호스트 WSL 이 아니라 반드시 컨테이너 안에서 `docker compose exec tts python scripts/...` 로 실행한다. 호스트에서 직접 돌리면 `PermissionError` 가 나거나 컨테이너 안의 가중치를 못 찾는다.
 
   ```powershell
-  docker compose exec tts python scripts/promote.py --root /workspace/GPT-SoVITS/voice status
+  docker compose exec tts python scripts/promote.py status
   ```
 
 <a id="ready-check"></a>
@@ -100,15 +100,16 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
 | --- | --- | --- |
 | 1 | GPU, CUDA, GPU 메모리 | GPU 가 없다 / 드라이버나 torch 가 맞지 않는다 / 메모리가 작거나 다른 프로그램이 쓴다 |
 | 2 | 디스크 | `data/`·`models/` 가 있는 드라이브의 여유가 10GB 미만(재 본 값이 아니라 여유 있게 잡은 값) |
-| 3 | GPT-SoVITS 코드, 사전 학습 모델, 파이썬 패키지, 기준 모델 | 파일이 없거나 받다가 끊겼다 / 패키지가 없다 / `base` 가 등록되지 않았다 |
+| 3 | 학습 코드, 사전 학습 모델, 파이썬 패키지, 기준 모델 | 파일이 없거나 받다가 끊겼다 / 패키지가 없다 / `base` 가 등록되지 않았다 |
 | 4 | 더미 음성 드라이런 | 녹음 품질 11항목 → `intake.py` → `retrain_job.py --dry-run` 가운데 하나가 실패한다 |
 | 5 | 넣은 음성 | 참조 음성, 평가 문장 30개, 학습 녹음 10개, 녹음 형식 가운데 하나가 모자란다 |
 
 - 음성을 파일로 넣을 때의 자리는 `data/eval/ref.wav`(3–10초)와 `ref.txt`, `data/eval/me/read_<번호>_take01.wav`(번호는 [평가 문장](../pipeline/scripts/eval_sentences_ko.tsv)), `data/inbox/<아무 이름>/`(WAV 와 `recordings.jsonl`)이다. 모두 16-bit PCM WAV 여야 한다.
-- 드라이런은 실행할 때마다 임시 폴더에 합성음을 만들어 쓰고 지운다. 사람 목소리가 아니며, GPT-SoVITS 자리에는 빈 파일을 놓는다. 진짜 코드와 모델은 3번에서 따로 본다.
+- 드라이런은 실행할 때마다 임시 폴더에 합성음을 만들어 쓰고 지운다. 사람 목소리가 아니며, 학습 코드와 모델 자리에는 빈 파일을 놓는다. 진짜 코드와 모델은 3번에서 따로 본다.
 - 여기서 11항목은 녹음 품질 검사(`quality_gate_cli.py`)다. 이름이 비슷한 `gate_check.py` 는 학습이 끝난 모델을 GPU 로 비교하는 자동 평가라서, 학습 전에는 `retrain_job.py --dry-run` 이 그 준비물(기준 모델, 참조 음성, 평가 문장 녹음, 받아쓰기 도구)만 확인한다.
 - 재지 못한 것은 통과로 세지 않는다. 판단할 수 없으면 종료 코드 3 이고, 학습을 막지 않는 것은 `미확인`으로 적는다. 게이트웨이가 GPU 를 쓰는 동안의 빈 메모리가 그렇다.
-- 종료 코드는 0 됨, 1 막힘, 2 설정 문제, 3 판단할 수 없음이다. 나머지 항목까지 보려면 `--json`, GPU 가 없는 곳에서 드라이런만 보려면 `--rehearsal-only` 를 붙인다.
+- 종료 코드는 0 됨, 1 막힘, 2 설정 문제, 3 판단할 수 없음이다. 나머지 항목까지 보려면 `--json`, GPU 가 없는 곳에서 드라이런만 보려면 `--rehearsal-only` 를 붙인다. 막힌 원인의 파일 이름과 경로가 필요하면 `--verbose` 를 붙인다.
+- 컨테이너 안에서는 `--root` 를 주지 않아도 된다. 이미지가 환경 변수 `TTS_KIT_ROOT` 로 `data/` 와 `models/` 의 자리를 정해 둔다. 이 변수가 없던 이미지를 쓰고 있으면 `docker compose up --build -d` 로 한 번 다시 만든다.
 - 드라이버가 없어 컨테이너가 켜지지 않으면 호스트에서 `python scripts/ready_check.py` 를 실행한다(Python 3.10 이상). 이때는 GPU 항목까지만 의미가 있다.
 
 ## 3. 다른 프로그램에서 부르기

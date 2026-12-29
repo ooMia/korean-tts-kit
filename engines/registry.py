@@ -6,6 +6,9 @@ TTS_BACKEND 환경 변수로 어떤 엔진을 올릴지 고른다(기본값은 �
   http-vendor 범용 HTTP 벤더 어댑터만 (TTS_VENDOR_* 환경 변수, gpt_sovits import 없음)
   gpt-sovits  GPT-SoVITS 어댑터만
   all         MockEngine + GPT-SoVITS (환경 변수가 없을 때의 예전 동작 그대로)
+  default     all 과 같다. 엔진 이름을 몰라도 쓸 수 있는 값이다
+
+학습과 점검은 build_training_backend() 가 같은 TTS_BACKEND 로 고른다. 비었거나 default·all 이면 내부 기본 어댑터다.
 
 mock/http-vendor 는 GPT-SoVITS 코드를 전혀 불러오지 않으므로 독립 실행에 쓸 수 있다.
 """
@@ -15,13 +18,17 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import TYPE_CHECKING, Any, Iterable
 
 from engines.base import TtsEngine
+
+if TYPE_CHECKING:
+    from engines.training_base import TrainingBackend
 
 BACKENDS = ("mock", "http-vendor", "gpt-sovits", "all")
 DEFAULT_BACKEND = "all"
 _BACKEND_ALIASES = {
+    "default": DEFAULT_BACKEND,
     "gptsovits": "gpt-sovits",
     "gpt": "gpt-sovits",
     "httpvendor": "http-vendor",
@@ -170,3 +177,27 @@ def build_registry(
         options["default_style"] = default_style
     engines.append(GPTSoVITSAdapter(**options))
     return EngineRegistry(engines)
+
+
+TRAINING_CHOICES = ("default", "mock", "http-vendor")  # 안내에 적는 값. 특정 어댑터의 이름으로도 고를 수 있다
+
+
+def build_training_backend(backend: str | None = None) -> TrainingBackend:
+    """TTS_BACKEND(또는 backend 인자)에 맞는 학습·점검 백엔드. 고른 어댑터만 import 한다.
+
+    모르는 값이면 ValueError. 그 문구는 사용자에게 보이므로 내부 어댑터 이름을 적지 않는다.
+    """
+    try:
+        mode = normalize_backend(backend)
+    except ValueError:
+        given = os.environ.get("TTS_BACKEND", "") if backend is None else backend
+        raise ValueError(f"TTS_BACKEND 값이 올바르지 않다: {given!r}. 쓸 수 있는 값: {', '.join(TRAINING_CHOICES)}") from None
+    from engines.training_base import ExternalTrainingBackend, MockTrainingBackend
+
+    if mode == "mock":
+        return MockTrainingBackend()
+    if mode == "http-vendor":
+        return ExternalTrainingBackend()
+    from engines.gpt_sovits.training import create
+
+    return create()

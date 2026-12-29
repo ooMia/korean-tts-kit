@@ -22,6 +22,7 @@ import gate_check
 import intake
 import registry
 import retrain_job
+from engines.gpt_sovits import training
 from fakes import make_sovits_root, write
 from fixtures import ReadyTest, make_project, make_snapshot
 from registry import Lock
@@ -130,10 +131,10 @@ class CheckpointTests(RetrainTest):
     def index(self) -> dict:
         return json.loads((self.folder() / "index.json").read_text(encoding="utf-8"))
 
-    def job(self, **settings) -> retrain_job.Job:
+    def job(self, **settings) -> training.Job:
         make_sovits_root(self.project.sovits_root)
         self.project.config["retrain"].update(settings)
-        return retrain_job.Job(self.project, self.snapshot, intake.verify_snapshot(self.snapshot))
+        return training.Job(self.project, self.snapshot, intake.verify_snapshot(self.snapshot))
 
     def test_nothing_is_kept_unless_asked(self) -> None:
         self.assertEqual(json.loads((registry.SCRIPTS / "canary.json").read_text(encoding="utf-8"))["retrain"]["checkpoint_every"], 0)
@@ -198,7 +199,7 @@ class CheckpointTests(RetrainTest):
 
     def test_an_interval_that_would_save_nothing_is_refused_before_training(self) -> None:
         # 학습기는 에포크가 간격의 배수일 때만 저장하므로, 간격이 더 길면 몇 시간 뒤에 가중치가 하나도 없다
-        code, out = self.train("--checkpoint-every", "9")
+        code, out = self.train("--checkpoint-every", "9", "--verbose")
         self.assertEqual(code, 2, out)
         self.assertIn("sovits_epochs", out)
         self.assertEqual(self.runs(), [])
@@ -206,11 +207,11 @@ class CheckpointTests(RetrainTest):
             self.train("--checkpoint-every", "-1")
 
     def test_it_says_when_the_trainer_will_not_save_the_last_epoch(self) -> None:
-        _, out = self.run_cli(retrain_job, "--dry-run", "--checkpoint-every", "2")
+        _, out = self.run_cli(retrain_job, "--dry-run", "--checkpoint-every", "2", "--verbose")
         self.assertIn("gpt_epochs 15", out)
         self.assertIn("14", out)
         self.assertNotIn("sovits_epochs 8", out)
-        self.assertNotIn("gpt_epochs 15", self.run_cli(retrain_job, "--dry-run")[1])
+        self.assertNotIn("gpt_epochs 15", self.run_cli(retrain_job, "--dry-run", "--verbose")[1])
 
     def test_the_weights_of_the_last_epoch_are_chosen(self) -> None:
         job = self.job()
@@ -241,7 +242,7 @@ class FailureTests(RetrainTest):
         for step, failures in cases.items():
             with self.subTest(step=step):
                 # when
-                code, out = self.train(**failures)
+                code, out = self.train("--verbose", **failures)
                 # then
                 self.assertEqual(code, 1, out)
                 self.assertIn(step, out)
@@ -273,7 +274,7 @@ class FailureTests(RetrainTest):
         # s2_train.py 는 사전학습 파일이 없으면 알리지 않고 처음부터 학습한다
         make_sovits_root(self.project.sovits_root)
         (self.project.sovits_root / "GPT_SoVITS/pretrained_models/v2Pro/s2Dv2ProPlus.pth").unlink()
-        code, out = self.run_cli(retrain_job, "--no-gate")
+        code, out = self.run_cli(retrain_job, "--no-gate", "--verbose")
         self.assertEqual(code, 2, out)
         self.assertIn("s2Dv2ProPlus.pth", out)
         self.assertEqual(self.runs(), [])
@@ -283,14 +284,14 @@ class CommitTests(unittest.TestCase):
     def test_reads_the_checked_out_commit_without_git(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertIsNone(retrain_job.commit_of(root))
+            self.assertIsNone(training.commit_of(root))
             write(root / ".git/HEAD", "ref: refs/heads/main\n")
             write(root / ".git/packed-refs", f"# pack-refs with: peeled\n{'a' * 40} refs/heads/main\n")
-            self.assertEqual(retrain_job.commit_of(root), "a" * 40)
+            self.assertEqual(training.commit_of(root), "a" * 40)
             write(root / ".git/refs/heads/main", f"{'b' * 40}\n")
-            self.assertEqual(retrain_job.commit_of(root), "b" * 40)
+            self.assertEqual(training.commit_of(root), "b" * 40)
             write(root / ".git/HEAD", f"{'c' * 40}\n")
-            self.assertEqual(retrain_job.commit_of(root), "c" * 40)
+            self.assertEqual(training.commit_of(root), "c" * 40)
 
 
 class TimeLimitTests(RetrainTest):
@@ -298,7 +299,7 @@ class TimeLimitTests(RetrainTest):
 
     def test_a_training_that_hangs_is_ended(self) -> None:
         started = time.monotonic()
-        code, out = self.train(s2_train="hang")
+        code, out = self.train("--verbose", s2_train="hang")
         self.assertEqual(code, 1, out)
         self.assertIn("s2_train", out)
         self.assertLess(time.monotonic() - started, 10)
@@ -429,7 +430,7 @@ class DryRunTests(RetrainTest):
         self.project.config["gpu"]["query"] = ["no-such-nvidia-smi"]
         write(self.tmp / "canary.json", json.dumps(self.project.config))
         # when
-        code, out = self.run_cli(retrain_job, "--dry-run")
+        code, out = self.run_cli(retrain_job, "--dry-run", "--verbose")
         # then
         self.assertEqual(code, 0, out)
         for word in (self.snapshot.name, "1-get-text.py", "3-get-semantic.py", "s2_train.py", "s1_train.py", "s1v3.ckpt", "CER"):

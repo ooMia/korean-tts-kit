@@ -7,7 +7,7 @@ studio_workbench.py 가 Studio.busy 를 쥔 채 부른다. 저절로 돌지 않�
 
 엔진이 실패하면(engine_error) 원인을 모르는 것이다. 정상이나 불량으로 세지 않고, 다시 눌러 볼 수 있게 기억해 두지 않는다.
 
-맨 아래 `environment` 는 학습하기 전에 이 자리에서 GPU 를 쓸 수 있는지만 본다(ready_check.py 가 부른다). 합성하지 않고,
+맨 아래 `environment` 는 학습하기 전에 이 자리에서 GPU 를 쓸 수 있는지만 본다(학습 어댑터의 check_env 가 부른다). 합성하지 않고,
 아무것도 내려받거나 바꾸지 않으며, 재지 못한 것은 통과로 세지 않는다.
 """
 
@@ -19,7 +19,6 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
 
 import checkpoints
 import engine
@@ -28,6 +27,7 @@ import failure_router
 import gate_check
 import registry
 from engine import Engine, EngineError
+from engines.training_base import Check
 from failure_router import P1_BASE_REPRO, P2_CKPT_PREVIEW
 from quality_gate_cli import analyze_wav
 from registry import Lock, Project
@@ -264,20 +264,6 @@ print(json.dumps(found))
 """
 
 
-class Check(NamedTuple):
-    """점검 하나의 결과.
-
-    status 는 pass(재서 됨), fail(재서 안 됨), unknown(재지 못해 막음), note(재지 못했거나 아직 없지만 막지 않음)이다.
-    """
-
-    id: str
-    label: str
-    status: str
-    detail: str
-    code: str | None = None
-    action: str | None = None
-
-
 def _ask(command: list[str]) -> tuple[int, str]:
     """(종료 코드, 출력). 실행하지 못하거나 답이 없으면 OSError 나 SubprocessError."""
     done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -321,8 +307,7 @@ def _cuda() -> Check:
                      'python -c "import torch; print(torch.cuda.is_available())" 를 실행해 나온 오류를 고친다.')
     if found["torch"] is None:
         return check("unknown", "CUDA 를 재지 못했다(이 파이썬에 torch 가 없다)", "undetermined",
-                     "GPT-SoVITS 컨테이너 안에서 다시 실행한다: "
-                     "docker compose exec tts python scripts/ready_check.py --root /workspace/GPT-SoVITS/voice")
+                     "학습 준비가 된 컨테이너 안에서 다시 실행한다: docker compose exec tts python scripts/ready_check.py")
     if found["cuda"] is None:
         return check("fail", f"CPU 전용 torch {found['torch']} 가 설치돼 있다", "cuda_mismatch",
                      "CUDA 용 torch 가 든 이미지로 바꾼다: docker compose up --build -d")

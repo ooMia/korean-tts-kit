@@ -59,7 +59,8 @@ LABEL gsv_upstream_ref="${GSV_UPSTREAM_REF}"
 COPY . /workspace/GPT-SoVITS/korean-tts-kit
 
 # data/ 와 models/ 는 voice/ 아래에 마운트한다. 받아쓰기 모델도 그 안에 받아 두어 컨테이너를 새로 만들어도 남는다.
-ENV PYTHONUTF8=1 HF_HOME=/workspace/GPT-SoVITS/voice/data/huggingface
+# TTS_KIT_ROOT 는 scripts/ 명령의 --root 기본값이다. 그래서 명령을 부를 때 컨테이너 안의 경로를 적지 않아도 된다.
+ENV PYTHONUTF8=1 TTS_KIT_ROOT=/workspace/GPT-SoVITS/voice HF_HOME=/workspace/GPT-SoVITS/voice/data/huggingface
 WORKDIR /workspace/GPT-SoVITS/korean-tts-kit
 EXPOSE 9880
 # 학습하는 동안에는 /healthz 가 503 이므로 답이 오는지만 본다

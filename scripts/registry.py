@@ -107,9 +107,18 @@ class Project:
 # --- 명령줄 --------------------------------------------------------------------------------
 
 
+ENV_KIT_ROOT = "TTS_KIT_ROOT"
+ROOT_HELP = f"data/ 와 models/ 가 있는 폴더 (기본: 환경 변수 {ENV_KIT_ROOT}, 없으면 이 리포)"
+
+
+def default_root() -> Path:
+    """--root 를 주지 않았을 때의 폴더. 이미지가 환경 변수로 정해 두어 컨테이너 안에서는 경로를 적지 않아도 된다."""
+    return Path(os.environ.get(ENV_KIT_ROOT, "").strip() or ROOT)
+
+
 def make_parser(doc: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--root", type=Path, default=ROOT, help="data/ 와 models/ 가 있는 폴더 (기본: 이 리포)")
+    parser.add_argument("--root", type=Path, default=default_root(), help=ROOT_HELP)
     parser.add_argument("--config", type=Path, default=SCRIPTS / "canary.json", help="설정 파일 (기본: scripts/canary.json)")
     parser.add_argument("--dry-run", action="store_true", help="검사만 하고 아무것도 바꾸지 않는다")
     return parser

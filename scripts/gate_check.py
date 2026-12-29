@@ -117,7 +117,7 @@ def missing(project: Project) -> list[str]:
     """평가하기 전에 갖춰야 하는데 없는 것."""
     found = []
     if not registry.load_state(project)["prod"]:
-        found.append("비교할 prod 모델이 없다: promote.py register <id> --gpt … --sovits … --prod")
+        found.append("비교할 prod 모델이 없다: promote.py register base --model-profile <프로필> --prod")
     try:
         engine.reference(project)
     except InputError as exc:
@@ -349,7 +349,7 @@ class Gate:
         if not result["passed"]:
             raise Rejected(f"자동 평가를 통과하지 못했다: {self.model_id}\n- " + "\n- ".join(result["reasons"]))
         print(f"자동 평가를 통과했다: {self.model_id}. 서비스는 그대로다.")
-        print(f"들어 볼 세트: {self.folder} (eval-ui/index.html 에서 이 폴더와 eval_manifest.json 을 고른다)")
+        print(f"들어 볼 세트: {self.folder.relative_to(self.project.root).as_posix()} (eval-ui/index.html 에서 이 폴더와 eval_manifest.json 을 고른다)")
 
     def _measure(self) -> dict:
         errors = {}

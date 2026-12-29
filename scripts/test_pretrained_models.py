@@ -209,7 +209,7 @@ class ProfileCliTests(ReadyTest):
 
     def test_dry_run_generates_v2_command_and_rejects_v5_finetune(self) -> None:
         # 기본(하위 호환): v2ProPlus
-        code, out = self.run_cli(retrain_job, "--dry-run")
+        code, out = self.run_cli(retrain_job, "--dry-run", "--verbose")
         self.assertEqual(code, 0, out)
         for word in ("1-get-text.py", "2-get-sv.py", "s2_train.py", "s1v3.ckpt", "v2ProPlus"):
             self.assertIn(word, out)
@@ -240,7 +240,7 @@ class ProfileCliTests(ReadyTest):
 
     def test_missing_weight_stops_with_path_guidance(self) -> None:
         (self.project.sovits_root / "GPT_SoVITS/pretrained_models/v2Pro/s2Dv2ProPlus.pth").unlink()
-        code, out = self.run_cli(retrain_job, "--no-gate")
+        code, out = self.run_cli(retrain_job, "--no-gate", "--verbose")
         self.assertEqual(code, 2, out)
         self.assertIn("s2Dv2ProPlus.pth", out)
         self.assertIn("pretrained_models", out)

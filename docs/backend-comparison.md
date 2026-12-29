@@ -1,7 +1,8 @@
 # 한국어 TTS 백엔드 비교와 전환 기준
 
 기본값은 유지한다. A는 실제 모델 비교의 기준선이고 독립 콘솔의 기본값은 계속 mock이다.
-B와 C는 평가 설계 단계다. 아래 표에서 실기 수치와 비용은 모두 미측정이다.
+B와 C는 평가 설계 단계다. 바로 아래 표에서 실기 수치와 비용은 모두 미측정이다.
+어떤 공개 모델이 있고 왜 지금의 기본을 유지하는지는 [공개 모델 비교](#candidates)에 있다.
 
 | 비교 항목 | A · GPT-SoVITS | B · Qwen3-TTS 0.6B Base | C · 관리형 HTTP |
 |---|---|---|---|
@@ -14,6 +15,53 @@ B와 C는 평가 설계 단계다. 아래 표에서 실기 수치와 비용은 �
 | 종량 비용 | 로컬 전력 또는 GPU 시간 | 로컬 전력 또는 GPU 시간 | 문자·초당 공식 단가 확인 필요 |
 | 확인 범위 | 어댑터 스텁 · 실기 필요 | 공식 문서 · 실기 필요 | 로컬 계약 스텁 · 공급자 미검증 |
 
+<a id="candidates"></a>
+## 제로샷과 미세조정이 되는 공개 모델 비교 (2026-12-29 조사)
+
+공식 저장소의 README, LICENSE, 학습 스크립트를 읽은 결과다. 직접 합성하거나 학습해 보지 않았다.
+링크는 읽은 시점의 줄을 가리킨다. 공식 자료에서 읽지 못한 값은 추측하지 않고 **미확인**으로 적는다.
+
+### 라이선스와 상업 이용
+
+| 후보 | 코드 | 가중치 | 상업 이용 판단 |
+|---|---|---|---|
+| GPT-SoVITS (지금의 내부 기본) | [MIT](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 MIT | 기록대로면 가능. 보조 모델은 따로 확인 |
+| Fun-CosyVoice3-0.5B | [Apache-2.0](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 Apache-2.0 | 보류. README에 [학술 목적 문구](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/README.md?plain=1#L302)가 있다 |
+| Qwen3-TTS 0.6B Base | [Apache-2.0](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 Apache-2.0 | 가중치를 다시 확인할 때까지 보류 |
+| F5-TTS v1 | [MIT](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/LICENSE) | [CC-BY-NC](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/README.md?plain=1#L278) | **불가**. 가중치가 비상업용이다 |
+| VoxCPM2 | [Apache-2.0](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/LICENSE) | [Apache-2.0](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L681) | 가능. 공식 README가 가중치까지 적었다 |
+| Chatterbox Multilingual | [MIT](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/LICENSE) | 미확인 | 보류. [2026년 8월에 유지보수가 끝났다](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/README.md?plain=1#L7) |
+| Fish Speech | [자체 라이선스](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/LICENSE) | [같은 라이선스, 일부는 연구용](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/README.md?plain=1#L49) | 조건부. [연 매출 50만 달러 미만](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/LICENSE#L23)만 되고 음성 생성 서비스로 여는 것은 별도 계약이다 |
+
+'2026-12-22 기록'은 이 저장소가 고정한 버전의 모델 카드에서 읽은 [E18 결과](../research/results/E18.log)다.
+이번 조사 환경에서는 모델 카드 사이트(huggingface.co) 접속이 403으로 막혀 지금의 카드와 대조하지 못했다.
+
+### 기능과 장비
+
+| 후보 | 한국어 | 제로샷 | 미세조정 | 추론 GPU 메모리 | 학습 GPU 메모리 |
+|---|---|---|---|---|---|
+| GPT-SoVITS | [지원](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/README.md?plain=1#L36) | [5초 음성](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/README.md?plain=1#L32) | [1분 음성부터](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/README.md?plain=1#L34) | 공식 수치 미확인 | 공식 수치 미확인. 이 프로젝트의 [실측 1회](https://github.com/ooMia/korean-tts-kit/issues/8) 최고 6,083MiB |
+| Fun-CosyVoice3-0.5B | [지원](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/README.md?plain=1#L15) | [지원](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/README.md?plain=1#L15) | [공식 스크립트는 언어 모델 부분만](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/examples/libritts/cosyvoice3/run.sh#L65). 한국어 미세조정 예시는 미확인 | 미확인 | 미확인 |
+| Qwen3-TTS 0.6B Base | [지원](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/README.md?plain=1#L79) | [3초 음성](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/README.md?plain=1#L79) | [화자 한 명](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/finetuning/README.md?plain=1#L3). 한국어 결과는 미확인 | 미확인 | 미확인 |
+| F5-TTS v1 | [공식 가중치는 중국어·영어](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/src/f5_tts/infer/SHARED.md?plain=1#L49) | [참조 음성 입력](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/README.md?plain=1#L201) | [지원](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/src/f5_tts/train/README.md?plain=1#L56) | 미확인 | 미확인 |
+| VoxCPM2 | [지원](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L57) | [지원](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L398) | [전체·LoRA, 5–10분 음성부터](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L591) | [약 8GB](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L380) | 미확인. 공식 안내 사이트 접속이 막혔다 |
+| Chatterbox Multilingual | [지원](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/README.md?plain=1#L239) | [지원](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/README.md?plain=1#L26) | [공식 스크립트](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/README.md?plain=1#L205). 한국어 결과는 미확인 | 미확인 | 미확인 |
+
+Fish Speech는 라이선스 조건 때문에 후보에서 빼고 기능을 더 조사하지 않았다.
+
+### 결정: 내부 기본은 그대로 두고 어댑터 뒤에 둔다
+
+**GPT-SoVITS를 내부 기본으로 유지한다.** 대상 장비(RTX 4060 Laptop 8GB)에서 학습을 끝까지 돌려 본 기록이 있는 것은
+이것 하나다. 후보들은 한국어 미세조정의 품질이나 8GB에서의 학습 여부가 아직 확인되지 않았다.
+
+- **다음에 실측할 후보는 VoxCPM2다.** 공식 README가 가중치의 상업 이용, 한국어, 미세조정을 모두 적은 유일한 후보다.
+  다만 추론만으로 약 8GB라 8GB 장비에서는 모자랄 수 있다.
+- **Qwen3-TTS와 Fun-CosyVoice3**는 가중치 라이선스를 다시 확인한 뒤에 본다.
+- **F5-TTS와 Fish Speech**는 라이선스 때문에, **Chatterbox**는 유지보수가 끝나서 쓰지 않는다.
+
+쓰는 사람은 이 선택을 몰라도 된다. 학습과 점검은 [학습 백엔드 계약](architecture-boundaries.md#training-backend) 뒤에 있어,
+바꿀 때는 어댑터를 더하고 기본값만 옮긴다. 실제 전환은 아래 [Go/No-Go](#실기-평가-절차와-gono-go)를 통과한 뒤에 한다.
+
 ## 권리와 배포 전제
 
 [GPT-SoVITS LICENSE](https://github.com/RVC-Boss/GPT-SoVITS/blob/main/LICENSE)와
@@ -24,25 +72,10 @@ B와 C는 평가 설계 단계다. 아래 표에서 실기 수치와 비용은 �
 [기존 라이선스 표](../pipeline/README.md#42-모델도구-코드-라이선스와-가중치-라이선스를-분리해-확인)는
 GPT 가중치를 MIT, Qwen 가중치를 Apache-2.0으로 기록한다.
 [원본 잠금 목록](../research/sources.lock.tsv)의 Qwen 리비전은
-`5d83992436eae1d760afd27aff78a71d676296fc`다. 모델 카드 접근이 HTTP 403으로 차단돼 이번에는 가중치 라이선스를 재확인하지 못했다.
+`5d83992436eae1d760afd27aff78a71d676296fc`다. 가중치를 다시 확인했는지는 [공개 모델 비교](#candidates)의 라이선스 표에 있다.
 각 모델의 고정 리비전, 토크나이저, 보조 모델, 입력 음성의 권리와 고지 의무를 확인하고
 MIT, Apache-2.0, CC-BY-4.0, CC0-1.0 외 항목이나 미확인 항목이 남으면 도입·배포를 보류한다.
 C도 상업 이용·공개·삭제·재학습 금지 조건을 문서로 확보한다.
-
-### 공식 라이선스 재확인
-
-| 모델 | GitHub 코드 LICENSE | 가중치 카드 / LICENSE | 결정 |
-|---|---|---|---|
-| Qwen3-TTS-12Hz-0.6B-Base | Apache-2.0 | HTTP 403 / 403 | 미확인(도입 보류) |
-| Fun-CosyVoice3-0.5B-2512 | Apache-2.0 | HTTP 403 / 403 | 미확인(도입 보류) |
-
-[Qwen 카드](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/raw/main/README.md)와
-[LICENSE](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/raw/main/LICENSE),
-[CosyVoice 카드](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/raw/main/README.md)와
-[LICENSE](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/raw/main/LICENSE)는 모두
-프록시의 CONNECT 단계에서 차단됐다. 파일의 존재 여부도 판정하지 않았다.
-[CosyVoice 코드](https://github.com/FunAudioLLM/CosyVoice/blob/main/LICENSE)는 별도로 확인했다.
-접근 가능한 환경에서 고정 버전의 가중치와 카드의 용도 제한까지 대조한 뒤 허용 목록을 적용한다.
 
 ## 비용을 비교하는 방법
 
