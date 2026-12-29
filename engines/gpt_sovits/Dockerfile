@@ -1,11 +1,12 @@
 # 녹음, 학습, 평가, 합성을 한 컨테이너에서 한다. 쓰는 법은 docs/docker.md 에 있다.
+# 빌드 컨텍스트는 저장소 루트다(compose.yaml 의 tts). 따로 빌드하려면 루트에서 docker build -f engines/gpt_sovits/Dockerfile -t korean-tts-kit .
 # 바탕 이미지는 날짜가 붙은 태그로 고정하고, 그 위에 GPT-SoVITS v5 코드를 커밋 SHA 로 고정해 덧씌운다(아래 GSV_UPSTREAM_REF).
 # 사전학습 가중치는 바탕 이미지의 /workspace/models/pretrained_models 것을 그대로 쓰고, v5 가중치(gsv-v5-pretrained)는 compose.yaml 에서 읽기 전용으로 마운트한다.
 FROM xxxxrt666/gpt-sovits:cu128-lite-20260617-2d9193
 
 # 바탕 이미지(2026-06-17, GPT-SoVITS 2d9193b0)에는 v5 코드가 없다(grep v5turbo 0건).
 # 업스트림 v5 배포 브랜치 cuda_graph_accel_v5 의 HEAD 를 SHA 로 고정한다. 올리거나 되돌릴 때는 이 값만 바꾼다.
-#   예) docker compose build --build-arg GSV_UPSTREAM_REF=<40자리 SHA>
+#   예) docker compose build tts --build-arg GSV_UPSTREAM_REF=<40자리 SHA>
 # 근거: RVC-Boss/GPT-SoVITS cuda_graph_accel_v5 (2026-10-09), GPT_SoVITS/module/models_v5.py 의 V5_VERSIONS 에 "v5turbo".
 ARG GSV_UPSTREAM_REPO=RVC-Boss/GPT-SoVITS
 ARG GSV_UPSTREAM_REF=e91506f1fba265e1841617c3042a1573206a7351

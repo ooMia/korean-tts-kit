@@ -13,7 +13,7 @@
 | `gpt-sovits` | `GPTSoVITSAdapter` | 함 | 기존 GPT-SoVITS api_v2.py 에 HTTP 로 붙기 |
 | `all` (미설정 시 기본) | `mock` + `gpt_sovits` | 함 | 기존 동작 그대로(하위 호환) |
 
-기존 GPT-SoVITS 통합 서버(`compose.yaml` · `Dockerfile` · `scripts/serve.py` · `scripts/tts_gateway.py`)는
+기존 GPT-SoVITS 통합 서버(`compose.yaml` · `engines/gpt_sovits/Dockerfile` · `scripts/serve.py` · `scripts/tts_gateway.py`)는
 그대로 남아 있고 이 독립 경로와 파일이 겹치지 않는다.
 
 ## 1. 실행 환경 · 사전 조건 (A-08)
@@ -184,6 +184,9 @@ docker compose -f compose.standalone.yaml --env-file .env.standalone up --build 
 (`compose.standalone.yaml` 에 `host.docker.internal:host-gateway` 를 넣어 Linux Docker Engine 에서도 된다).
 
 ## 5. 향후 새 벤더 어댑터 추가 체크리스트 (5줄)
+
+아래는 코어 프로세스 안에 어댑터를 넣을 때의 순서다. 로컬에서 새 엔진을 시험할 때는 코어를 고치지 않는
+[엔진 워커](architecture-boundaries.md#engine-worker)를 먼저 쓴다.
 
 1. `engines/<벤더>.py`(또는 `engines/<벤더>/adapter.py`)에 `TtsEngine` 을 구현한다: `engine_id` · `capabilities()` · `options_schema()` · `health()` · `synthesize()`.
 2. 비밀값은 환경 변수로만 읽고 로그 · 오류 · `health()` · `describe()` 응답에 평문을 쓰지 않는다.

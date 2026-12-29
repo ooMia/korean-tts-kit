@@ -59,8 +59,10 @@ open data/benchmark/benchmark.json | get mode
 
 ## 한 번에 쓰기
 
-Windows Native Nushell, cwd 저장소 루트. NVIDIA GPU를 사용할 수 있는 Docker Desktop과 Compose v2,
-data 쓰기 권한과 빈 9880 포트가 필요하다. 로그에 접속 주소가 표시되는지 확인한다.
+- **실행 환경**: Windows Native Nushell, Docker Desktop 과 Compose v2
+- **cwd**: 저장소 루트
+- **사전 조건**: Docker 에서 NVIDIA GPU 를 쓸 수 있고, `data/` 에 쓸 수 있고, 9880 포트가 비어 있다
+- **성공 확인**: 로그에 `http://localhost:9880/#token=…` 이 나오고, 그 주소에서 화면이 열린다
 
 녹음, 학습, 평가, 합성을 이미지 하나로 묶었다. GPU가 있는 PC에서 아래를 실행하고 출력에 나온 주소를 연다. 자세한 것은 [`docs/docker.md`](docs/docker.md)에 있다.
 
@@ -69,6 +71,8 @@ docker compose up --build -d
 docker compose logs tts
 ```
 
+GPU 없이 흐름만 보거나 다른 엔진을 시험하려면 [Compose profiles](docs/docker.md#profiles)를 쓴다. 엔진마다 이미지가 따로다.
+
 연 주소에서 1. 참조 음성과 2. 평가 문장 30개·학습 문장을 녹음하고 → 2. 학습 시작 → 3. 듣고 승인 → 4. 말하기로 이어진다. 녹음 화면은 지금 읽을 문장을 녹음 버튼 위에 크게 보여 주고, 방금 녹음을 바로 들려주며, 저장하면 다음 문장으로 넘어간다(키보드 `Space` 녹음, `Enter` 저장하고 다음 문장). 처음에는 참조 음성만 녹음해도 4. 말하기에서 사전학습 모델(`base`) 소리를 들어 볼 수 있다.
 
 상단의 **`간편 모드 | 심화 워크벤치`** 로 두 화면을 오간다. 간편 모드(`/`)는 위의 녹음→학습→승인→말하기 동선 그대로이고, 심화 워크벤치(`/workbench/`)에는 같은 `9880` 포트에서 4탭이 모두 열린다: **Engine Console**(엔진 헬스·JSON Schema 동적 옵션·프리셋·`/v1/synthesize` 미리듣기), **Voice Spec & QC**(화자 스펙·품질 게이트(11항목)·take 이력·데이터 스냅샷·`recordings.jsonl` 가져오기와 번들 게이트), **Training & Experiments**(`canary.json` 파라미터 읽기 전용·학습 시작/중지·실행 이력·로그, 중간 체크포인트 미리듣기와 되감기), **Eval & Canary**(모델별 자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·서빙 상태와 요청 통계, 탈락 원인을 가르는 1클릭 GPU 프로브). 중간 체크포인트는 기본으로 남기지 않고 `retrain_job.py --checkpoint-every N` 으로 켠다([설명](docs/canary-mlops.md#중간-체크포인트로-되감기)). ③·④ 탭의 **모델 프로필** 드롭다운에서 사전 학습 모델 `v2ProPlus`(기본) · `v5-turbo`(고속 Zero-Shot 권장) · `v5-dev`(연구용)와 모드(`Zero-Shot 추론` / `소수 데이터셋 파인튜닝`)를 고른다. `v5` 는 Zero-Shot 전용이라(업스트림 `e91506f` 에 v5 파인튜닝 코드가 없다) `v5-turbo`/`v5-dev` 를 고르면 `소수 데이터셋 파인튜닝` 옵션이 비활성화되고 `Zero-Shot 추론`으로 자동 전환되며 `Zero-Shot 전용 · 업스트림 파인튜닝 미지원` 배지가 뜬다. 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이다([레지스트리와 경로 안내](docs/canary-mlops.md#21-사전-학습-모델-프로필-v2proplus--v5-turbo--v5-dev)). 예전 선형 허브는 `/studio/legacy/`에서 deprecated 배너와 함께 열리며(`file://` 오프라인 번들 도구로는 그대로), 거기 넣은 `recordings.jsonl` 은 서버 번들로 가져온다.
@@ -76,7 +80,7 @@ docker compose logs tts
 <a id="first-run"></a>
 ### 음성을 넣은 뒤 첫 실행 3줄
 
-위의 `docker compose up --build -d` 로 켠 뒤, 저장소 루트의 Nushell 이나 PowerShell 에서 차례로 실행한다. 음성은 화면에서 녹음하거나 [정해진 자리](docs/docker.md#ready-check)에 넣는다.
+위의 `docker compose up --build -d` 로 켠 뒤, 저장소 루트의 Nushell 에서 차례로 실행한다(PowerShell 도 같다). 음성은 화면에서 녹음하거나 [정해진 자리](docs/docker.md#ready-check)에 넣는다.
 
 ```nu
 docker compose exec tts python scripts/ready_check.py

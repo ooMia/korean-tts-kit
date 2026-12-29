@@ -44,3 +44,6 @@ voices.zip
 voices-export/
 voices_manifest.json
 CODEX_HANDOFF.md
+
+# 시험용 워커의 모델, 출력, 토큰(compose.yaml 의 mock·voxcpm2)
+/worker-data/
