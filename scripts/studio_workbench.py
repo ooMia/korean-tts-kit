@@ -40,7 +40,10 @@ import tempfile
 import time
 import wave
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import parse_qs
+
+from engines.registry import build_training_backend
 
 import checkpoints
 import failure_router
@@ -684,6 +687,7 @@ def runs_config(studio) -> dict:
         configured_profile = pretrained_models.default_profile_id()
     return {
         "read_only": True,
+        "options_schema": build_training_backend().options_schema(studio.project),
         "retrain": dict(config.get("retrain", {})),
         "intake": dict(config.get("intake", {})),
         "gate": dict(config.get("gate", {})),
@@ -712,6 +716,62 @@ def _run_steps(job: dict) -> list[dict]:
     return listing
 
 
+class Failure(TypedDict):
+    code: str
+    message: str
+    action: str
+
+
+class RunCore(TypedDict):
+    run_id: str
+    dataset_id: str | None
+    status: str
+    failure: Failure | None
+    compare: str | None
+    rerun: dict[str, str] | None
+
+
+def approved_bundle(project, dataset_id):
+    for folder in intake.snapshots(project):
+        bundle = folder / intake.BUNDLE
+        if (folder.name == dataset_id and not folder.is_symlink()
+                and not bundle.is_symlink() and bundle.is_file()):
+            return bundle
+    return None
+
+
+def run_core(project, run_id, job, registered) -> RunCore:
+    status = job.get("status") or "unknown"
+    dataset = job.get("dataset_version")
+    failure = None
+    if status == "failed":
+        oom = "out of memory" in str(job.get("error")).lower()
+        failure = {
+            "code": "memory" if oom else "training",
+            "message": "메모리 부족으로 학습이 멈췄습니다." if oom else "학습을 완료하지 못했습니다.",
+            "action": "다른 작업의 메모리 사용량과 배치 크기를 확인하세요." if oom else "실행 로그에서 마지막 단계를 확인하세요.",
+        }
+    retry = status in ("failed", "registered") and approved_bundle(project, dataset)
+    return {
+        "run_id": run_id, "dataset_id": dataset, "status": status, "failure": failure,
+        "compare": f"/api/models/{job.get('model_id') or run_id}/regression" if registered else None,
+        "rerun": {"run_id": run_id, "dataset_id": dataset} if retry else None,
+    }
+
+
+def retry_bundle(project, fields):
+    run_id = fields.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[\w-][\w.-]*", run_id):
+        raise studio_api.Problem(422, "재실행할 run_id를 확인하세요.")
+    _, job = _run_job(project, run_id)
+    if not fields.get("dataset_id") or fields["dataset_id"] != job.get("dataset_version"):
+        raise studio_api.Problem(422, "선택한 실행과 dataset_id가 일치하지 않습니다.")
+    bundle = approved_bundle(project, fields["dataset_id"])
+    if not bundle or job.get("status") not in ("failed", "registered"):
+        raise studio_api.Problem(409, "종료된 학습과 승인된 데이터셋이 있어야 재실행할 수 있습니다.")
+    return bundle
+
+
 def _run_summary(project, folder: Path) -> dict | None:
     try:
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
@@ -724,11 +784,12 @@ def _run_summary(project, folder: Path) -> dict | None:
     registered = job.get("status") == "registered" and Path(project.models / model_id / "manifest.json").is_file()
     return {
         "id": folder.name,
+        **run_core(project, folder.name, job, registered),
+        "options": job.get("options"),
         "model_id": model_id,
         "dataset_version": job.get("dataset_version"),
         "model_profile": job.get("model_profile"),
         "mode": job.get("mode"),
-        "status": job.get("status") or "unknown",
         "started_at": job.get("started_at") or "",
         "error": job.get("error"),
         "total_seconds": round(sum(step["seconds"] for step in steps), 2),

@@ -102,11 +102,12 @@ class Job:
     """학습 한 번. 작업 폴더와 이름이 매번 새것이라 앞선 학습의 체크포인트를 이어받지 않는다."""
 
     def __init__(self, project: Project, snapshot: Path, bundle: dict, checkpoint_every: int | None = None,
-                 model_profile: str | None = None, debug: Callable[[str], None] = lambda _text: None) -> None:
+                 model_profile: str | None = None, debug: Callable[[str], None] = lambda _text: None,
+                 options: dict | None = None) -> None:
         self.project = project
         self.debug = debug  # 내부 이름은 여기로만 내보낸다
         self.snapshot = snapshot
-        self.settings = {"checkpoint_every": 0, **project.config["retrain"]}
+        self.settings = {"checkpoint_every": 0, **project.config["retrain"], **(options or {})}
         if checkpoint_every is not None:
             self.settings["checkpoint_every"] = checkpoint_every
         self.every = self.settings["checkpoint_every"]
@@ -331,6 +332,7 @@ class Job:
         self.state = {
             "model_id": self.id, "dataset_version": self.snapshot.name, "started_at": registry.now(), "steps": {},
             "checkpoint_every": self.every, "checkpoints": None,
+            "options": {key: self.settings[key] for key in TRAINING_FIELDS},
             "model_profile": self.profile_id, "mode": self.mode, "version": self.version,
             "finetune_maturity": self.profile["finetune_maturity"],
         }
@@ -530,12 +532,49 @@ def base_model(project: Project) -> Check:
 # --- 계약 ----------------------------------------------------------------------------------
 
 
+# v2ProPlus의 두 학습기에 공통으로 전달하는 배치는 말투 쪽 상한도 지킨다.
+# 아래는 입력 범위다. 장비별 메모리 안전 범위는 측정하지 않았다.
+UPSTREAM = "https://github.com/RVC-Boss/GPT-SoVITS/blob/e91506f1fba265e1841617c3042a1573206a7351/webui.py"
+TRAINING_FIELDS = {
+    "batch_size": ("배치 크기", 1, 40, 1, "개", UPSTREAM + "#L1791-L1797"),
+    "sovits_epochs": ("음색 학습", 1, 25, 1, "회", UPSTREAM + "#L123-L127"),
+    "gpt_epochs": ("말투 학습", 2, 50, 1, "회", UPSTREAM + "#L1799-L1806"),
+    "text_low_lr_rate": ("텍스트 학습률 배율", 0.2, 0.6, 0.05, "배", UPSTREAM + "#L1728-L1735"),
+    "checkpoint_every": ("중간 저장 간격", 0, None, 1, "회", "engines/gpt_sovits/training.py:Job.problems"),
+}
+
+
 class GptSovitsTrainingBackend(TrainingBackend):
     backend_id = "gpt-sovits"
     private_env = (pretrained_models.ENV_ROOT,)
 
+    def options_schema(self, project: Project) -> dict:
+        defaults = {"checkpoint_every": 0, **project.config["retrain"]}
+        props = {}
+        for key, (title, low, high, step, unit, source) in TRAINING_FIELDS.items():
+            rule = {
+                "title": title, "type": "integer" if step == 1 else "number",
+                "default": defaults[key], "minimum": low, "step": step, "unit": unit,
+                "source": source, "default_source": "scripts/canary.json#retrain",
+                "safe_min": None, "safe_max": None,
+            }
+            if high is not None:
+                rule["maximum"] = high
+            else:
+                rule["description"] = "0은 끄기. 두 학습 횟수 중 작은 값 이하로 설정하세요."
+            props[key] = rule
+        return {"type": "object", "properties": props, "additionalProperties": False}
+
+    def validate_options(self, project: Project, options: dict) -> dict:
+        super().validate_options(project, options)
+        values = {**project.config["retrain"], **options}
+        if values.get("checkpoint_every", 0) > min(values["sovits_epochs"], values["gpt_epochs"]):
+            raise ValueError("checkpoint_every: 두 학습 횟수 중 작은 값 이하로 입력하세요.")
+        return options
+
     def _job(self, request: TrainingRequest) -> Job:
-        return Job(request.project, request.snapshot, request.bundle, request.checkpoint_every, request.model_profile, self.debug)
+        return Job(request.project, request.snapshot, request.bundle, request.checkpoint_every, request.model_profile,
+                   self.debug, request.options)
 
     def check_env(self, project: Project) -> list[Check]:
         import gpu_probes  # 점검할 때만 필요하다

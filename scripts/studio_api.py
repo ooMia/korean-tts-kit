@@ -47,6 +47,7 @@ import pretrained_models
 import promote
 import registry
 from engines.base import EngineInputError
+from engines.registry import build_training_backend
 from engines.gpt_sovits.adapter import pointer_file
 from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
 from prepare_prompts import is_rejected_take, load_records, wav_info, write_atomic
@@ -680,7 +681,7 @@ class Studio:
         return self.work.report()
 
     def train(self, body: bytes = b"") -> dict:
-        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode} 로 고른다."""
+        """options는 이번 실행에만 적용한다. run_id와 dataset_id를 함께 주면 승인본을 재사용한다."""
         fields: dict = {}
         if body and body.strip():
             try:
@@ -690,7 +691,7 @@ class Studio:
             if not isinstance(loaded, dict):
                 raise Problem(422, "본문은 JSON 객체여야 한다.")
             fields = loaded
-        unknown = sorted(set(fields) - {"model_profile", "mode"})
+        unknown = sorted(set(fields) - {"model_profile", "mode", "options", "run_id", "dataset_id"})
         if unknown:
             raise Problem(422, "모르는 항목이다: " + ", ".join(unknown))
         configured = (self.project.config.get("engine") or {}).get("model_profile") if isinstance(self.project.config.get("engine"), dict) else None
@@ -702,17 +703,34 @@ class Studio:
         mode = fields.get("mode") or "finetune"
         if mode not in pretrained_models.MODES:
             raise Problem(422, f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
+        retry = "run_id" in fields or "dataset_id" in fields
         if mode == "zero-shot":
+            if retry or "options" in fields:
+                raise Problem(422, "학습 설정과 재실행은 파인튜닝에서만 지원합니다.")
             if not profile["supports_zero_shot"]:
                 raise Problem(422, f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
             return self._zero_shot(profile)
         if not profile["supports_finetune"]:
             raise Problem(400, pretrained_models.finetune_unsupported_message(profile_id))
+        args = ["--pause-gateway", "--model-profile", profile_id]
+        if "options" in fields or retry:
+            try:
+                backend = build_training_backend()
+                if not backend.trains:
+                    raise ValueError("현재 백엔드는 학습을 지원하지 않습니다.")
+                options = backend.validate_options(self.project, fields.get("options", {}))
+            except ValueError as exc:
+                raise Problem(422, str(exc)) from exc
+            args.extend(["--options", json.dumps(options, allow_nan=False)])
+        if retry:
+            import studio_workbench
+            bundle = studio_workbench.retry_bundle(self.project, fields)
+            return self._start("train", self._command("retrain_job.py", *args, "--bundle", str(bundle)))
         if missing := self.missing():
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
         return self._start(
             "train", self._command("intake.py"),
-            self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id),
+            self._command("retrain_job.py", *args),
         )
 
     def _zero_shot(self, profile: dict) -> dict:

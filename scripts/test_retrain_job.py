@@ -83,6 +83,16 @@ class TrainingTests(RetrainTest):
         self.assertTrue(0 < len(train) < len(items))
         self.assertEqual(lines, [f"{self.snapshot / a['path']}|speaker1|ko|{a['text']}" for a in train])
 
+    def test_options_apply_to_one_job_only(self):
+        values = {"sovits_epochs": 5, "gpt_epochs": 7, "batch_size": 2, "text_low_lr_rate": 0.25}
+        self.assertEqual(self.train("--options", json.dumps(values))[0], 0)
+        run = self.runs()[-1]
+        settings = json.loads((run / "s2.json").read_text())["train"]
+        self.assertEqual((settings["epochs"], settings["batch_size"], settings["text_low_lr_rate"]), (5, 2, 0.25))
+        self.assertIn("  epochs: 7", (run / "s1.yaml").read_text().splitlines())
+        self.assertEqual(self.record()["options"], {**values, "checkpoint_every": 0})
+        self.assertEqual(self.project.config["retrain"]["batch_size"], 1)
+
     def test_the_trainers_get_this_projects_settings(self) -> None:
         self.train()
         run = self.runs()[-1]

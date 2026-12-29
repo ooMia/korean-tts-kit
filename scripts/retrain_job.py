@@ -95,7 +95,15 @@ def _retrain(project: Project, args: argparse.Namespace, backend: TrainingBacken
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile)
+    options = None
+    if args.options is not None:
+        try:
+            options = backend.validate_options(project, json.loads(args.options))
+        except ValueError as exc:
+            raise InputError(str(exc)) from exc
+        if args.checkpoint_every is not None:
+            raise InputError("--options와 --checkpoint-every는 함께 쓸 수 없습니다.")
+    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile, options)
     gate_problems = [] if args.no_gate else [Problem(message) for message in gate_check.missing(project)]
     if args.dry_run:
         plan = backend.dry_run(request)
@@ -147,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
     parser.add_argument("--checkpoint-every", type=_interval, metavar="N",
                         help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: canary.json 의 retrain.checkpoint_every)")
+    parser.add_argument("--options", help="이번 학습에만 적용할 JSON 설정")
     parser.add_argument("--model-profile", metavar="PROFILE", help="사전 학습 모델 프로필. 대개는 고를 필요가 없다. 모르는 값을 주면 쓸 수 있는 것을 알려 준다")
     parser.add_argument("--verbose", action="store_true", help="문제를 찾을 때 쓴다. 선택된 학습 어댑터와 내부 단계·파일 이름까지 보인다")
     return registry.run(retrain, parser.parse_args(argv))

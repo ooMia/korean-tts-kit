@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 import shutil
 from abc import ABC, abstractmethod
@@ -64,6 +65,7 @@ class TrainingRequest(NamedTuple):
     bundle: dict
     checkpoint_every: int | None = None
     model_profile: str | None = None
+    options: dict | None = None
 
 
 class TrainingPlan(NamedTuple):
@@ -82,6 +84,39 @@ class TrainingBackend(ABC):
 
     def __init__(self) -> None:
         self.debug: Callable[[str], None] = lambda _text: None
+
+    def options_schema(self, project: Any) -> dict:
+        """학습하지 않는 어댑터는 조정 가능한 값이 없다."""
+        return {"type": "object", "properties": {}, "additionalProperties": False}
+
+    def validate_options(self, project: Any, options: dict) -> dict:
+        if not isinstance(options, dict):
+            raise ValueError("options는 객체여야 합니다.")
+        props = self.options_schema(project)["properties"]
+        if unknown := options.keys() - props.keys():
+            raise ValueError("지원하지 않는 학습 설정: " + ", ".join(sorted(unknown)))
+        for key, value in options.items():
+            rule = props[key]
+            types = {"integer": (int,), "number": (int, float)}
+            if type(value) not in types[rule["type"]]:
+                raise ValueError(f"{key}: {rule['type']} 형식으로 입력하세요.")
+            number = Decimal(str(value))
+            if not number.is_finite():
+                raise ValueError(f"{key}: 유한한 수를 입력하세요.")
+            for field, lower in (("minimum", True), ("maximum", False)):
+                limit = rule.get(field)
+                if limit is None:
+                    continue
+                bound = Decimal(str(limit))
+                if (lower and number < bound) or (not lower and number > bound):
+                    raise ValueError(f"{key}: {limit} {'이상' if lower else '이하'}이어야 합니다.")
+            step = Decimal(str(rule["step"]))
+            # Decimal로 0.05 같은 간격도 이진 부동소수점 오차 없이 검사한다.
+            if step == 1 and rule["type"] == "integer":
+                continue
+            if (number - Decimal(str(rule.get("minimum", 0)))) % step:
+                raise ValueError(f"{key}: {step} 단위로 입력하세요.")
+        return options
 
     # --- 계약 ---
 

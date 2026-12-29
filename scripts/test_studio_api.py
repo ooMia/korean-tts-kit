@@ -1089,6 +1089,55 @@ class WorkbenchPhase2Tests(StudioTest):
 
     # --- ③ Training & Experiments ---
 
+    def test_training_contract_and_snapshot_retry(self):
+        props = self.api("GET", "/api/runs/config")[1]["options_schema"]["properties"]
+        for key, rule in props.items():
+            self.assertTrue(rule["source"])
+            self.assertIsNone(rule["safe_max"])
+            self.assertEqual(rule["default"], self.project.config["retrain"][key])
+        for options in (None, [], {"unknown": 1}, {"batch_size": True}, {"batch_size": 41},
+                        {"gpt_epochs": 1}, {"sovits_epochs": 26}, {"text_low_lr_rate": 0.21},
+                        {"checkpoint_every": -1}, {"checkpoint_every": 9}, {"batch_size": 1.5}):
+            status, reply = self.api("POST", "/api/train", {"options": options})
+            self.assertEqual(status, 422, reply)
+            self.assertTrue(reply["error"]["message"])
+        self.assertEqual(self.api("POST", "/api/train", {"mode": "zero-shot", "options": {}})[0], 422)
+        snapshot = make_snapshot(self.project, 12)
+        run = self.project.data / "runs" / "retry"
+        run.mkdir(parents=True)
+        registry.write_json(run / "job.json", {"status": "failed", "error": "CUDA out of memory",
+                                               "dataset_version": snapshot.name})
+        item = self.api("GET", "/api/runs")[1]["runs"][0]
+        self.assertEqual(item["failure"]["code"], "memory")
+        self.assertIsNone(item["compare"])
+        body = {**item["rerun"], "options": {"gpt_epochs": 2, "text_low_lr_rate": 0.25}}
+        self.assertEqual(self.api("POST", "/api/train", {**body, "dataset_id": "../other"})[0], 422)
+        with mock.patch.object(self.studio, "_start", return_value={"running": True}) as start:
+            self.assertEqual(self.api("POST", "/api/train", body)[0], 200)
+            kind, command = start.call_args.args
+            self.assertEqual(kind, "train")
+            self.assertEqual(Path(command[command.index("--bundle")+1]).parent, snapshot)
+            self.assertEqual(json.loads(command[command.index("--options")+1]), body["options"])
+
+    def test_retry_trains_against_original_snapshot_without_switching_prod(self):
+        self.record_all("ref")
+        self.record_all("eval")
+        source = make_snapshot(self.project, 12)
+        make_snapshot(self.project, 12, start=12)
+        folder = self.project.data / "runs" / "retry-source"
+        folder.mkdir(parents=True)
+        registry.write_json(folder / "job.json", {"status": "failed", "dataset_version": source.name})
+        action = self.api("GET", "/api/runs")[1]["runs"][0]["rerun"]
+        status, reply = self.api("POST", "/api/train", {**action, "options": {"sovits_epochs": 5}})
+        self.assertEqual(status, 200, reply)
+        result = self.finish()
+        self.assertEqual(result["work"]["code"], 0, result["work"]["lines"])
+        self.assertEqual(result["serving"]["prod"], "base")
+        latest = self.api("GET", "/api/runs")[1]["runs"][0]
+        self.assertEqual(latest["dataset_id"], source.name)
+        self.assertEqual(latest["options"]["sovits_epochs"], 5)
+        self.assertEqual(self.api("GET", latest["compare"])[0], 200)
+
     def test_runs_config_history_and_log_detail(self) -> None:
         status, config = self.api("GET", "/api/runs/config")
         self.assertEqual(status, 200)

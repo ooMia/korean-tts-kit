@@ -248,6 +248,59 @@
   #drawerAudio { width: 100%; }
   body.drawer-open { padding-right: 380px; }
   @media (max-width: 1080px) { body.drawer-open { padding-right: 0; } #rerecordDrawer { width: min(380px, 100vw); } }
+  /* 학습 탭 · 기록과 실험이 같은 선택 상태를 공유한다. */
+  main:has(#panel-training:not([hidden])) { max-width: 1280px; }
+  #trainingDesk { --wash: #edf4ff; --soft: #f3f6fa; margin: 8px 0 20px; }
+  .desk-head, .desk-record { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .desk-head { margin-bottom: 14px; }
+  .desk-head h2 { margin: 0; }
+  .desk-switch { display: flex; gap: 4px; background: var(--card); padding: 4px; border-radius: 12px; border: 1px solid var(--line); }
+  .desk-grid { display: grid; grid-template-columns: minmax(0, 1fr) 348px; gap: 18px; align-items: start; }
+  .desk-grid:has(aside[hidden] + aside[hidden]) { grid-template-columns: 1fr; }
+  #trainingDesk button, #trainingDesk select, #trainingDesk input { background: var(--card); border: 1px solid var(--line); min-height: 40px; border-radius: 8px; padding: 8px 12px; max-width: 100%; }
+  #trainingDesk button[aria-pressed=true], #trainingDesk .primary { background: #2055cc; color: white; border-color: #2055cc; }
+  #trainingDesk .desk-record:hover { cursor: pointer; }
+  #trainingDesk button:disabled { background: var(--soft); color: var(--muted); opacity: 1; cursor: not-allowed; }
+  #trainingDesk .desk-record { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; padding: 18px 12px; }
+  #trainingDesk .desk-record[aria-pressed=true], #trainingDesk .desk-record:hover { background: var(--wash); color: var(--text); }
+  #trainingDesk .desk-record[aria-pressed=true] { box-shadow: inset 3px 0 var(--accent); }
+  .desk-record b, .desk-record small { display: block; }
+  .desk-record small, #deskCount { color: var(--muted); font-size: 13px; }
+  #trainingDesk .desk-record span { flex: 1; overflow-wrap: anywhere; }
+  #trainingDesk .desk-record span:last-child { text-align: right; }
+  #trainingDesk .desk-record .failed { color: var(--bad); }
+  #recordSummary p, #failureBanner, #compareRows { padding: 12px; border-radius: 9px; background: var(--soft); overflow-wrap: anywhere; }
+  #failureBanner { border: 1px solid var(--bad); color: var(--bad); background: var(--bad-soft); margin-bottom: 16px; }
+  #compareRows { margin-top: 12px; }
+  #trainingDesk table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  #trainingDesk th, #trainingDesk td { text-align: left; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  #trainingDesk th, #advancedTraining { background: var(--soft); }
+  #optionForm label { display: grid; grid-template-columns: 1fr 100px; align-items: center; margin: 12px 0; font-size: 14px; }
+  #optionForm small { grid-column: 1/-1; color: var(--muted); }
+  #advancedTraining, #launchExperiment { width: 100%; }
+  @media (max-width: 850px) {
+    .desk-grid { display: flex; flex-direction: column; gap: 0; }
+    .desk-grid > * { width: 100%; }
+    #deskDetail { position: fixed; inset: auto 0 0; max-height: 65dvh; overflow: auto; z-index: 8; margin: 0; box-shadow: 0 -10px 30px #13244033; }
+    #trainingDesk .desk-record { font-size: 13px; padding: 14px 6px; flex-wrap: wrap; }
+    #trainingDesk .desk-record span:first-child { flex-basis: 100%; }
+    #trainingDesk button { padding: 8px; font-size: 13px; }
+    #trainingDesk .card { padding: 14px; }
+    #trainingDesk table { font-size: 12px; }
+    #trainingDesk th, #trainingDesk td { padding: 9px 3px; }
+    #comparison .row { display: grid; grid-template-columns: 1fr; }
+    .tabs button[role=tab] { font-size: 12px; padding: 7px 4px; }
+  }
+  @media (prefers-color-scheme: dark) {
+    body:has(#panel-training:not([hidden])) {
+      color-scheme: dark; --bg: #111827; --card: #1b2639; --text: #eef4ff; --muted: #bfcbdd; --line: #3b4c63;
+      --accent: #93baff; --bad: #ffb5b5; --bad-soft: #48242c; --good: #81e7be;
+    }
+    #trainingDesk { --wash: #243f6a; --soft: #233249; }
+    body:has(#panel-training:not([hidden])) :is(.top, .mode-switch a, .chip, code, button, select, th, pre) { background: var(--card); color: var(--text); }
+    body #trainingDesk button.primary:not(:disabled), body #trainingDesk .desk-switch button[aria-pressed=true] { background: #2055cc; color: white; }
+    body:has(#panel-training:not([hidden])) .mode-switch .current { background: #2055cc; }
+  }
 </style>
 </head>
 <body>
@@ -403,6 +456,53 @@
 
   <section id="panel-training" role="tabpanel" aria-labelledby="tab-training" hidden>
     <div class="context-banner" id="routing-context-training" hidden></div>
+    <div id="trainingDesk">
+      <div class="desk-head">
+        <div class="desk-switch" aria-label="학습 화면">
+          <button id="historyView" aria-pressed="true">작업 기록</button>
+          <button id="experimentView" aria-pressed="false">실험</button>
+        </div>
+        <button id="newExperiment">＋ 새 학습 설정</button>
+      </div>
+      <div id="failureBanner" hidden role="status"></div>
+      <div class="desk-grid">
+        <div>
+          <section class="card">
+            <div class="desk-head"><h2 id="deskHeading">학습 및 실험 이력</h2><span id="deskCount"></span></div>
+            <div id="recordList">기록을 불러오는 중…</div>
+            <div id="parameterList" hidden></div>
+          </section>
+          <section id="comparison" class="card" hidden>
+            <h2>회귀 비교 평가</h2>
+            <div class="row">
+              <label class="field grow">평가 대상<select id="compareModel"></select></label>
+              <label class="field grow">비교 기준<select id="compareBase"></select></label>
+            </div>
+            <div id="compareRows" aria-live="polite"></div>
+          </section>
+        </div>
+        <aside id="deskDetail" class="card" hidden>
+          <div class="desk-head"><h2>선택한 실험 정보</h2><button id="closeDetail" aria-label="상세 닫기">×</button></div>
+          <div id="recordSummary"></div>
+          <button id="inspectLog">원인 로그 열기</button>
+          <button id="editRun" class="primary">실험에서 조정</button>
+        </aside>
+        <aside id="adjustments" class="card" hidden>
+          <h2>학습 파라미터 설정</h2>
+          <p id="deskProfile" class="hint"></p>
+          <div class="row">
+            <button id="useDefaults">기본 설정</button>
+            <button id="useRecorded">기록값 복원</button>
+          </div>
+          <p class="hint" id="presetNote"></p>
+          <button id="advancedTraining" aria-expanded="false" aria-controls="optionForm">고급 파라미터 조정 ＋</button>
+          <form id="optionForm" hidden></form>
+          <p class="hint">입력 범위는 설정 기준입니다. 장비별 안전 한계는 확인 안 함.</p>
+          <button id="launchExperiment" class="primary">이 설정으로 학습</button>
+          <p id="launchNote" class="hint" role="status"></p>
+        </aside>
+      </div>
+    </div>
     <section class="card" id="profileCardTraining">
       <div class="card-head">
         <h2>모델 프로필 · 모드 <span class="muted small-note">사전 학습 모델 레지스트리 · v2ProPlus / v5-turbo / v5-dev</span></h2>
@@ -421,10 +521,13 @@
       </div>
       <p class="hint" id="profileNoteTraining" role="status"></p>
       <div class="exp-badge" id="experimentalBadgeTraining" role="status" hidden>Zero-Shot 전용 · 업스트림 파인튜닝 미지원</div>
-      <div class="profile-paths" id="profilePathsTraining"></div>
+      <details><summary>가중치 위치와 실행 명령</summary>
+        <div class="profile-paths" id="profilePathsTraining"></div>
+      </details>
     </section>
 
-    <section class="card" id="trainParamsCard">
+    <details class="card" id="trainParamsCard">
+      <summary>전체 기본값과 평가 정책 보기</summary>
       <div class="card-head">
         <h2>③ Training &amp; Experiments — 학습 파라미터 <span class="muted small-note">읽기 전용 · scripts/canary.json</span></h2>
         <button id="trainingRefreshBtn" type="button">새로고침</button>
@@ -435,7 +538,7 @@
           <tbody><tr><td colspan="3" class="empty-cell">불러오는 중…</td></tr></tbody>
         </table>
       </div>
-    </section>
+    </details>
 
     <section class="card" id="trainRunCard">
       <h2>학습 시작 · 중지</h2>

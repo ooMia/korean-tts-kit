@@ -365,6 +365,7 @@
       renderOne('Training');
       renderOne('Eval');
       refreshTrainStartButton();
+      trainingApi.updateLaunch();
       listeners.forEach(function (callback) { try { callback(); } catch (error) { /* 다음 갱신에 다시 */ } });
     }
 
@@ -1063,6 +1064,222 @@
     let selectedRun = null;
     let shownCheckpoints = '';  // 폴링이 표를 다시 그려 듣던 소리를 끊지 않게, 지금 그려 둔 실행과 상태를 적어 둔다
     let runsCache = [];
+    let schema = {};
+    let editing = false;
+    let chosen = null;
+    let inputs = {};
+    let comparisonVersion = 0;
+
+    function currentRun() {
+      return runsCache.find(run => run.run_id === chosen);
+    }
+
+    function failureFor(run) {
+      if (run?.failure) return run.failure;
+      const model = lastStudio?.models?.find(item => item.id === run?.model_id);
+      if (model?.gate?.passed === false) {
+        return { message: '자동 평가 탈락 · ' + (model.gate.reasons || []).join(' · '),
+          action: '실험에서 기준 모델과 회귀 지표를 비교하세요.' };
+      }
+      return null;
+    }
+
+    function renderDesk() {
+      const list = $('recordList');
+      list.replaceChildren();
+      $('deskCount').textContent = runsCache.length + '건';
+      if (!runsCache.length) list.textContent = '첫 학습을 시작하면 기록이 여기에 표시됩니다.';
+      for (const run of runsCache) {
+        const failure = failureFor(run);
+        const name = failure && run.registered ? '평가 탈락' : { registered: '등록 완료', failed: '실패', running: '진행 중' }[run.status] || run.status;
+        const item = make('button', { className: 'desk-record', 'aria-pressed': String(run.run_id === chosen) }, [
+          make('span', {}, [make('b', { text: run.run_id }), make('small', { text: run.dataset_id || '확인 안 함' })]),
+          make('span', { text: run.started_at || '확인 안 함' }),
+          make('span', { className: failure ? 'failed' : '', text: name })
+        ]);
+        item.onclick = () => {
+          chosen = run.run_id;
+          renderDesk();
+          $('closeDetail').focus({ preventScroll: true });
+        };
+        list.appendChild(item);
+      }
+      const run = currentRun();
+      $('deskDetail').hidden = editing || !run;
+      if (editing) updateLaunch();
+      if (!run) return;
+      const failure = failureFor(run);
+      $('recordSummary').replaceChildren(
+        make('h3', { text: run.run_id }),
+        make('p', { text: run.dataset_id || '데이터셋 확인 안 함' }),
+        make('p', { text: failure ? failure.message + ' ' + failure.action :
+          run.registered ? '모델이 등록됐습니다. 실험에서 회귀 지표를 비교하세요.' : '실행 로그에서 진행 상황을 확인하세요.' })
+      );
+    }
+
+    function showDesk(experiment) {
+      editing = experiment;
+      const run = currentRun();
+      $('historyView').setAttribute('aria-pressed', String(!editing));
+      $('experimentView').setAttribute('aria-pressed', String(editing));
+      $('deskHeading').textContent = editing ? '학습 조건 비교' : '학습 및 실험 이력';
+      $('recordList').hidden = editing;
+      $('deskCount').hidden = editing;
+      $('adjustments').hidden = $('parameterList').hidden = $('comparison').hidden = !editing;
+      $('trainStartBtn').hidden = editing && modelProfiles.selectedMode() !== 'zero-shot';
+      const failure = failureFor(run);
+      $('failureBanner').hidden = !editing || !failure;
+      renderDesk();
+      if (!editing) return;
+      if (failure) $('failureBanner').textContent = run.run_id + ' · ' + failure.message + ' ' + failure.action;
+      if ($('optionForm').dataset.source !== (chosen || '')) buildForm(run?.options);
+      updateLaunch();
+      const models = lastStudio?.models || [];
+      const candidates = models.filter(model => model.id !== lastStudio.serving?.prod);
+      const target = $('compareModel');
+      target.replaceChildren(new Option('평가 대상 선택', ''), ...candidates.map(model => new Option(model.id, model.id)));
+      if (run?.compare && candidates.some(model => model.id === run.model_id)) target.value = run.model_id;
+      loadComparison(true);
+    }
+
+    function buildForm(values) {
+      const form = $('optionForm');
+      form.dataset.source = chosen || '';
+      form.replaceChildren();
+      inputs = {};
+      for (const [key, rule] of Object.entries(schema)) {
+        const field = make('input', { type: 'number', name: key, required: true, min: rule.minimum,
+          max: rule.maximum, step: rule.step, value: values?.[key] ?? rule.default });
+        const hint = rule.description || [rule.minimum ?? '확인 안 함', rule.maximum ?? '확인 안 함'].join(' – ');
+        form.appendChild(make('label', {}, [rule.title + ' (' + rule.unit + ')', field, make('small', { text: hint })]));
+        inputs[key] = field;
+        field.oninput = updateTable;
+      }
+      updateTable();
+    }
+
+    function updateTable() {
+      const run = currentRun();
+      const table = make('table');
+      table.appendChild(make('tr', {}, ['설정', '기본', '기록', '초안'].map(text => make('th', { text }))));
+      let changes = 0;
+      for (const [key, rule] of Object.entries(schema)) {
+        const input = inputs[key];
+        if (input.valueAsNumber !== rule.default) changes++;
+        const cells = [rule.title + ' (' + rule.unit + ')', rule.default, run?.options?.[key] ?? '확인 안 함', input.validity.valid ? input.value : '입력 확인'];
+        table.appendChild(make('tr', {}, cells.map(value => make('td', { text: String(value) }))));
+      }
+      $('parameterList').replaceChildren(make('p', { text: run?.run_id || '새 학습' }), table);
+      $('useRecorded').disabled = !run?.options;
+      $('presetNote').textContent = (changes ? '사용자 지정 · 기본값과 ' + changes + '개 다름' : '기본 설정') +
+        (run?.options ? '' : ' · 복원할 기록값 없음');
+    }
+
+    function updateLaunch() {
+      if (!editing) return;
+      const run = currentRun();
+      $('trainStartBtn').hidden = modelProfiles.selectedMode() !== 'zero-shot';
+      const retry = run?.rerun;
+      $('deskProfile').textContent = modelProfiles.selectedProfile()?.label || '프로필 확인 중';
+      const profile = modelProfiles.selectedProfile();
+      const reason = chosen && !run ? '선택한 기록이 없습니다. 새 학습 설정을 선택하세요.' :
+        !Object.keys(schema).length ? '사용 가능한 학습 설정이 없습니다.' :
+        modelProfiles.selectedMode() !== 'finetune' ? '아래 프로필에서 파인튜닝을 선택하세요.' :
+        !profile?.finetune_ready ? '아래에서 사전 학습 모델 준비 상태를 확인하세요.' :
+        !lastStudio || lastStudio.work?.running ? '작업 상태를 확인하세요.' :
+        run && !retry ? '재실행할 승인 데이터가 없습니다. 새 학습 설정을 선택하세요.' :
+        !retry && lastStudio.missing?.length ? '먼저 녹음하세요 · ' + lastStudio.missing.join(', ') : '';
+      $('launchExperiment').disabled = !!reason;
+      $('launchExperiment').textContent = retry ? '이 설정으로 재실행' : '이 설정으로 새 학습';
+      $('launchNote').textContent = reason || (retry ? '선택한 데이터셋 · ' + retry.dataset_id : '새 녹음을 검사한 뒤 학습합니다.');
+    }
+
+    async function loadComparison(reset) {
+      const version = ++comparisonVersion;
+      const target = $('compareModel').value;
+      const base = $('compareBase');
+      const output = $('compareRows');
+      if (reset) {
+        const prod = lastStudio?.serving?.prod;
+        base.replaceChildren(...(lastStudio?.models || []).map(model => {
+          const option = new Option(model.id + (model.id === prod ? ' · 운영' : ''), model.id);
+          option.disabled = model.id === target;
+          return option;
+        }));
+        if (prod && prod !== target) base.value = prod;
+      }
+      output.textContent = '등록된 모델과 비교 기준을 선택하세요.';
+      if (!target || !base.value || target === base.value) return;
+      output.textContent = '회귀 지표를 불러오는 중…';
+      try {
+        const selected = currentRun();
+        const path = selected?.model_id === target && selected.compare
+          ? selected.compare : '/api/models/' + encodeURIComponent(target) + '/regression';
+        const url = path + '?baseline=' + encodeURIComponent(base.value);
+        const data = await studio.json(url);
+        if (version !== comparisonVersion) return;
+        if (!data.comparable) {
+          output.textContent = data.reason || '이 기준으로 평가한 기록이 없습니다.';
+          return;
+        }
+        output.replaceChildren(...data.rows.map(row => make('div', {
+          text: row.metric + ' · ' + (row.baseline ?? '미측정') + ' → ' + (row.candidate ?? '미측정') +
+            ' ' + (row.unit || '') + ' · 차이 ' + (row.delta ?? '미측정')
+        })));
+      } catch (error) {
+        if (version === comparisonVersion) output.textContent = errorMessage(error);
+      }
+    }
+
+    function wireDesk() {
+      $('historyView').onclick = () => showDesk(false);
+      $('deskDetail').onkeydown = event => {
+        if (event.key === 'Escape') $('closeDetail').click();
+      };
+      $('experimentView').onclick = () => showDesk(true);
+      $('editRun').onclick = () => { showDesk(true); $('experimentView').focus(); };
+      $('newExperiment').onclick = () => { chosen = null; buildForm(); showDesk(true); };
+      $('closeDetail').onclick = () => {
+        const id = chosen;
+        chosen = null;
+        renderDesk();
+        $('recordList').children[runsCache.findIndex(run => run.run_id === id)]?.focus();
+      };
+      $('inspectLog').onclick = async () => {
+        const id = chosen;
+        chosen = null;
+        renderDesk();
+        await showRun(id);
+        $('runLog').focus();
+      };
+      $('compareModel').onchange = () => loadComparison(true);
+      $('compareBase').onchange = () => loadComparison(false);
+      $('useDefaults').onclick = () => buildForm();
+      $('useRecorded').onclick = () => buildForm(currentRun()?.options);
+      $('advancedTraining').onclick = () => {
+        const open = $('optionForm').hidden;
+        $('optionForm').hidden = !open;
+        $('advancedTraining').setAttribute('aria-expanded', String(open));
+        $('advancedTraining').textContent = '고급 파라미터 조정 ' + (open ? '−' : '＋');
+      };
+      $('optionForm').onsubmit = event => event.preventDefault();
+      $('launchExperiment').onclick = async () => {
+        if (!$('optionForm').checkValidity()) {
+          if ($('optionForm').hidden) $('advancedTraining').click();
+          $('optionForm').reportValidity();
+          return;
+        }
+        const run = currentRun();
+        if (chosen && !run?.rerun) { updateLaunch(); return; }
+        const options = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.valueAsNumber]));
+        if (!window.confirm('학습 중 서비스가 일시 중단될 수 있습니다. ' + (run?.dataset_id || '새 데이터') + '로 시작할까요?')) return;
+        $('launchExperiment').disabled = true;
+        await startTrain({ options, ...run?.rerun });
+        updateLaunch();
+        $('trainStatus').scrollIntoView({ block: 'center' });
+      };
+    }
+
     const SECTION_NAMES = {
       retrain: '재학습 (retrain)', engine: '엔진 (engine)', intake: '수집 (intake)',
       gate: '자동 게이트 기준 (gate)', approval: '청취 승인 기준 (approval)', gateway: '게이트웨이 (gateway)'
@@ -1093,6 +1310,14 @@
       try {
         const data = await studio.json('/api/runs/config');
         renderConfig(data);
+        const nextSchema = data.options_schema?.properties || {};
+        const changed = JSON.stringify(schema) !== JSON.stringify(nextSchema);
+        schema = nextSchema;
+        if (changed) delete $('optionForm').dataset.source;
+        if (editing) {
+          if (changed) buildForm(currentRun()?.options);
+          updateLaunch();
+        }
       } catch (error) {
         tbody('trainParams').replaceChildren(emptyRow(3, '파라미터를 불러오지 못했다: ' + errorMessage(error)));
       }
@@ -1125,7 +1350,14 @@
     }
 
     function renderStudio(data) {
+      const firstLoad = !lastStudio;
+      const completed = lastStudio?.work?.running && !data.work?.running;
       lastStudio = data;
+      if (firstLoad || completed) {
+        if (editing) showDesk(true);
+        else renderDesk();
+      }
+      updateLaunch();
       const missing = data.missing || [];
       const work = data.work;
       const running = !!(work && work.running);
@@ -1160,6 +1392,7 @@
       try {
         const data = await studio.json('/api/runs');
         runsCache = data.runs || [];
+        renderDesk();
         renderRuns();
         if (selectedRun && runsCache.some(function (run) { return run.id === selectedRun; })) await showRun(selectedRun);
       } catch (error) {
@@ -1351,11 +1584,11 @@
       });
     }
 
-    async function startTrain() {
+    async function startTrain(settings = {}) {
       const profile = modelProfiles.selectedProfile();
       const mode = modelProfiles.selectedMode();
       const zero = mode === 'zero-shot';
-      const body = { mode: mode };
+      const body = { mode: mode, ...settings };
       if (profile) body.model_profile = profile.id;
       $('trainStatus').className = 'hint';
       $('trainStatus').textContent = zero ? 'Zero-Shot 모델을 등록하는 중…' : '학습을 시작하는 중…';
@@ -1394,18 +1627,20 @@
     async function pollLight() {
       if (!loaded) return;
       try {
+        const wasRunning = lastStudio?.work?.running;
         await loadStudio();
-        if (lastStudio && lastStudio.work && lastStudio.work.running) await Promise.allSettled([loadRuns()]);
+        if (wasRunning || lastStudio?.work?.running) await loadRuns();
       } catch (error) { /* 다음 폴링에 다시 시도한다 */ }
     }
 
     function wire() {
+      wireDesk();
       if ($('trainingRefreshBtn')) $('trainingRefreshBtn').addEventListener('click', function () { refreshAll(); });
       if ($('trainStartBtn')) $('trainStartBtn').addEventListener('click', function () { startTrain(); });
       if ($('trainStopBtn')) $('trainStopBtn').addEventListener('click', function () { stopTrain(); });
     }
 
-    return { load: load, refreshAll: refreshAll, pollLight: pollLight, wire: wire };
+    return { load: load, refreshAll: refreshAll, pollLight: pollLight, wire: wire, updateLaunch };
   })();
 
   // --- ④ Eval & Canary ------------------------------------------------------------------------
