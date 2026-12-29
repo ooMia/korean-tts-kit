@@ -178,11 +178,14 @@ class Job:
 
     # --- 설정 ---
 
-    def missing(self) -> list[str]:
-        """학습하기 전에 갖춰야 하는데 없는 것."""
+    def needed(self) -> list[str]:
+        """GPT-SoVITS 폴더에 있어야 하는 코드와 사전 학습 모델. ready_check.py 도 이 목록을 읽는다."""
         feature_paths = [value for key, value in self.features.items() if key != "s2config_path"]
         needed = [*(step.script for step in self.steps()), *self.pretrained.values(), *feature_paths]
-        needed += [self.profile["s2_config"], "GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]
+        return list(dict.fromkeys([*needed, self.profile["s2_config"], "GPT_SoVITS/configs/s1longer-v2.yaml", "api_v2.py"]))
+
+    def missing(self) -> list[str]:
+        """학습하기 전에 갖춰야 하는데 없는 것."""
         root, found = self.project.sovits_root, []
         if not isinstance(self.every, int) or isinstance(self.every, bool) or self.every < 0:
             found.append(f"checkpoint_every 는 0 이상의 정수여야 한다: {self.every!r}")
@@ -193,7 +196,7 @@ class Job:
             ]
         if not self.items:
             found.append(f"학습할 녹음이 없다. {self.snapshot.name} 의 녹음 {self.held_out}개가 모두 검증 쪽이다")
-        if absent := [path for path in dict.fromkeys(needed) if not (root / path).exists()]:
+        if absent := [path for path in self.needed() if not (root / path).exists()]:
             message = f"{root} 에 GPT-SoVITS 파일이 없다: {', '.join(absent)}"
             if any("pretrained" in part.lower() or "pretrained_models" in part.lower() or "gsv-" in part.lower() for part in absent):
                 target = self.paths["pretrained_dir"]

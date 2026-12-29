@@ -6,13 +6,20 @@ studio_workbench.py 가 Studio.busy 를 쥔 채 부른다. 저절로 돌지 않�
 `serving.json` 은 읽기만 한다.
 
 엔진이 실패하면(engine_error) 원인을 모르는 것이다. 정상이나 불량으로 세지 않고, 다시 눌러 볼 수 있게 기억해 두지 않는다.
+
+맨 아래 `environment` 는 학습하기 전에 이 자리에서 GPU 를 쓸 수 있는지만 본다(ready_check.py 가 부른다). 합성하지 않고,
+아무것도 내려받거나 바꾸지 않으며, 재지 못한 것은 통과로 세지 않는다.
 """
 
 from __future__ import annotations
 
 import base64
+import json
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 import checkpoints
 import engine
@@ -23,7 +30,7 @@ import registry
 from engine import Engine, EngineError
 from failure_router import P1_BASE_REPRO, P2_CKPT_PREVIEW
 from quality_gate_cli import analyze_wav
-from registry import Project
+from registry import Lock, Project
 
 CKPT_HIGH_DROP_DB = 6.0  # 체크포인트의 고역 비율이 기준보다 이만큼 넘게 낮으면 먹먹해진 것이다
 PREVIEW_SENTENCES = 2  # 문장을 고르지 않으면 실패 문장 가운데 앞의 둘만 들어 본다
@@ -230,3 +237,130 @@ def _with_audio(preview: list[dict], files: dict[str, Path]) -> list[dict]:
         left -= size if fits else 0
         listed.append({**item, "audio_wav_base64": base64.b64encode(path.read_bytes()).decode("ascii") if fits else None})
     return listed
+
+
+# --- 학습 전: 이 자리에서 GPU 를 쓸 수 있는가 ----------------------------------------------------
+
+NVIDIA_SMI = ["nvidia-smi"]
+PROBE_TIMEOUT_SEC = 90  # torch 를 처음 불러오는 데 오래 걸릴 수 있다
+TRAIN_PEAK_MIB = 6083  # 이슈 #8 에 적힌 학습 한 번의 최고값(RTX 4060 Laptop 8GB, v2ProPlus, 배치 1)
+
+# 다른 파이썬에서 돌린다. torch 가 죽거나 멈춰도 점검은 끝까지 간다.
+_TORCH_PROBE = """
+import json
+found = {"torch": None}
+try:
+    import torch
+except ImportError:
+    pass
+else:
+    found.update(torch=torch.__version__, cuda=torch.version.cuda, available=bool(torch.cuda.is_available()))
+    if found["available"]:
+        try:
+            torch.ones(4, device="cuda:0").sum().item()
+        except Exception as exc:
+            found["error"] = f"{type(exc).__name__}: {exc}"[:200]
+print(json.dumps(found))
+"""
+
+
+class Check(NamedTuple):
+    """점검 하나의 결과.
+
+    status 는 pass(재서 됨), fail(재서 안 됨), unknown(재지 못해 막음), note(재지 못했거나 아직 없지만 막지 않음)이다.
+    """
+
+    id: str
+    label: str
+    status: str
+    detail: str
+    code: str | None = None
+    action: str | None = None
+
+
+def _ask(command: list[str]) -> tuple[int, str]:
+    """(종료 코드, 출력). 실행하지 못하거나 답이 없으면 OSError 나 SubprocessError."""
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          stdin=subprocess.DEVNULL, timeout=PROBE_TIMEOUT_SEC)
+    return done.returncode, (done.stdout + "\n" + done.stderr).strip()
+
+
+def _smi() -> tuple[Check, list[str]]:
+    """(GPU 가 보이는지, 첫 번째 GPU 의 [이름, 드라이버, 전체 MiB, 쓰는 MiB])"""
+    check = lambda *rest: Check("gpu", "GPU", *rest)  # noqa: E731
+    driver = "https://www.nvidia.com/Download/index.aspx 의 NVIDIA 드라이버를 Windows 에 설치하고 PC 를 다시 켠다."
+    again = "Windows 터미널에서 nvidia-smi 를 실행해 GPU 이름이 나오는지 본다."
+    try:
+        code, out = _ask([*NVIDIA_SMI, "--query-gpu=name,driver_version,memory.total,memory.used", "--format=csv,noheader,nounits"])
+    except FileNotFoundError:
+        return check("fail", "이 환경에서 NVIDIA GPU 가 보이지 않는다(nvidia-smi 가 없다)", "gpu_missing", driver), []
+    except (OSError, subprocess.SubprocessError) as exc:
+        return check("unknown", f"GPU 를 재지 못했다(nvidia-smi: {type(exc).__name__})", "undetermined", again), []
+    said = out.lower()
+    if "no devices were found" in said:
+        return check("fail", "NVIDIA GPU 가 없다(nvidia-smi: No devices were found)", "gpu_missing", driver), []
+    if "driver/library version mismatch" in said or "couldn't communicate with the nvidia driver" in said:
+        return check("fail", f"NVIDIA 드라이버가 맞지 않는다({out.splitlines()[0]})", "cuda_mismatch",
+                     "PC 를 다시 켠다(드라이버를 새로 설치한 뒤 다시 켜지 않으면 이렇게 된다)."), []
+    fields = [field.strip() for field in out.splitlines()[0].split(",")] if out else []
+    if code or len(fields) != 4:
+        return check("unknown", f"GPU 를 재지 못했다(nvidia-smi 종료 코드 {code})", "undetermined", again), []
+    return check("pass", f"{fields[0]}, 드라이버 {fields[1]}"), fields
+
+
+def _cuda() -> Check:
+    """학습에 쓰는 파이썬의 torch 가 GPU 로 실제 계산을 하는지."""
+    check = lambda *rest: Check("cuda", "CUDA", *rest)  # noqa: E731
+    try:
+        code, out = _ask([sys.executable, "-c", _TORCH_PROBE])
+        found = json.loads(out.splitlines()[0]) if code == 0 and out else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        code, found = None, None
+    if not isinstance(found, dict) or "torch" not in found:
+        return check("unknown", f"CUDA 를 재지 못했다(torch 를 불러오다 멈췄다, 종료 코드 {code})", "undetermined",
+                     'python -c "import torch; print(torch.cuda.is_available())" 를 실행해 나온 오류를 고친다.')
+    if found["torch"] is None:
+        return check("unknown", "CUDA 를 재지 못했다(이 파이썬에 torch 가 없다)", "undetermined",
+                     "GPT-SoVITS 컨테이너 안에서 다시 실행한다: "
+                     "docker compose exec tts python scripts/ready_check.py --root /workspace/GPT-SoVITS/voice")
+    if found["cuda"] is None:
+        return check("fail", f"CPU 전용 torch {found['torch']} 가 설치돼 있다", "cuda_mismatch",
+                     "CUDA 용 torch 가 든 이미지로 바꾼다: docker compose up --build -d")
+    if not found["available"] or found.get("error"):
+        why = found.get("error") or "torch.cuda.is_available() 이 False"
+        return check("fail", f"GPU 는 있지만 torch {found['torch']}(CUDA {found['cuda']})가 쓰지 못한다: {why}", "cuda_mismatch",
+                     f"CUDA {found['cuda']} 를 지원하는 최신 NVIDIA 드라이버로 올린다: https://www.nvidia.com/Download/index.aspx")
+    return check("pass", f"torch {found['torch']}, CUDA {found['cuda']} 로 계산이 된다")
+
+
+def _vram(project: Project, total: str, used: str) -> Check:
+    check = lambda *rest: Check("vram", "GPU 메모리", *rest)  # noqa: E731
+    if not (total.isdecimal() and used.isdecimal()):
+        return check("unknown", f"GPU 메모리를 재지 못했다(전체 {total}, 사용 {used})", "undetermined",
+                     "Windows 터미널에서 nvidia-smi 를 실행해 Memory-Usage 에 숫자가 나오는지 본다.")
+    whole, held, limit = int(total), int(used), project.config["gpu"]["max_idle_mib"]
+    need = f"학습 최고 사용량 {TRAIN_PEAK_MIB}MiB(이슈 #8 의 실측 1회)"
+    small = f"배치 1 로도 모자란다. 전체 메모리가 8GB 이상인 GPU 가 있는 PC 에서 실행한다(지금 {whole}MiB)."
+    if whole < TRAIN_PEAK_MIB:
+        return check("fail", f"GPU 메모리가 작다: 전체 {whole}MiB, {need}", "vram_low", small)
+    if held > limit:
+        lock = Lock(project, "gpu")  # 게이트웨이나 다른 작업이 쥐고 있으면 잡히지 않는다
+        if not lock.acquire():
+            return check("note", f"전체 {whole}MiB. 게이트웨이가 GPU 를 쓰는 중이라 빈 메모리는 재지 못했다. 학습은 --pause-gateway 로 비우고 다시 잰다")
+        lock.release()
+        return check("fail", f"다른 프로그램이 GPU 메모리 {held}MiB 를 쓰고 있다(기준 {limit}MiB)", "gpu_busy",
+                     "nvidia-smi 의 Processes 에 나오는 GPU 프로그램을 끈다.")
+    if whole - held < TRAIN_PEAK_MIB:
+        return check("fail", f"GPU 메모리가 작다: 빈 메모리 {whole - held}MiB, {need}", "vram_low", small)
+    return check("pass", f"전체 {whole}MiB, 비어 있음 {whole - held}MiB. {need}")
+
+
+def environment(project: Project) -> list[Check]:
+    """GPU, CUDA, GPU 메모리를 고치는 순서대로 잰다. 앞이 막혀 재지 않은 것은 unknown 으로 둔다."""
+    if project.config["engine"]["device"] == "cpu":
+        return [Check("gpu", "GPU", "note", "설정(engine.device)이 cpu 라 GPU 를 재지 않았다")]
+    gpu, fields = _smi()
+    if gpu.status != "pass":
+        return [gpu, *(Check(name, label, "unknown", "GPU 가 먼저 보여야 잴 수 있다", "undetermined", gpu.action)
+                       for name, label in (("cuda", "CUDA"), ("vram", "GPU 메모리")))]
+    return [gpu, _cuda(), _vram(project, fields[2], fields[3])]

@@ -73,6 +73,19 @@ docker compose logs tts
 
 상단의 **`간편 모드 | 심화 워크벤치`** 로 두 화면을 오간다. 간편 모드(`/`)는 위의 녹음→학습→승인→말하기 동선 그대로이고, 심화 워크벤치(`/workbench/`)에는 같은 `9880` 포트에서 4탭이 모두 열린다: **Engine Console**(엔진 헬스·JSON Schema 동적 옵션·프리셋·`/v1/synthesize` 미리듣기), **Voice Spec & QC**(화자 스펙·품질 게이트(11항목)·take 이력·데이터 스냅샷·`recordings.jsonl` 가져오기와 번들 게이트), **Training & Experiments**(`canary.json` 파라미터 읽기 전용·학습 시작/중지·실행 이력·로그, 중간 체크포인트 미리듣기와 되감기), **Eval & Canary**(모델별 자동 게이트·회귀 지표·청취 요약·카나리 10→50→100·서빙 상태와 요청 통계, 탈락 원인을 가르는 1클릭 GPU 프로브). 중간 체크포인트는 기본으로 남기지 않고 `retrain_job.py --checkpoint-every N` 으로 켠다([설명](docs/canary-mlops.md#중간-체크포인트로-되감기)). ③·④ 탭의 **모델 프로필** 드롭다운에서 사전 학습 모델 `v2ProPlus`(기본) · `v5-turbo`(고속 Zero-Shot 권장) · `v5-dev`(연구용)와 모드(`Zero-Shot 추론` / `소수 데이터셋 파인튜닝`)를 고른다. `v5` 는 Zero-Shot 전용이라(업스트림 `e91506f` 에 v5 파인튜닝 코드가 없다) `v5-turbo`/`v5-dev` 를 고르면 `소수 데이터셋 파인튜닝` 옵션이 비활성화되고 `Zero-Shot 추론`으로 자동 전환되며 `Zero-Shot 전용 · 업스트림 파인튜닝 미지원` 배지가 뜬다. 소수 데이터셋 파인튜닝은 `v2ProPlus` 전용이다([레지스트리와 경로 안내](docs/canary-mlops.md#21-사전-학습-모델-프로필-v2proplus--v5-turbo--v5-dev)). 예전 선형 허브는 `/studio/legacy/`에서 deprecated 배너와 함께 열리며(`file://` 오프라인 번들 도구로는 그대로), 거기 넣은 `recordings.jsonl` 은 서버 번들로 가져온다.
 
+<a id="first-run"></a>
+### 음성을 넣은 뒤 첫 실행 3줄
+
+위의 `docker compose up --build -d` 로 켠 뒤, 저장소 루트의 Nushell 이나 PowerShell 에서 차례로 실행한다. 음성은 화면에서 녹음하거나 [정해진 자리](docs/docker.md#ready-check)에 넣는다.
+
+```nu
+docker compose exec tts python scripts/ready_check.py --root /workspace/GPT-SoVITS/voice
+docker compose exec tts python scripts/intake.py --root /workspace/GPT-SoVITS/voice
+docker compose exec tts python scripts/retrain_job.py --root /workspace/GPT-SoVITS/voice --pause-gateway
+```
+
+첫 줄이 `준비됐다`로 끝나면 다음 줄로 간다. 막히면 먼저 할 일 한 가지만 나온다. 고치고 첫 줄을 다시 실행한다. 둘째·셋째 줄은 화면의 **학습 시작**과 같다. 음성을 넣기 전에도 첫 줄로 GPU·디스크·모델을 미리 볼 수 있다. 무엇을 실제로 확인했는지는 [확인 범위 표](docs/docker.md#ready-check-scope)에 있다.
+
 ## 다음 할 일
 
 1. **기준선 듣기.** 통합 화면에서는 참조 음성을 녹음한 뒤 4. 말하기로 사전학습 모델(`base`)의 소리를 바로 들어 본다. 모델을 학습하지 않고 고정 문장 30개로 비교해 보려면 GPT-SoVITS를 켜고 [`pipeline/` 6.2절](pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다)을 따른다.
