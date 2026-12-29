@@ -130,8 +130,6 @@ def retrain(project: Project, args: argparse.Namespace) -> None:
         _retrain(project, args, backend)
     except TrainingUnavailable as exc:
         raise InputError(str(exc)) from exc
-    except registry.Stop as exc:  # 이 PC 의 폴더 위치는 빼고, data/… 처럼 쓰는 사람이 아는 자리만 남긴다
-        raise type(exc)(backend.public(project, str(exc))) from exc
 
 
 def _interval(text: str) -> int:

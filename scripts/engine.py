@@ -35,6 +35,7 @@ from pathlib import Path
 import pretrained_models
 import registry
 from engines.gpt_sovits.adapter import build_payload, resolve_reference_path
+from engines.gpt_sovits.privacy import hide
 from prepare_prompts import wav_info
 from registry import InputError, Lock, NotNow, Project
 
@@ -201,7 +202,7 @@ class Engine:
                 evidence = {"engine_kind": evidence_kind or ("start_failed" if died else "timeout"), "timeout_sec": seconds}
                 if tail:
                     evidence["log_tail"] = " / ".join(tail)
-                raise EngineError(kind, " / ".join([problem, *tail]), evidence=evidence)
+                raise EngineError(kind, " / ".join([problem, *(hide(self.project, line) for line in tail)]), evidence=evidence)
             time.sleep(0.05)
 
     def stop(self) -> None:
@@ -219,7 +220,7 @@ class Engine:
                 return response.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:300].decode("utf-8", errors="replace")
-            raise EngineError("http", f"엔진이 거절했다({exc.code}): {detail}",
+            raise EngineError("http", f"엔진이 거절했다({exc.code}): {hide(self.project, detail)}",
                               evidence={"engine_kind": "http", "http_status": exc.code, "message_excerpt": detail[:200]}) from exc
         except (OSError, http.client.HTTPException) as exc:
             if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):

@@ -16,7 +16,6 @@ import contextlib
 import importlib.util
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +34,7 @@ import checkpoints  # noqa: E402
 import engine  # noqa: E402
 import pretrained_models  # noqa: E402
 from engine import Engine, EngineError  # noqa: E402
+from engines.gpt_sovits.privacy import hide  # noqa: E402
 from engines.training_base import (  # noqa: E402
     PREPARE_COMMAND, Check, Problem, TrainingBackend, TrainingPlan, TrainingRequest, disk_check,
 )
@@ -49,17 +49,6 @@ TRACKS = {"sovits": "음색 학습", "gpt": "말투 학습"}
 IMAGE_ROOT = Path("/workspace/GPT-SoVITS")  # 이 리포의 이미지에서 엔진이 있는 자리
 
 
-def hide(project: Project, text: str) -> str:
-    """엔진이나 학습기가 찍은 글에서 이 엔진의 경로와 이름을 뺀다. 오류의 뜻은 남긴다.
-
-    우리가 쓰는 문구에는 쓰지 않는다. 문구는 처음부터 엔진 이름 없이 적는다.
-    """
-    text = re.sub(re.escape(str(project.root)) + r"[\\/]", "", text)
-    text = re.sub(re.escape(str(project.sovits_root)) + r"""[^\s"',:)]*""", "<엔진 파일>", text)
-    text = re.sub(r"""[^\s"',:()]*(?:GPT[-_ ]?SoVITS|TTS_infer_pack)[^\s"',:()]*""", "<엔진>", text, flags=re.I)
-    return re.sub(r"\b(?:api_v2|s[12]_train\w*)(?:\.py)?\b|\bs1v3\.ckpt\b|\bs2[GD]v2\w*(?:\.pth)?", "<엔진 파일>", text)
-
-
 def trainable_profile(project: Project, model_profile: str | None, debug: Callable[[str], None]) -> str:
     """학습할 모델 프로필. 모르는 값이거나 학습할 수 없는 프로필이면 InputError."""
     settings = project.config.get("engine")
@@ -70,8 +59,9 @@ def trainable_profile(project: Project, model_profile: str | None, debug: Callab
         raise InputError(str(exc)) from exc
     if not pretrained_models.profile(profile_id)["supports_finetune"]:
         debug(pretrained_models.finetune_unsupported_message(profile_id))
-        able = ", ".join(name for name in pretrained_models.profile_ids() if pretrained_models.profile(name)["supports_finetune"])
-        raise InputError(f"{profile_id} 는 Zero-Shot 전용이라 소수 데이터셋 파인튜닝을 지원하지 않는다. 파인튜닝은 {able} 에서만 된다.")
+        able = ", ".join(pretrained_models.public_name(name) for name in pretrained_models.profile_ids()
+                         if pretrained_models.profile(name)["supports_finetune"])
+        raise InputError(f"{pretrained_models.public_name(profile_id)} 는 Zero-Shot 전용이라 소수 데이터셋 파인튜닝을 지원하지 않는다. 파인튜닝은 {able} 에서만 된다.")
     return profile_id
 
 
@@ -321,7 +311,7 @@ class Job:
         notices = self.unsaved_ends()
         for notice in notices:
             self.debug(notice.internal)
-        chosen = "기본 모델" if self.profile_id == pretrained_models.default_profile_id() else self.profile_id
+        chosen = f"사전 학습 모델 {pretrained_models.public_name(self.profile_id)}"
         counts = ", ".join(f"{TRACKS[track]} {epochs}회" for track, epochs in self.epochs.items())
         return (
             f"데이터  {self.snapshot.name}: 학습 {len(self.items)}개({minutes:.1f}분), 검증 {self.held_out}개는 쓰지 않는다",
@@ -534,7 +524,7 @@ def base_model(project: Project) -> Check:
     profile_id = trainable_profile(project, None, lambda _text: None)
     return Check("base", "비교할 기준 모델", "fail", "학습한 모델과 비교할 기준 모델이 아직 등록되지 않았다", "base_missing",
                  "서버를 한 번 켜면 등록된다: docker compose up -d" if _in_image(project) else
-                 f"python scripts/promote.py register base --model-profile {profile_id} --prod")
+                 f"python scripts/promote.py register base --model-profile {pretrained_models.public_name(profile_id)} --prod")
 
 
 # --- 계약 ----------------------------------------------------------------------------------
@@ -585,11 +575,6 @@ class GptSovitsTrainingBackend(TrainingBackend):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         return config
-
-    def public(self, project: Project, text: str) -> str:
-        """이 PC 의 엔진 폴더 위치도 뺀다."""
-        text = super().public(project, text)
-        return re.sub(re.escape(str(project.sovits_root)) + r"""[^\s"',:)]*""", "<엔진 파일>", text)
 
 
 def create() -> TrainingBackend:

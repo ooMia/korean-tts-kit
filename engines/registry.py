@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 BACKENDS = ("mock", "http-vendor", "gpt-sovits", "all")
 DEFAULT_BACKEND = "all"
+PUBLIC_BACKENDS = ("default", "mock", "http-vendor")  # 안내에 적는 값. 나머지 이름도 받지만 사용자에게 권하지 않는다
 _BACKEND_ALIASES = {
     "default": DEFAULT_BACKEND,
     "gptsovits": "gpt-sovits",
@@ -49,8 +50,7 @@ def normalize_backend(value: str | None = None) -> str:
         return DEFAULT_BACKEND
     normalized = _BACKEND_ALIASES.get(normalized, normalized)
     if normalized not in BACKENDS:
-        allowed = ", ".join(BACKENDS)
-        raise ValueError(f"TTS_BACKEND 값이 올바르지 않다: {raw!r}. 쓸 수 있는 값: {allowed}")
+        raise ValueError(f"TTS_BACKEND 값이 올바르지 않다: {raw!r}. 쓸 수 있는 값: {', '.join(PUBLIC_BACKENDS)}")
     return normalized
 
 
@@ -179,19 +179,12 @@ def build_registry(
     return EngineRegistry(engines)
 
 
-TRAINING_CHOICES = ("default", "mock", "http-vendor")  # 안내에 적는 값. 특정 어댑터의 이름으로도 고를 수 있다
-
-
 def build_training_backend(backend: str | None = None) -> TrainingBackend:
     """TTS_BACKEND(또는 backend 인자)에 맞는 학습·점검 백엔드. 고른 어댑터만 import 한다.
 
     모르는 값이면 ValueError. 그 문구는 사용자에게 보이므로 내부 어댑터 이름을 적지 않는다.
     """
-    try:
-        mode = normalize_backend(backend)
-    except ValueError:
-        given = os.environ.get("TTS_BACKEND", "") if backend is None else backend
-        raise ValueError(f"TTS_BACKEND 값이 올바르지 않다: {given!r}. 쓸 수 있는 값: {', '.join(TRAINING_CHOICES)}") from None
+    mode = normalize_backend(backend)
     from engines.training_base import ExternalTrainingBackend, MockTrainingBackend
 
     if mode == "mock":

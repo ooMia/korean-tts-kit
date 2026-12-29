@@ -55,11 +55,11 @@ v5 가중치(`s2Gv5turbo.pth`·`s2Gv5dev.pth`·`vocoder.pth`)는 `compose.yaml` 
 
 ```powershell
 docker compose up --build -d
-docker compose exec tts python scripts/pretrained_models.py --check v5-turbo
+docker compose exec tts python scripts/pretrained_models.py --check fast --verbose
 docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /workspace/GPT-SoVITS/GPT_SoVITS/module/models_v5.py
 ```
 
-- `--check v5-turbo` 는 가중치가 빠졌으면 종료 코드 1 과 빠진 경로를 출력한다. 마운트가 비어 있으면 먼저 호스트 폴더에 `s2Gv5turbo.pth`·`vocoder.pth` 가 있는지 본다.
+- `--check fast` 는 가중치가 빠졌으면 종료 코드 1 로 끝나고, `--verbose` 를 붙이면 빠진 경로까지 출력한다. 마운트가 비어 있으면 먼저 호스트 폴더에 `s2Gv5turbo.pth`·`vocoder.pth` 가 있는지 본다.
 - **올리기·되돌리기:** `GSV_UPSTREAM_REF` 만 바꿔 다시 빌드한다. 바탕 이미지의 코드(2026-06-17)로 되돌리려면 `docker compose build --build-arg GSV_UPSTREAM_REF=2d9193b0d3c0eae0c3a14d8c68a839f1bae157dc` 후 `docker compose up -d`. 빌드 전에 쓰던 이미지를 태그로 남겨 두고 태그만 되돌려도 된다: `docker image tag korean-tts-kit:latest korean-tts-kit:before-gsv-v5` → 되돌릴 때 `docker image tag korean-tts-kit:before-gsv-v5 korean-tts-kit:latest` 후 `docker compose up -d --no-build`.
 - **의존성:** 업스트림 `requirements.txt` 와 바탕 이미지의 차이는 `funasr>=1.3.7` · `transformers>=4.51,<5` 둘뿐이고, 둘 다 WebUI ASR(Fun-ASR-Nano·SenseVoice)용이다. `api_v2.py` TTS 추론·학습 경로는 바탕 이미지 패키지와 우리가 더한 `resampy==0.4.3` 을 쓴다.
 

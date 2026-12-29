@@ -21,6 +21,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PREPARE_COMMAND = "docker compose up --build -d"  # 이미지 하나에 코드, 사전 학습 모델, 의존성이 모두 들어 있다
 
 
+def hide_places(text: str, root: Path | None, engine: Path | None = None) -> str:
+    """이 PC 의 폴더 위치를 뺀다. 프로젝트 안은 data/… 처럼 상대 경로로, 엔진 폴더 안은 <엔진 파일>로 바뀐다."""
+    for folder in dict.fromkeys(str(place) for place in (root, REPO_ROOT) if place):
+        text = re.sub(re.escape(folder) + r"[\\/]", "", text)
+        text = re.sub(re.escape(folder) + r"(?![\w.-])", "프로젝트 폴더", text)
+    return re.sub(re.escape(str(engine)) + r"""[^\s"',:)]*""", "<엔진 파일>", text) if engine else text
+
+
 class TrainingUnavailable(Exception):
     """이 백엔드로는 학습할 수 없다. 문구는 그대로 사용자에게 보인다."""
 
@@ -111,10 +119,7 @@ class TrainingBackend(ABC):
 
         고정된 문구의 엔진 이름은 지우지 않는다. 그런 문구는 처음부터 쓰지 않아야 하고, 테스트가 잡아야 한다.
         """
-        for folder in dict.fromkeys((str(project.root), str(REPO_ROOT))):
-            text = re.sub(re.escape(folder) + r"[\\/]", "", text)
-            text = re.sub(re.escape(folder) + r"(?![\w.-])", "프로젝트 폴더", text)
-        return text
+        return hide_places(text, project.root, engine=getattr(project, "sovits_root", None))
 
 
 # --- 어댑터가 함께 쓰는 것 --------------------------------------------------------------------

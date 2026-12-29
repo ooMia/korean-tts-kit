@@ -117,7 +117,7 @@ def missing(project: Project) -> list[str]:
     """평가하기 전에 갖춰야 하는데 없는 것."""
     found = []
     if not registry.load_state(project)["prod"]:
-        found.append("비교할 prod 모델이 없다: promote.py register base --model-profile <프로필> --prod")
+        found.append("비교할 prod 모델이 없다: promote.py register base --model-profile standard --prod")
     try:
         engine.reference(project)
     except InputError as exc:

@@ -244,7 +244,8 @@ build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 �
 - **사용자에게 보이는 글에는 엔진 이름과 내부 경로가 없다.** 없는 것이 있으면 준비 명령을 알려 준다. 내부 파일과 어댑터
   이름은 `--verbose` 에서만 `[내부]` 로 시작하는 줄이나 JSON 의 `internal`·`adapter` 에 나온다.
 - 학습기가 스스로 찍은 오류에서는 이름과 경로만 빼고 원인은 남긴다. 원문은 `data/runs/<model_id>/job.log` 에 있다.
-- `--model-profile` 의 값(`v2ProPlus` 등)은 사용자가 직접 고르는 선택지라 그대로 둔다.
+- `--model-profile` 은 `standard`·`fast`·`research` 로 안내한다. 예전 값(`v2ProPlus`·`v5-turbo`·`v5-dev`)도 계속 받고,
+  저장되는 기록과 API 에는 예전 값이 그대로 남는다. 웹 화면은 아직 예전 값을 보여 준다.
 - 새 학습 엔진은 `engines/<이름>/training.py` 에 계약을 구현하고 `build_training_backend()` 에 등록한다. 두 명령은 고치지 않는다.
 - 자동 평가(`gate_check.py`)와 서빙은 아직 내부 기본 엔진의 가중치 형식(파일 두 개)을 쓴다. 다른 엔진으로 바꾸려면 모델
   등록 형식부터 넓혀야 한다.

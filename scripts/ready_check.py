@@ -305,8 +305,6 @@ def main(argv: list[str] | None = None) -> int:
             report = inspect(project, backend, args.rehearsal_only, args.verbose)
         except TrainingUnavailable as exc:
             raise InputError(str(exc)) from exc
-        except registry.Stop as exc:
-            raise type(exc)(backend.public(project, str(exc))) from exc
         print(json.dumps(report, ensure_ascii=False, indent=2)) if args.json else show(report)
         code = EXIT[report["blocked"]["status"]] if report["blocked"] else 0
 

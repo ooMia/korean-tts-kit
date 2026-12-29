@@ -42,6 +42,7 @@ sys.path.append(str(ROOT))
 for folder in ("pipeline", "recorder", "eval-ui"):
     sys.path.append(str(ROOT / folder / "scripts"))
 
+from engines.training_base import hide_places  # noqa: E402
 from prepare_prompts import ensure_utf8_stdio, write_atomic  # noqa: E402
 
 SCHEMA = json.loads((ROOT / "models" / "manifest.schema.json").read_text(encoding="utf-8"))
@@ -131,10 +132,13 @@ def run(command: Callable[[Project, argparse.Namespace], None], args: argparse.N
         number = getattr(signal, name, None)
         if number and signal.getsignal(number) != signal.SIG_IGN:  # nohup 으로 켰으면 그대로 둔다
             signal.signal(number, lambda *_: sys.exit(143))
+    project = None
     try:
-        command(Project(args.root, args.config), args)
-    except Stop as exc:
-        print(exc, file=sys.stderr)
+        project = Project(args.root, args.config)
+        command(project, args)
+    except Stop as exc:  # 이 PC 의 폴더 위치는 빼고, data/… 처럼 쓰는 사람이 아는 자리만 남긴다
+        shown = str(exc) if getattr(args, "verbose", False) else hide_places(str(exc), Path(args.root).resolve(), project and project.sovits_root)
+        print(shown, file=sys.stderr)
         return exc.code
     return 0
 

@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,20 +21,25 @@ from pathlib import Path
 from unittest import mock
 
 import checkpoints
+import engine
+import gate_check
+import intake
+import pretrained_models
+import promote
 import ready_check
 import registry
 import retrain_job
+import tts_gateway
 from engines.registry import build_training_backend, normalize_backend
 from engines.training_base import TrainingBackend, TrainingPlan, TrainingRequest, TrainingUnavailable
-from fakes import make_sovits_root, write
+from fakes import FakeEngine, make_sovits_root, write
 from fixtures import ReadyTest, make_snapshot
 from test_ready_check import GOOD_SMI, GOOD_TORCH, MachineTest
 
-# 엔진 이름, 그 폴더와 스크립트, 가중치 파일, 설정 이름. --model-profile 로 고르는 값(v2ProPlus 등)은 사용자가 직접 쓰는
-# 선택지라 넣지 않는다.
+# 엔진 이름, 그 폴더와 스크립트, 가중치 파일, 설정 이름, 옛 프로필 이름. 옛 이름도 입력으로는 계속 받는다.
 INTERNAL = re.compile(
     r"sovits|tts_infer|api_v2|/workspace|pretrained_models(?!\.py)|s1_train|s2_train|get-text|get-hubert|get-sv|get-semantic"
-    r"|s1v3|s2[gd]v|s1longer|eres2net|chinese-|gpt_epochs|\bgsv\b", re.I)
+    r"|s1v3|s2[gd]v|s1longer|eres2net|chinese-|gpt_epochs|--gpt\b|v2Pro|v5-?(?:turbo|dev)|\bgsv\b", re.I)
 SCRIPTS = registry.SCRIPTS
 
 
@@ -51,11 +58,18 @@ class CleanOutput(unittest.TestCase):
 
 
 class HelpTests(CleanOutput):
-    def test_the_commands_of_the_first_run_do_not_name_the_engine_in_their_help(self) -> None:
-        for name in ("ready_check.py", "intake.py", "retrain_job.py", "gate_check.py"):
-            with self.subTest(name):
-                done = subprocess.run([sys.executable, str(SCRIPTS / name), "--help"], capture_output=True, text=True, encoding="utf-8")
+    def test_no_command_names_the_engine_in_its_help(self) -> None:
+        """scripts/ 에서 직접 실행할 수 있는 것을 모두 찾아서 본다. 새 명령도 저절로 들어온다."""
+        commands = [(path.name,) for path in sorted(SCRIPTS.glob("*.py"))
+                    if not path.name.startswith(("test_", "fakes")) and "__main__" in path.read_text(encoding="utf-8")]
+        self.assertGreaterEqual(len(commands), 13)
+        commands += [("promote.py", name) for name in ("register", "canary", "force", "approve", "promote", "rollback", "status")]
+        for command in commands:
+            with self.subTest(command):
+                done = subprocess.run([sys.executable, str(SCRIPTS / command[0]), *command[1:], "--help"],
+                                      capture_output=True, text=True, encoding="utf-8")
                 self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("usage", done.stdout)
                 self.assertClean(done.stdout + done.stderr)
 
     def test_a_wrong_argument(self) -> None:
@@ -127,8 +141,6 @@ class ReadyCheckOutputTests(MachineTest, CleanOutput):
         shutil.rmtree(self.project.models)
         shown = self.both("base_missing")
         command = re.search(r"python scripts/promote\.py (.+)$", shown, re.M)
-        import promote
-
         code, out = self.run_cli(promote, *command[1].split())
         self.assertEqual(code, 0, out)
         self.assertEqual(registry.load_state(self.project)["prod"], "base")
@@ -197,7 +209,6 @@ class RetrainOutputTests(ReadyTest, CleanOutput):
     def test_the_plan(self) -> None:
         out = self.run_clean(0, "--dry-run", "--checkpoint-every", "2")
         self.assertIn(self.snapshot.name, out)
-        self.assertNotIn("v2ProPlus", out)
 
     def test_a_finished_training_and_its_evaluation(self) -> None:
         self.assertIn("staging 으로 등록했다", self.run_clean(0, "--checkpoint-every", "2"))
@@ -269,6 +280,132 @@ sys.exit('RuntimeError: CUDA out of memory in GPT-SoVITS')""")
         _, out = self.run_cli(retrain_job, "--dry-run", "--verbose")
         self.assertIn("gpt-sovits", out)
         self.assertIn("s2_train.py", out)
+
+
+class OtherCommandTests(ReadyTest, CleanOutput):
+    """점검과 학습 말고도 사용자가 부르는 명령. 폴더 배치는 컨테이너와 같다."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.inside_the_engine_folder()
+        os.environ["TTS_GATEWAY_TOKEN"] = "0123456789abcdef"
+
+    def clean(self, module, expected: int, *args) -> str:
+        code, out = self.run_cli(module, *args)
+        self.assertEqual(code, expected, out)
+        self.assertClean(out)
+        return out
+
+    def profile(self, expected: int, *args: str) -> str:
+        """pretrained_models.py 는 --root 의 뜻이 달라 따로 부른다."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = pretrained_models.main(["--engine-root", str(self.project.sovits_root), "--config", str(self.tmp / "canary.json"), *args])
+        self.assertEqual(code, expected, out.getvalue())
+        return out.getvalue()
+
+    def test_registering_a_model(self) -> None:
+        for args, expected in {
+            ("again",): 2,
+            ("again", "--voice-weights", "x.pth"): 2,
+            ("again", "--style-weights", "no.ckpt", "--voice-weights", "no.pth"): 2,
+            ("again", "--model-profile", "nope"): 2,
+            ("again", "--model-profile", "fast", "--mode", "finetune"): 2,
+            ("again", "--model-profile", "fast", "--prod"): 1,
+            ("base", "--model-profile", "standard"): 1,
+            ("again", "--model-profile", "fast", "--dry-run"): 0,
+            ("again", "--model-profile", "fast"): 0,
+        }.items():
+            with self.subTest(args):
+                self.clean(promote, expected, "register", *args)
+        self.clean(promote, 0, "status")
+        self.clean(promote, 1, "canary", "again", "--weight", "10")
+        self.clean(promote, 2, "canary", "no-such", "--weight", "10")
+
+    def test_a_model_file_that_is_not_there(self) -> None:
+        folder = self.project.sovits_root / "GPT_SoVITS/pretrained_models"
+        (folder / "gsv-v5-pretrained/s2Gv5turbo.pth").unlink()
+        self.assertIn("fast", self.clean(promote, 2, "register", "again", "--model-profile", "fast"))
+        self.assertIn("s2Gv5turbo.pth", self.run_cli(promote, "register", "again", "--model-profile", "fast", "--verbose")[1])
+        shown = self.profile(1, "--check", "fast")
+        self.assertClean(shown)
+        self.assertIn("1개", shown)
+        self.assertIn("s2Gv5turbo.pth", self.profile(1, "--check", "fast", "--verbose"))
+        (folder / "s1v3.ckpt").unlink()
+        self.assertIn(build_training_backend("default").prepare_command(), self.clean(promote, 2, "register", "again", "--model-profile", "standard"))
+        self.assertClean(self.profile(1, "--check", "standard"))
+
+    def test_the_list_of_profiles(self) -> None:
+        shown = self.profile(0, "--list")
+        self.assertClean(shown)
+        self.assertEqual([line.split()[0] for line in shown.splitlines()], ["standard", "fast", "research"])
+        self.assertClean(self.profile(0, "--check", "standard"))
+        self.assertClean(self.profile(2, "--check", "nope"))
+
+    def test_the_old_names_still_work_and_are_recorded_the_same(self) -> None:
+        for new, old in (("standard", "v2ProPlus"), ("fast", "v5-turbo"), ("research", "v5-dev")):
+            with self.subTest(old):
+                self.assertEqual(pretrained_models.resolve_profile_id(new), old)
+                self.assertEqual(pretrained_models.resolve_profile_id(old), old)
+                self.clean(promote, 0, "register", f"by-{new}", "--model-profile", new)
+                self.clean(promote, 0, "register", f"by-old-{new}", "--model-profile", old)
+                config = [registry.load_manifest(self.project, name)["config"] for name in (f"by-{new}", f"by-old-{new}")]
+                self.assertEqual(config[0], config[1])
+                self.assertEqual(config[0]["model_profile"], old)
+        make_snapshot(self.project, 12)
+        self.assertEqual(self.clean(retrain_job, 0, "--dry-run", "--model-profile", "v2ProPlus"),
+                         self.clean(retrain_job, 0, "--dry-run", "--model-profile", "standard"))
+        gpt, sovits = self.weights("mine", 130)
+        self.clean(promote, 0, "register", "by-old-flags", "--gpt", gpt, "--sovits", sovits)
+        self.clean(promote, 0, "register", "by-new-flags", "--style-weights", gpt, "--voice-weights", sovits)
+        old, new = (registry.load_manifest(self.project, name) for name in ("by-old-flags", "by-new-flags"))
+        self.assertEqual((old["config"], old["weights_sha256"]), (new["config"], new["weights_sha256"]))
+
+    def test_the_evaluation_alone(self) -> None:
+        self.clean(gate_check, 2)
+        registry.register(self.project, "cand", *self.weights("cand", 105))
+        self.clean(gate_check, 0, "--dry-run")
+        self.clean(gate_check, 0, "cand")
+        root = self.project.sovits_root
+        write(root / "api_v2.py", f"raise SystemExit('ModuleNotFoundError: GPT_SoVITS.TTS_infer_pack in {root}/api_v2.py')")
+        registry.register(self.project, "cand2", *self.weights("cand2", 105))
+        self.assertIn("ModuleNotFoundError", self.clean(gate_check, 1, "cand2"))
+
+    def test_what_the_engine_answers_when_it_refuses(self) -> None:
+        gpt, sovits = self.weights("m", 100)
+        server = FakeEngine(weights={"gpt": gpt, "sovits": sovits}).start()
+        self.addCleanup(server.close)
+        with self.assertRaises(engine.EngineError) as caught:
+            engine.Engine(self.project, server.server_port)._call(f"/set_gpt_weights?weights_path={self.project.sovits_root}/no.ckpt", 5)
+        self.assertIn("No such file", str(caught.exception))
+        self.assertClean(str(caught.exception))
+
+    def test_the_servers(self) -> None:
+        self.clean(tts_gateway, 0, "--dry-run")
+        os.environ["TTS_GATEWAY_TOKEN"] = "short"
+        self.clean(tts_gateway, 2)
+        os.environ["TTS_GATEWAY_TOKEN"] = "0123456789abcdef"
+        shutil.rmtree(self.project.models)
+        self.clean(tts_gateway, 2, "--dry-run")
+        for value in ("default", "no-such-engine"):
+            with self.subTest(value):
+                done = subprocess.run([sys.executable, str(SCRIPTS / "serve_standalone.py"), "--dry-run"], capture_output=True,
+                                      text=True, encoding="utf-8", env={**os.environ, "TTS_BACKEND": value})
+                self.assertEqual(done.returncode, 2, done.stdout)
+                self.assertClean(done.stdout + done.stderr)
+
+    def test_a_setting_file_that_cannot_be_read(self) -> None:
+        broken = write(self.project.root / "broken.json", "{")
+        for module in (ready_check, retrain_job, intake, gate_check, tts_gateway):
+            with self.subTest(module.__name__):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = module.main(["--root", str(self.project.root), "--config", str(broken)])
+                self.assertEqual(code, 2)
+                self.assertClean(out.getvalue())
+
+    def test_the_drill_record(self) -> None:
+        self.assertClean((registry.ROOT / "docs" / "canary-drill.log").read_text(encoding="utf-8"))  # test_drill 이 실제 출력과 같은지 본다
 
 
 class SelectionTests(ReadyTest, CleanOutput):

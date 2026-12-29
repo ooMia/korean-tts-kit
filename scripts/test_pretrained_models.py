@@ -218,7 +218,7 @@ class ProfileCliTests(ReadyTest):
         # v5-turbo · v5-dev: Zero-Shot 전용 — 파인튜닝은 즉시 명확한 한국어 오류 + 종료 코드 2
         for profile in ("v5-turbo", "v5-dev"):
             with self.subTest(profile=profile):
-                code, out = self.run_cli(retrain_job, "--dry-run", "--model-profile", profile)
+                code, out = self.run_cli(retrain_job, "--dry-run", "--model-profile", profile, "--verbose")
                 self.assertEqual(code, 2, out)
                 self.assertIn("Zero-Shot 전용", out)
                 self.assertIn("파인튜닝을 지원하지 않는다", out)
@@ -260,7 +260,7 @@ class ProfileCliTests(ReadyTest):
 
     def test_missing_profile_weight_register_refuses_with_guidance(self) -> None:
         (self.project.sovits_root / "GPT_SoVITS/pretrained_models/gsv-v5-pretrained/s2Gv5dev.pth").unlink()
-        code, out = self.run_cli(promote, "register", "base-v5dev", "--model-profile", "v5-dev", "--mode", "zero-shot")
+        code, out = self.run_cli(promote, "register", "base-v5dev", "--model-profile", "v5-dev", "--mode", "zero-shot", "--verbose")
         self.assertEqual(code, 2, out)
         self.assertIn("s2Gv5dev.pth", out)
         self.assertIn(r"F:\FDE\GPT-SOVITS\GPT_SOVITS\PRETRAINED_MODELS\gsv-v5-pretrained", out)

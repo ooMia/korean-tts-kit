@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""GPT-SoVITS 앞에 두는 서버. 요청을 prod 와 카나리로 나누고, 카나리가 실패하면 prod 가 대신 답한다.
+"""합성 엔진 앞에 두는 서버. 요청을 prod 와 카나리로 나누고, 카나리가 실패하면 prod 가 대신 답한다.
 
-사용 예 (GPT-SoVITS 컨테이너 안에서 켠다. 컨테이너 밖에서 부르려면 --host 0.0.0.0):
+사용 예 (컨테이너 안에서 켠다. 컨테이너 밖에서 부르려면 --host 0.0.0.0):
   TTS_GATEWAY_TOKEN=16자이상의토큰 python scripts/tts_gateway.py --host 0.0.0.0
 
   POST /v1/audio/speech    OpenAI 형식. input, response_format(mp3 기본, wav), speed 만 쓰고 나머지는 무시한다
@@ -238,7 +238,7 @@ class Gateway:
         if not self.studio:  # 통합 화면에서는 참조 음성도 켠 뒤에 녹음한다
             reference(self.project)
         if not self.state()["prod"]:
-            raise InputError("서비스할 모델이 없다. 먼저 promote.py register <id> --gpt … --sovits … --prod 로 등록한다.")
+            raise InputError("서비스할 모델이 없다. 먼저 promote.py register base --model-profile standard --prod 로 등록한다.")
 
     def start(self, host: str) -> None:
         self.check()
