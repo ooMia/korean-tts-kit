@@ -697,6 +697,9 @@ class Handler(BaseHTTPRequestHandler):
         gateway, settings = self.gateway, self.gateway.settings
         if path not in ("/tts", "/v1/audio/speech", "/jobs"):
             raise Refused(404, "없는 주소다.")
+        # Legacy routes select model weights outside the reviewed engine catalog.
+        if controller_app.commercial_only():
+            raise Refused(403, "상업 모드에서는 승인된 엔진을 /v1/synthesize 로 지정한다.")
         if gateway.studio:
             try:
                 reference(gateway.project)

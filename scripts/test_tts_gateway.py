@@ -105,6 +105,13 @@ class GatewayTest(ReadyTest):
 
 
 class RequestTests(GatewayTest):
+    def test_commercial_mode_blocks_unreviewed_legacy_routes(self) -> None:
+        self.start()
+        with mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true"):
+            for path in ("/v1/audio/speech", "/tts", "/jobs"):
+                with self.subTest(path=path):
+                    self.assertEqual(self.ask("POST", path, {"input": "test", "text": "test"})[0], 403)
+
     def test_openai_style_request(self) -> None:
         self.start()
         status, headers, wav = self.speech("안녕하세요. 반갑습니다.")

@@ -388,6 +388,13 @@ class AccessTests(StudioTest):
 
 
 class ServeTests(ProjectTest):
+    def test_commercial_gateway_does_not_log_token(self):
+        with mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true", TTS_GATEWAY_TOKEN=TOKEN), \
+             mock.patch.object(sys, "stdout", io.StringIO()) as output, \
+             mock.patch.object(serve.tts_gateway, "serve"):
+            serve.start(self.project, mock.Mock())
+        self.assertNotIn(TOKEN, output.getvalue())
+
     def test_preparing_twice_changes_nothing(self) -> None:
         with mock.patch.object(sys, "stdout", io.StringIO()):
             serve.prepare(self.project)
@@ -418,6 +425,14 @@ class EngineEmbedTests(StudioTest):
 
     def synthesize(self, payload: object, **headers: str) -> tuple[int, dict, bytes]:
         return self.ask("POST", "/v1/synthesize", payload, **{"Host": "localhost", **headers})
+
+    def test_commercial_policy_in_embedded_controller(self):
+        with mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true"):
+            status, body = self.api("GET", "/api/engines")
+            self.assertEqual(status, 200)
+            for item in body["engines"]:
+                self.assertEqual(item["license"]["commercial_use"], "unknown")
+                self.assertEqual(self.synthesize({"text": "test", "engine": item["engine_id"]})[0], 403)
 
     def test_engines_catalog_has_mock_and_gpt_sovits_with_schema(self) -> None:
         status, body = self.api("GET", "/api/engines")

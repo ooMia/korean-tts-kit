@@ -13,6 +13,7 @@ services:
     ports:
       - "127.0.0.1:9880:9880" # 이 PC 에서만 연다
     environment:
+      TTS_COMMERCIAL_ONLY: ${TTS_COMMERCIAL_ONLY:-false}
       TTS_BACKEND: ${TTS_BACKEND:-mock} # mock | http-vendor
       TTS_CONTROLLER_TOKEN: ${TTS_CONTROLLER_TOKEN:-} # 비우면 컨테이너가 data/standalone/token 에 토큰을 만들어 쓰고 로그에 주소를 찍는다
       TTS_VENDOR_BASE_URL: ${TTS_VENDOR_BASE_URL:-}

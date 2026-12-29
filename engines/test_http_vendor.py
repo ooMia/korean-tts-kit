@@ -319,6 +319,12 @@ class HttpVendorEngineTests(unittest.TestCase):
         self.assertEqual(describe["engine_id"], "http-vendor")
         json.dumps(describe, ensure_ascii=False)
 
+    def test_vendor_cannot_grant_itself_commercial_rights(self):
+        self.vendor.capabilities["body"]["license"] = {"commercial_use": "allow"}
+        item = self.engine.describe()
+        self.assertNotIn("license", item["capabilities"])
+        self.assertEqual(item["license"]["commercial_use"], "unknown")
+
     def test_capabilities_fall_back_safely_when_endpoint_missing(self) -> None:
         self.vendor.capabilities = {"status": 404, "body": {"error": "no capabilities"}}
         engine = HttpVendorEngine(self.vendor.base_url, timeout_sec=1.0)
@@ -679,6 +685,15 @@ class StandaloneServerTests(unittest.TestCase):
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join(3)))
         port = server.server_address[1]
         return Client(port, token=token), port, root
+
+    def test_commercial_controller_does_not_log_bff_token(self):
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, TTS_COMMERCIAL_ONLY="true", TTS_CONTROLLER_TOKEN=SECRET_KEY), \
+             mock.patch.object(serve_standalone, "make_standalone_server") as factory, \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            factory.return_value.server_address = ("127.0.0.1", 9880)
+            self.assertEqual(serve_standalone.main(["--backend", "mock"]), 0)
+        self.assertNotIn(SECRET_KEY, output.getvalue())
 
     def test_load_or_create_token_persists_and_is_reused(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

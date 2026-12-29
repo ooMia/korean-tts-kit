@@ -5,7 +5,7 @@
 
 ```text
 [브라우저 · studio/engine-console.html]
-      │  GET  /api/engines   → capabilities + options_schema (동적 폼의 유일한 입력)
+      │  GET  /api/engines   → license + capabilities + options_schema (동적 폼의 유일한 입력)
       │  POST /v1/synthesize {text, style, engine, options}  → audio/wav
       ▼
 ┌────────────────────────────────────────────────────────────────────┐
@@ -59,10 +59,15 @@
 
 ### 1.1 HTTP 계약
 
+[아바타 연동 계약](avatar-integration-contract.md)은 BFF 인증, SBOM 검토와 제어 채널 분리를 설명한다.
+어댑터의 `TtsEngine.license`는 불변 `EngineLicense`이며 상업 이용 기본값은 unknown이다.
+`TTS_COMMERCIAL_ONLY=true`이면 컨트롤러는 엔진 선택 직후, 옵션 조회와 합성 전에 allow 여부를 확인한다.
+카탈로그는 승인 여부와 관계없이 메타를 반환한다.
+
 | 메서드·경로 | 인증 | 하는 일 |
 | --- | --- | --- |
 | `GET /healthz` | 없음 | 컨트롤러와 등록 엔진 상태. 서버가 살아 있으면 200, 엔진 하나라도 `ok=false` 이면 `status: "degraded"` |
-| `GET /api/engines` | Bearer(토큰이 있을 때만) | `{default_engine, engines: [{engine_id, capabilities, options_schema}]}` |
+| `GET /api/engines` | Bearer(토큰이 있을 때만) | `{default_engine, engines: [{engine_id, license, capabilities, options_schema}]}` |
 | `POST /v1/synthesize` | Bearer(토큰이 있을 때만) | `{"text","style","engine","options"}` → `200 audio/wav` |
 
 - 요청 본문의 허용 항목은 `text`, `style`, `engine`, `options` 뿐이다. `temperature` 같은 옵션을
@@ -73,6 +78,7 @@
 | --- | --- | --- |
 | 잘못된 JSON · 필수 항목 누락 · 모르는 옵션 · 범위 밖 옵션 · 인라인 감정 태그 · 모르는 style | 400 | `invalid_json` · `invalid_body` · `invalid_text` · `unknown_field` · `invalid_request` |
 | 토큰 불일치 | 401 | `unauthorized` (`WWW-Authenticate: Bearer`) |
+| 상업 모드에서 미승인 엔진 | 403 | `commercial_use_denied` |
 | 모르는 엔진 · 없는 경로 | 404 | `engine_not_found` · `not_found` |
 | 메서드 불일치 | 405 | `method_not_allowed` |
 | 본문이 512KB 초과 | 413 | `payload_too_large` |
@@ -118,7 +124,7 @@
   `Engine.speak` 도 이 함수를 쓴다(필드 이름은 `engines/gpt_sovits/adapter.py` 밖에 없다).
 - 단독 `controller/app.py`(기본 8000)는 테스트·개발용 CLI로 남는다. 같은 핵심 함수를 HTTP 로 감싼다.
 - 상태 코드 계약: `409 reference_missing`(참조 음성 없음) · `503 engine_paused`+`Retry-After`
-  (학습·평가로 쉼) · 그 밖엔 단독 컨트롤러와 같다(400/401/404/405/413/502).
+  (학습·평가로 쉼) · 그 밖엔 단독 컨트롤러와 같다(400/401/403/404/405/413/502).
 
 ## 2. 감정·스타일 제어 — 왜 `style` 중립 필드인가
 
@@ -189,9 +195,11 @@ data/eval/
 컨트롤러와 어댑터는 HTTP 경계만 보므로, `api_v2.py` (또는 compatible `/tts`)가 어디서 돌든
 `--gpt-sovits-url` 만 바꾸면 된다. 컨트롤러·UI 코드는 바뀌지 않는다.
 
-```text
-python3 -m controller.app --host 127.0.0.1 --port 8000 \
-    --gpt-sovits-url http://127.0.0.1:9880 --refs-dir data/refs
+Windows Native Nushell, cwd 저장소 루트. Python 3.10 이상, 빈 8000 포트, 9880에서 실행 중인
+호환 API와 양쪽에서 읽을 수 있는 data/refs가 필요하다. 시작 후 8000의 /healthz에서 엔진 상태를 확인한다.
+
+```nu
+python -m controller.app --host 127.0.0.1 --port 8000 --gpt-sovits-url http://127.0.0.1:9880 --refs-dir data/refs
 ```
 
 합성 제한 시간은 기본 60초다. `--gpt-sovits-timeout <초>` 나 환경 변수 `TTS_GPT_SOVITS_TIMEOUT_SEC` 로 바꾸며, 둘 다 있으면 CLI 옵션을 쓴다.
@@ -311,13 +319,13 @@ HTTP 응답과 오류를 코어가 어떻게 바꾸는지는 [표준 중립 계�
 
 ## 5. 테스트와 확인 범위
 
-Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상과 루프백 포트 권한이 필요하다. 종료 시 OK를 확인한다.
+Windows Native Nushell, cwd 저장소 루트, Python 3.10 이상과 루프백 포트 권한이 필요하다. 종료 시 OK를 확인한다.
 
 - 경계 테스트: [`engines/test_boundaries.py`](../engines/test_boundaries.py) — JSON Schema 검증기,
   `TtsEngine` 계약, `MockEngine` WAV, `GPT-SoVITS` 어댑터 payload 변환(가짜 HTTP 서버),
-  `controller/app.py` 통합(400/401/404/405/413/502), 인증·CORS·경로 순회, UI 정적 검사.
-  ```bash
-  python3 -m unittest discover -s engines -p 'test_*.py' -v
+  `controller/app.py` 통합(400/401/403/404/405/413/502), 인증·CORS·경로 순회, UI 정적 검사.
+  ```nu
+  python -m unittest discover -s engines -p 'test_*.py' -v
   ```
 - UI 스모크: `studio/engine-console.html` 을 로컬 컨트롤러에 붙여 Playwright headless Chromium 으로
   엔진 드롭다운을 바꿔 가며 옵션 폼이 통째로 다시 그려지는지 확인했다(스크린샷 `.scratch/pr6-engine-console.png`).

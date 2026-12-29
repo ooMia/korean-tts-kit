@@ -30,6 +30,7 @@ services:
     ports:
       - "127.0.0.1:9880:9880" # 이 PC 에서만 연다
     environment:
+      TTS_COMMERCIAL_ONLY: ${TTS_COMMERCIAL_ONLY:-false}
       TTS_GATEWAY_TOKEN: ${TTS_GATEWAY_TOKEN:-} # 비워 두면 만들어서 data/gateway/token 에 둔다
     volumes:
       - ./data:/workspace/GPT-SoVITS/voice/data
@@ -57,6 +58,7 @@ services:
     ports:
       - "127.0.0.1:9890:9890"
     environment:
+      TTS_COMMERCIAL_ONLY: ${TTS_COMMERCIAL_ONLY:-false}
       TTS_BACKEND: mock
     volumes:
       - ./worker-data/mock:/app/data
@@ -93,6 +95,7 @@ services:
     ports:
       - "127.0.0.1:9891:9891"
     environment:
+      TTS_COMMERCIAL_ONLY: ${TTS_COMMERCIAL_ONLY:-false}
       TTS_BACKEND: http-vendor
       TTS_VENDOR_BASE_URL: http://voxcpm2:8081
       TTS_VENDOR_TIMEOUT_SEC: ${TTS_VENDOR_TIMEOUT_SEC:-120}

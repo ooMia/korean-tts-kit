@@ -155,6 +155,65 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(mock["items"][0]["sha256"], http["items"][0]["sha256"])
         self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
 
+    def test_controller_metrics_cover_both_paths(self):
+        report = bench.benchmark(["mock", "http-vendor"], {"a": "test", "b": "two"}, self.digest)
+        self.assertEqual(report["budget_ms"], 500)
+        self.assertEqual(report["matched_wavs"], 2)
+        for result in report["backends"].values():
+            for row in result["items"]:
+                self.assertGreater(row["ttfb_ms"], 0)
+                self.assertGreaterEqual(row["first_pcm_ms"], row["ttfb_ms"])
+                self.assertGreater(row["cancel_ms"], 0)
+            for name in ("ttfb", "first_pcm", "cancel"):
+                samples = [item[name + "_ms"] for item in result["items"]]
+                self.assertEqual(result[name + "_p50_ms"], min(samples))
+                self.assertEqual(result[name + "_p95_ms"], max(samples))
+        table = bench.markdown(report)
+        for label in ("stub-only", "500 ms", "TTFB", "First PCM", "Cancel drain"):
+            self.assertIn(label, table)
+
+    def test_ttfb_is_observed_before_the_rest_of_the_wav(self):
+        expected = self.audio.read_bytes()
+        with patch.object(bench, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.getheader.return_value = "mock"
+            reads = []
+
+            def read(n=None):
+                reads.append(n)
+                return stream.read(n)
+
+            stream = bench.BytesIO(expected)
+            response.read.side_effect = read
+            with patch.object(bench, "perf_counter", side_effect=[0, .01, .02]) as clock:
+                self.assertEqual(bench.audio_start(("localhost", 0), b"{}", "mock", expected), (10, 20))
+            self.assertEqual(reads, [1, 43, 1, None])
+            self.assertEqual(clock.call_count, 3)
+            response.getheader.return_value = "different-engine"
+            with self.assertRaises(RuntimeError):
+                bench.audio_start(("localhost", 0), b"{}", "mock", expected)
+
+    def test_cancel_discards_an_already_finished_request(self):
+        completed = bench.Queue()
+        completed.put((200, 1.0, 1.1))
+        completed.put((200, 3.1, 3.25))
+        with patch.object(bench, "HTTPConnection") as connection, patch.object(
+            bench, "perf_counter", side_effect=[2.0, 3.0]
+        ):
+            self.assertEqual(bench.cancel_latency(("localhost", 0), b"{}", completed), 250)
+            self.assertEqual(connection.return_value.sock.shutdown.call_count, 2)
+
+    def test_budget_counts_per_metric(self):
+        with patch.object(bench, "audio_start", return_value=(500, 501)), patch.object(
+            bench, "cancel_latency", return_value=510
+        ):
+            result = bench.measure(MockEngine(), {"a": "test"}, self.digest, self.base / "x",
+                                   probe=(None, None))
+        self.assertEqual(result["ttfb_over_budget"], 0)
+        self.assertEqual(result["first_pcm_over_budget"], 1)
+        self.assertEqual(result["cancel_over_budget"], 1)
+
     def test_reject_real_backend(self):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/benchmark_backends.py"),
                                  "--bundle", str(self.bundle), "--backends", "gpt-sovits"], capture_output=True)
