@@ -244,7 +244,8 @@ def seal(project: Project, draft: Draft, held: list[dict]) -> Path:
     return folder
 
 
-def intake(project: Project, args: argparse.Namespace) -> None:
+def gather(project: Project) -> tuple[Draft, list[dict]]:
+    """수집함을 검사해 올릴 것을 모은다. 아무것도 쓰지 않는다. (만들 스냅샷, 수집함에 남길 것과 이유)"""
     draft = Draft(project)
     evaluated = {letters(s[key]) for s in load_sentences(DEFAULT_SENTENCES).values() for key in ("text", "reading") if s.get(key)}
     held = []
@@ -262,7 +263,11 @@ def intake(project: Project, args: argparse.Namespace) -> None:
             reason = refusal(row, wav, draft.settings["speaker"], evaluated) or draft.add(row, wav, digest)
             if reason:
                 held.append({"where": f"{manifest.parent.name}/{manifest.name}:{row['_line']}", "reason": reason})
+    return draft, held
 
+
+def intake(project: Project, args: argparse.Namespace) -> None:
+    draft, held = gather(project)
     for item in held:
         print(f"남김  {item['where']}  {item['reason']}")
     print(f"통과 {len(draft.sources)}개, 뺌 {draft.removed}개, 수집함에 남김 {len(held)}개")

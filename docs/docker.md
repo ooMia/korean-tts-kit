@@ -91,6 +91,26 @@ docker compose exec tts grep -rn v5turbo /workspace/GPT-SoVITS/config.py /worksp
   docker compose exec tts python scripts/promote.py --root /workspace/GPT-SoVITS/voice status
   ```
 
+<a id="ready-check"></a>
+### 학습하기 전에 한 번에 점검하기 (`ready_check.py`)
+
+[첫 실행 3줄](../README.md#first-run)의 첫 줄이다. 학습·합성을 시작하지 않고, 내려받거나 `data/`·`models/` 를 바꾸지 않으며, 클라우드를 부르지 않는다. 아래 순서로 보고 **처음 막힌 것 하나와 할 일 한 가지**만 출력한다.
+
+| 순서 | 보는 것 | 막히는 경우 |
+| --- | --- | --- |
+| 1 | GPU, CUDA, GPU 메모리 | GPU 가 없다 / 드라이버나 torch 가 맞지 않는다 / 메모리가 작거나 다른 프로그램이 쓴다 |
+| 2 | 디스크 | `data/`·`models/` 가 있는 드라이브의 여유가 10GB 미만(재 본 값이 아니라 여유 있게 잡은 값) |
+| 3 | GPT-SoVITS 코드, 사전 학습 모델, 파이썬 패키지, 기준 모델 | 파일이 없거나 받다가 끊겼다 / 패키지가 없다 / `base` 가 등록되지 않았다 |
+| 4 | 더미 음성 드라이런 | 녹음 품질 11항목 → `intake.py` → `retrain_job.py --dry-run` 가운데 하나가 실패한다 |
+| 5 | 넣은 음성 | 참조 음성, 평가 문장 30개, 학습 녹음 10개, 녹음 형식 가운데 하나가 모자란다 |
+
+- 음성을 파일로 넣을 때의 자리는 `data/eval/ref.wav`(3–10초)와 `ref.txt`, `data/eval/me/read_<번호>_take01.wav`(번호는 [평가 문장](../pipeline/scripts/eval_sentences_ko.tsv)), `data/inbox/<아무 이름>/`(WAV 와 `recordings.jsonl`)이다. 모두 16-bit PCM WAV 여야 한다.
+- 드라이런은 실행할 때마다 임시 폴더에 합성음을 만들어 쓰고 지운다. 사람 목소리가 아니며, GPT-SoVITS 자리에는 빈 파일을 놓는다. 진짜 코드와 모델은 3번에서 따로 본다.
+- 여기서 11항목은 녹음 품질 검사(`quality_gate_cli.py`)다. 이름이 비슷한 `gate_check.py` 는 학습이 끝난 모델을 GPU 로 비교하는 자동 평가라서, 학습 전에는 `retrain_job.py --dry-run` 이 그 준비물(기준 모델, 참조 음성, 평가 문장 녹음, 받아쓰기 도구)만 확인한다.
+- 재지 못한 것은 통과로 세지 않는다. 판단할 수 없으면 종료 코드 3 이고, 학습을 막지 않는 것은 `미확인`으로 적는다. 게이트웨이가 GPU 를 쓰는 동안의 빈 메모리가 그렇다.
+- 종료 코드는 0 됨, 1 막힘, 2 설정 문제, 3 판단할 수 없음이다. 나머지 항목까지 보려면 `--json`, GPU 가 없는 곳에서 드라이런만 보려면 `--rehearsal-only` 를 붙인다.
+- 드라이버가 없어 컨테이너가 켜지지 않으면 호스트에서 `python scripts/ready_check.py` 를 실행한다(Python 3.10 이상). 이때는 GPU 항목까지만 의미가 있다.
+
 ## 3. 다른 프로그램에서 부르기
 
 Linux/WSL bash, cwd 저장소 루트. 통합 서버가 실행 중이고 curl, 유효한 토큰, 쓰기 권한이 필요하다.
@@ -134,3 +154,16 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **Windows의 Docker Desktop.** `data/` 와 `models/` 를 공유 폴더로 쓸 때의 속도와 파일 권한.
 - **음질.** 사람 목소리로 들어 본 적이 없다.
 - **v5 코드 오버레이와 gsv-v5-pretrained 마운트, `resampy==0.4.3` 설치.** 2026-12-25에 Dockerfile·compose.yaml·문서만 고쳤다. 이 환경에는 Docker daemon 과 GPU 가 없어 이미지를 다시 빌드하거나 v5 가중치로 Zero-Shot 합성해 보지 않았다(그래서 진짜 이미지에서 `import resampy` 도 아직 확인하지 않았다).
+
+<a id="ready-check-scope"></a>
+### 학습 전 점검에서 실제로 확인한 것 (2026-12-29)
+
+GPU 가 없는 Linux(Python 3.13)에서 확인했다.
+
+| 항목 | 여기서 실제로 돌린 것 | GPU·Windows 에서 확인하지 않은 것 |
+| --- | --- | --- |
+| 더미 음성 → 학습 직전 | 합성 녹음 13개의 품질 11항목, 스냅샷, `retrain_job.py --dry-run` 을 진짜 명령으로 완주. 네트워크 연결·학습 실행·폴더 밖 쓰기 0건 | 사람 목소리로 넣은 녹음 |
+| GPU·CUDA·메모리 | 가짜 `nvidia-smi` 와 가짜 torch 의 답으로 판정과 순서만 시험 | 진짜 드라이버와 torch 의 답, RTX 4060 에서의 통과 |
+| 사전 학습 모델 | 없는 파일, 빈 파일, 잘린 파일, LFS 포인터를 구분 | 진짜 가중치 파일. 해시는 대조하지 않는다 |
+| 첫 실행 3줄 | `docker compose exec tts` 뒤의 파이썬 명령 3개를 가짜 GPT-SoVITS 로 끝까지 실행 | Docker Desktop, Nushell, PowerShell 에서 실행 |
+| 학습과 합성 | 하지 않는다 | 학습 시간, 메모리, 음질. [이슈 #8](https://github.com/ooMia/korean-tts-kit/issues/8)에 2026-12-24 학습 1회(15.6분, 최고 6,083MiB)가 기록돼 있고 지금 코드로는 다시 재지 않았다 |
