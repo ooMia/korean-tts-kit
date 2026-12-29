@@ -8,6 +8,7 @@ tts_gateway.py --studio 가 같은 포트에서 함께 연다. 혼자 실행하�
   GET  /api/prompts/<ref|eval|train>    읽을 문장과 이미 저장한 문장
   POST /api/recordings/<종류>/<번호>     WAV 본문을 저장한다. 같은 문장을 다시 보내면 새 녹음이 대신한다
   POST /api/train                       검사(intake.py)와 학습·자동 평가(retrain_job.py). 선택 JSON {model_profile, mode(\"zero-shot\"|\"finetune\")}
+                                        학습 옵션은 {options, parent_run_id, engine} 으로 더한다. 선언에 없거나 범위를 벗어나면 422
   POST /api/stop                        돌고 있는 작업을 멈춘다
   GET  /api/listening/<모델>            청취 평가 세트의 매니페스트와 소리 목록
   POST /api/models/<모델>/evaluate      자동 평가만 다시 한다(gate_check.py)
@@ -50,6 +51,9 @@ import registry
 import studio_guide
 from engines.base import EngineInputError
 from engines.gpt_sovits.adapter import pointer_file
+from engines.registry import build_training_backend
+from engines.training_base import TrainingBackend
+from engines.training_options import OptionsError
 from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
 from prepare_prompts import is_rejected_take, load_records, wav_info, write_atomic
 from quality_gate_cli import analyze_wav, compute_baseline
@@ -63,6 +67,8 @@ PAGES = {
     # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
     "/": ("studio/app.html", ()),
     "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "guide.js", "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js")),
+    # 작업 기록 요약과 실험 상세를 오가는 화면. 학습 옵션 폼은 GET /api/training/schema 로만 그린다.
+    "/lab/": ("studio/lab.html", ("session.js", "lab.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
     # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
@@ -73,7 +79,7 @@ SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
         "session.js", "ui-state.js", "guide.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
-        "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js",
+        "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js", "lab.js",
     )
 }
 REFERENCE = {
@@ -692,7 +698,7 @@ class Studio:
         return self.work.report()
 
     def train(self, body: bytes = b"") -> dict:
-        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode} 로 고른다."""
+        """학습 시작(또는 Zero-Shot 모델 등록). 본문이 있으면 {model_profile, mode, options, parent_run_id, engine} 로 고른다."""
         fields: dict = {}
         if body and body.strip():
             try:
@@ -702,7 +708,7 @@ class Studio:
             if not isinstance(loaded, dict):
                 raise Problem(422, "본문은 JSON 객체여야 한다.")
             fields = loaded
-        unknown = sorted(set(fields) - {"model_profile", "mode"})
+        unknown = sorted(set(fields) - {"model_profile", "mode", "options", "parent_run_id", "engine"})
         if unknown:
             raise Problem(422, "모르는 항목이다: " + ", ".join(unknown))
         configured = (self.project.config.get("engine") or {}).get("model_profile") if isinstance(self.project.config.get("engine"), dict) else None
@@ -714,6 +720,9 @@ class Studio:
         mode = fields.get("mode") or "finetune"
         if mode not in pretrained_models.MODES:
             raise Problem(422, f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
+        extra = self._training_options(fields) if mode == "finetune" else []
+        if mode == "zero-shot" and (given := sorted(set(fields) & {"options", "parent_run_id", "engine"})):
+            raise Problem(422, "학습하지 않는 모드에서는 쓸 수 없는 항목이다: " + ", ".join(given))
         if mode == "zero-shot":
             if not profile["supports_zero_shot"]:
                 raise Problem(422, f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
@@ -724,8 +733,34 @@ class Studio:
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
         return self._start(
             "train", self._command("intake.py"),
-            self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id),
+            self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id, *extra),
         )
+
+    def training_backend(self) -> TrainingBackend:
+        try:
+            return build_training_backend()
+        except ValueError as exc:
+            raise Problem(409, str(exc)) from exc
+
+    def _training_options(self, fields: dict) -> list[str]:
+        """학습 옵션을 지금 엔진의 선언으로 검사하고, retrain_job.py 에 넘길 인자로 바꾼다.
+
+        명령에 들어가는 것은 검사를 거친 숫자·참거짓·선택지와, 실제로 있는 실행의 이름뿐이다.
+        """
+        arguments: list[str] = []
+        if "engine" in fields and fields["engine"] != (now := self.training_backend().backend_id):
+            raise Problem(422, f"지금 학습에 쓰는 엔진은 {now} 이다. 화면을 새로 고친 뒤 다시 한다.")
+        if "options" in fields:
+            try:
+                values = self.training_backend().validate_options(self.project, fields["options"])
+            except OptionsError as exc:
+                raise Problem(422, str(exc), code="invalid_options", details=exc.errors) from exc
+            arguments += ["--options", json.dumps({name: values[name] for name in fields["options"]})]
+        if (parent := fields.get("parent_run_id")) is not None:
+            if not isinstance(parent, str) or not registry.run_exists(self.project, parent):
+                raise Problem(422, "parent_run_id 는 있는 실행의 이름이어야 한다.")
+            arguments += ["--parent-run", parent]
+        return arguments
 
     def _zero_shot(self, profile: dict) -> dict:
         """사전 학습 가중치를 그대로 Zero-Shot 모델로 등록한다(학습 없음)."""

@@ -36,6 +36,7 @@ import engine
 import gate_check
 import registry
 from engines.registry import build_training_backend
+from engines.training_options import OptionsError
 from engines.training_base import Problem, TrainingBackend, TrainingRequest, TrainingUnavailable
 from intake import BUNDLE, leaks, snapshots, verify_snapshot
 from registry import InputError, NotNow, Project, Rejected
@@ -90,13 +91,29 @@ def _tell(problems: list[Problem], backend: TrainingBackend) -> list[str]:
     return list(dict.fromkeys(problem.message for problem in problems))
 
 
+def _options(project: Project, text: str | None, backend: TrainingBackend) -> dict | None:
+    """--options 를 이 백엔드의 선언으로 검사한다. 화면이 이미 검사했어도 다시 한다."""
+    if text is None:
+        return None
+    try:
+        return backend.validate_options(project, json.loads(text))
+    except OptionsError as exc:
+        raise InputError("\n".join(exc.errors)) from exc
+    except ValueError as exc:
+        raise InputError(f"--options 를 JSON 으로 읽을 수 없다: {exc}") from exc
+
+
 def _retrain(project: Project, args: argparse.Namespace, backend: TrainingBackend) -> None:
     backend.check_profile(project, args.model_profile)
+    options = _options(project, args.options, backend)
+    if args.parent_run and not registry.run_exists(project, args.parent_run):
+        raise InputError(f"없는 실행이다: {args.parent_run}")
     snapshot = choose(project, args)
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile, args.style_checkpoint_every)
+    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile, args.style_checkpoint_every,
+                              options, args.parent_run)
     gate_problems = [] if args.no_gate else [Problem(message) for message in gate_check.missing(project)]
     if args.dry_run:
         plan = backend.dry_run(request)
@@ -153,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--style-checkpoint-every", type=_interval, metavar="N",
                         help="말투 학습의 간격만 따로 정한다. --checkpoint-every 보다 앞선다")
     parser.add_argument("--model-profile", metavar="PROFILE", help="사전 학습 모델 프로필. 대개는 고를 필요가 없다. 모르는 값을 주면 쓸 수 있는 것을 알려 준다")
+    parser.add_argument("--options", metavar="JSON", help="이번 학습에만 쓸 학습 옵션. 통합 화면이 쓴다. 범위를 벗어나거나 모르는 항목이면 종료 코드 2")
+    parser.add_argument("--parent-run", metavar="RUN", help="어느 실행의 조건에서 출발했는지 기록에 남긴다")
     parser.add_argument("--verbose", action="store_true", help="문제를 찾을 때 쓴다. 선택된 학습 어댑터와 내부 단계·파일 이름까지 보인다")
     return registry.run(retrain, parser.parse_args(argv))
 

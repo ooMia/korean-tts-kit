@@ -1148,6 +1148,33 @@ class WorkbenchStaticTests(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "Node.js 가 없어 CORE JS 실행 검증을 건너뜁니다")
+class LabStaticTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.html = (STUDIO / "lab.html").read_text(encoding="utf-8")
+        self.script = (STUDIO / "lab.js").read_text(encoding="utf-8")
+
+    def test_four_places_in_the_same_order_everywhere(self) -> None:
+        tabs = re.findall(r'role="tab" id="tab-(\w+)"[^>]*>([^<]+)<', self.html)
+        self.assertEqual(tabs, [("synth", "합성"), ("history", "작업 기록"), ("experiments", "실험"), ("release", "평가·배포")])
+
+    def test_every_id_the_script_uses_exists(self) -> None:
+        used = set(re.findall(r"\$\('([\w-]+)'\)", self.script)) | set(re.findall(r"fill\('(\w+)'", self.script))
+        self.assertLessEqual(used, set(re.findall(r'id="([\w-]+)"', self.html)))
+
+    def test_the_form_knows_no_engine_option(self) -> None:
+        for name in ("sovits_epochs", "gpt_epochs", "batch_size", "text_low_lr_rate", "checkpoint_every"):
+            self.assertNotIn(name, self.script + self.html)
+
+    def test_nothing_is_loaded_from_outside(self) -> None:
+        self.assertNotRegex(self.html, r'(?:src|href)="https?:|@import|url\(')
+        self.assertNotIn("innerHTML", self.script)
+
+    def test_script_syntax(self) -> None:
+        if shutil.which("node") is None:
+            self.skipTest("Node.js 가 없다")
+        subprocess.run(["node", "--check", str(STUDIO / "lab.js")], check=True)
+
+
 class StudioCoreNodeTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="studio-core-")

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작업 기록 · 한국어 TTS 키트</title>
+<style>
+  :root { color-scheme: light; --paper: #fff; --bg: #f5f7fa; --ink: #18263b; --muted: #506075; --line: #d7dfe7; --accent: #006459; --wash: #def5ee; --red: #a42338; --pink: #ffedf0; --blue: #4257c4; --sky: #e8ecff; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --paper: #192332; --bg: #101722; --ink: #eef4ff; --muted: #bdcbdc; --line: #39495d; --accent: #83ecd4; --wash: #123f3c; --red: #ffabb6; --pink: #502431; --blue: #b3bbff; --sky: #28315c; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+  h1 { font-size: 30px; letter-spacing: -.5px; margin: 0; }
+  h2 { font-size: 19px; margin: 0; }
+  h3 { font-size: 16px; margin: 20px 0 4px; }
+  p { margin: 4px 0; }
+  a { color: var(--accent); }
+  .muted, small { color: var(--muted); }
+  small { font-size: 13px; }
+  .good { color: var(--accent); } .bad { color: var(--red); }
+  button, input, textarea, select, a.button { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; min-height: 44px; max-width: 100%; }
+  button, a.button { font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; text-align: center; }
+  button:hover:not(:disabled), a.button:hover { border-color: var(--accent); }
+  button:disabled { color: var(--muted); background: var(--bg); cursor: not-allowed; }
+  .primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  [aria-invalid="true"] { border-color: var(--red); }
+  textarea, select { width: 100%; }
+  label { font-weight: 700; }
+
+  .top { position: fixed; inset: 0 0 auto; height: 64px; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 18px; padding: 0 28px; }
+  .top strong { font-size: 18px; margin-right: auto; }
+  .rail { position: fixed; inset: 64px auto 0 0; width: 208px; z-index: 3; background: var(--paper); border-right: 1px solid var(--line); padding: 28px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .rail button { border: 0; border-radius: 30px; text-align: left; padding: 11px 22px; color: var(--muted); }
+  .rail [aria-selected="true"] { background: var(--wash); color: var(--accent); }
+  main { margin-left: 208px; padding: 96px 44px 40px; }
+  main > section { max-width: 1120px; margin: 0 auto; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+  .spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .badge { background: var(--sky); color: var(--blue); font-size: 13px; font-weight: 700; border-radius: 20px; padding: 3px 11px; white-space: nowrap; }
+  .badge.good { background: var(--wash); color: var(--accent); }
+  .badge.bad { background: var(--pink); color: var(--red); }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(330px, 1fr); gap: 26px; align-items: start; }
+  .split:has(> aside[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .dataset { background: var(--wash); border: 0; color: var(--accent); }
+  .dataset small { color: var(--accent); font-weight: 700; }
+  .bar { height: 9px; border-radius: 6px; margin: 14px 0 8px; background: var(--blue); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-right: 3px solid var(--wash); }
+  .record { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 13px; padding: 14px 18px; margin-top: 10px; }
+  .record > span:first-child { flex: 1; min-width: 0; }
+  .record small { display: block; font-weight: 400; }
+  .record::after { content: "›"; font-size: 22px; color: var(--muted); }
+  .record[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .close { border: 0; font-size: 22px; width: 44px; padding: 0; }
+  #sheet { margin: 0; position: sticky; top: 88px; }
+  #sheet [data-cta] { width: 100%; margin-top: 20px; }
+
+  .alert { background: var(--pink); border-color: var(--red); }
+  .alert h2 { color: var(--red); }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
+  .facts dt { color: var(--muted); font-size: 13px; }
+  .facts dd { margin: 0; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { text-align: left; padding: 11px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  thead th { color: var(--muted); font-size: 13px; border: 0; }
+  td { font-variant-numeric: tabular-nums; }
+  td .badge { margin-left: 6px; }
+  .compare { position: sticky; bottom: 14px; z-index: 1; margin: 0; box-shadow: 0 6px 26px #08122826; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 4px 22px; align-items: center; }
+  .metrics { display: flex; gap: 8px 22px; flex-wrap: wrap; }
+  .metrics b { display: block; }
+
+  #drawer { position: fixed; inset: 64px 0 0 auto; width: 400px; z-index: 2; background: var(--paper); border-left: 1px solid var(--line); padding: 22px; overflow-y: auto; scroll-padding-bottom: 170px; }
+  body.drawer-open main { margin-right: 400px; padding-inline: 28px; }
+  body.drawer-open .compare { position: static; box-shadow: none; grid-template-columns: minmax(0, 1fr); }
+  body.drawer-open .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .presets { display: grid; gap: 8px; margin: 14px 0; }
+  .presets button { text-align: left; }
+  .presets small { display: block; font-weight: 400; }
+  .presets [aria-pressed="true"] { border-color: var(--accent); background: var(--wash); }
+  #advanced { width: 100%; display: flex; justify-content: space-between; }
+  #advanced::after { content: "＋"; }
+  #advanced[aria-expanded="true"]::after { content: "−"; }
+  .option { border-bottom: 1px solid var(--line); padding: 14px 0; }
+  .option .control { display: flex; gap: 8px; margin: 6px 0; }
+  .option .control > :first-child { flex: 1; min-width: 0; }
+  .option input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
+  #startRow { position: sticky; bottom: -22px; background: var(--paper); padding: 14px 22px 22px; margin: 0 -22px -22px; }
+  #start { width: 100%; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  audio { width: 100%; margin-top: 12px; }
+  dialog { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 24px; max-width: min(460px, calc(100vw - 32px)); }
+  dialog::backdrop { background: #08122899; }
+
+  @media (max-width: 1050px) {
+    .top { height: 56px; padding: 0 16px; gap: 12px; font-size: 13px; }
+    .top strong { font-size: 15px; }
+    .rail { inset: auto 0 0; width: auto; flex-direction: row; gap: 0; padding: 8px 6px; border: 0; border-top: 1px solid var(--line); }
+    .rail button { flex: 1; text-align: center; padding: 6px 0; font-size: 14px; }
+    main, body.drawer-open main { margin: 0; padding: 76px 16px 90px; }
+    h1 { font-size: 25px; }
+    .card { padding: 16px; }
+    .split { display: block; }
+    #sheet, #drawer { position: fixed; inset: auto 0 61px; top: auto; width: auto; max-height: 72dvh; overflow-y: auto; z-index: 2; border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 18px; box-shadow: 0 -10px 34px #08122840; }
+    #startRow { bottom: -18px; padding: 14px 18px 18px; margin: 0 -18px -18px; }
+    .facts, body.drawer-open .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .compare, body.drawer-open .compare { position: static; grid-template-columns: minmax(0, 1fr); box-shadow: none; }
+    table, tbody, tr, td, tbody th { display: block; }
+    thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    tr { border-top: 1px solid var(--line); padding: 10px 0; }
+    th, td { border: 0; padding: 2px 0; }
+    td { display: flex; justify-content: space-between; gap: 12px; }
+    td::before { content: attr(data-label); color: var(--muted); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    button, a.button { transition: background-color .15s, border-color .15s; }
+    #sheet, #drawer { animation: appear .18s ease-out; }
+    @keyframes appear { from { opacity: 0; transform: translateY(8px); } }
+  }
+</style>
+</head>
+<body>
+<header class="top"><strong>한국어 TTS</strong><a href="/">간편 모드</a><a href="/workbench/">워크벤치</a></header>
+<nav class="rail" role="tablist" aria-label="작업">
+  <button type="button" role="tab" id="tab-synth" aria-controls="synth">합성</button>
+  <button type="button" role="tab" id="tab-history" aria-controls="history">작업 기록</button>
+  <button type="button" role="tab" id="tab-experiments" aria-controls="experiments">실험</button>
+  <button type="button" role="tab" id="tab-release" aria-controls="release">평가·배포</button>
+</nav>
+<main>
+  <p id="notice" role="status"></p>
+  <form id="tokenForm" class="card" hidden>
+    <label for="tokenInput">토큰</label>
+    <p class="muted">컨테이너의 출력에 나온 주소로 열거나, 토큰을 붙여 넣으세요.</p>
+    <input id="tokenInput" type="password" autocomplete="off"> <button>확인</button>
+  </form>
+
+  <section id="synth" role="tabpanel" aria-labelledby="tab-synth" hidden>
+    <div class="head"><h1>합성</h1></div>
+    <form id="synthForm" class="card">
+      <label for="text">읽을 글</label>
+      <textarea id="text" rows="4" maxlength="300" required></textarea>
+      <div class="actions"><button id="speak" data-cta="1">합성해서 듣기</button><a class="button" href="/workbench/?tab=engine">엔진과 말하기 옵션 바꾸기</a></div>
+      <p id="synthStatus" class="muted" role="status"></p>
+      <audio id="player" controls hidden></audio>
+    </form>
+  </section>
+
+  <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+    <div class="head"><div><h1>작업 기록</h1><p class="muted">기록을 고르면 결과와 다음 할 일이 나옵니다.</p></div>
+      <button type="button" id="prepare" data-cta="1">새 학습 준비</button></div>
+    <div class="split">
+      <div>
+        <article class="card dataset" id="dataset"></article>
+        <h2>학습 내역</h2>
+        <div id="records"></div>
+      </div>
+      <aside id="sheet" class="card" aria-labelledby="sheetTitle" hidden>
+        <div class="spread"><small>작업 상세</small><button type="button" class="close" id="closeSheet" aria-label="상세 닫기">×</button></div>
+        <div id="sheetBody"></div>
+        <button type="button" id="next" data-cta="2"></button>
+      </aside>
+    </div>
+  </section>
+
+  <section id="experiments" role="tabpanel" aria-labelledby="tab-experiments" hidden>
+    <div class="head"><h1>실험</h1><button type="button" id="openDrawer" data-cta="1" aria-controls="drawer" aria-expanded="false">다음 실행 조건 정하기</button></div>
+    <div id="experiment">
+      <article id="failure" class="card alert" hidden></article>
+      <article class="card">
+        <div class="spread"><h2>학습 조건</h2><label>실행 <select id="runSelect"></select></label></div>
+        <dl class="facts" id="facts" style="margin-top:16px"></dl>
+        <table><thead><tr><th scope="col">항목</th><th scope="col">이 실행</th><th scope="col" id="baselineHead">비교 기준</th><th scope="col">기본값</th><th scope="col">허용 범위</th></tr></thead><tbody id="params"></tbody></table>
+      </article>
+      <section class="card compare" aria-label="회귀 비교">
+        <label>회귀 비교 기준<select id="baseline"></select></label>
+        <div id="regression" role="status"></div>
+      </section>
+    </div>
+    <p id="noRuns" class="card muted" hidden>아직 학습한 기록이 없습니다. 조건을 정해 첫 학습을 시작할 수 있습니다.</p>
+    <aside id="drawer" aria-labelledby="drawerTitle" hidden>
+      <div class="spread"><h2 id="drawerTitle">다음 실행 조건</h2><button type="button" class="close" id="closeDrawer" aria-label="조건 닫기">×</button></div>
+      <p class="muted" id="origin"></p>
+      <div class="presets" id="presets" role="group" aria-label="프리셋"></div>
+      <button type="button" id="advanced" aria-controls="fields" aria-expanded="false">고급 파라미터 조정</button>
+      <form id="fields" hidden novalidate></form>
+      <div id="startRow">
+        <p id="diff" role="status"></p>
+        <button type="button" id="start" data-cta="2" aria-describedby="startReason">이 조건으로 학습 시작</button>
+        <p id="startReason" class="muted" role="status"></p>
+      </div>
+    </aside>
+  </section>
+
+  <section id="release" role="tabpanel" aria-labelledby="tab-release" hidden>
+    <div class="head"><h1>평가·배포</h1></div>
+    <article class="card">
+      <label>대상 모델<select id="target"></select></label>
+      <div id="verdict" style="margin-top:16px"></div>
+      <div class="actions"><button type="button" id="deploy" data-cta="1" aria-describedby="deployReason">운영 모델로 배포</button>
+        <a class="button" id="listen" data-cta="2" hidden>듣고 승인하기</a><button type="button" id="evaluate">자동 평가 다시</button><button type="button" id="rollback"></button></div>
+      <p id="deployReason" role="status"></p>
+    </article>
+  </section>
+</main>
+<dialog id="confirm" aria-labelledby="confirmTitle"><form method="dialog"><h2 id="confirmTitle">바꾸기 전에 확인하세요</h2><p id="confirmText"></p><div class="actions"><button autofocus>취소</button><button value="ok" data-cta="3">바꾸기</button></div></form></dialog>
+</body>
+</html>
