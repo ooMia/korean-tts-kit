@@ -3,7 +3,7 @@
 
   python scripts/drill.py > docs/canary-drill.log
 
-명령, 게이트웨이, 잠금, 레지스트리는 실제 코드를 따로 켠 프로세스로 돌린다. GPT-SoVITS 와 받아쓰기(Whisper)만
+명령, 게이트웨이, 잠금, 레지스트리는 실제 코드를 따로 켠 프로세스로 돌린다. 합성 엔진과 받아쓰기(Whisper)만
 가짜(fakes.py)다. 그래서 순서와 안전장치는 확인할 수 있지만 음질, 속도, GPU 메모리는 알 수 없다. 임시 폴더에서
 돌고 실제 data/ 와 models/ 는 건드리지 않는다. 컨테이너(Linux) 안에서 실행한다.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 import edge
 import registry
 from engine import _listening
-from fakes import BASE, SCRIPTS, make_sovits_root, voice_of, write
+from fakes import SCRIPTS, make_sovits_root, voice_of, write
 from fixtures import listening, make_project, make_voice
 from generate_bad_examples import synth_voice, write_mono16_wav
 from prepare_prompts import ensure_utf8_stdio
@@ -37,7 +37,7 @@ VOICES = {"base": 100, "mumbler": 110, "fading": 120}  # 학습한 모델은 201
 INTRO = """실패와 롤백 훈련 기록
 
 다시 만들기: python scripts/drill.py > docs/canary-drill.log
-명령, 게이트웨이, 잠금, 레지스트리는 실제 코드이고 GPT-SoVITS 와 받아쓰기(Whisper)는 가짜다. 음질, 속도, GPU
+명령, 게이트웨이, 잠금, 레지스트리는 실제 코드이고 합성 엔진과 받아쓰기(Whisper)는 가짜다. 음질, 속도, GPU
 메모리는 이 기록으로 알 수 없다. 모든 명령에 붙인 시험용 --root 와 --config 는 뺐다."""
 
 
@@ -64,7 +64,7 @@ class Drill:
     # --- 기록하고 확인하기 ---
 
     def say(self, text: str) -> None:
-        for name, folder in (("korean-tts-kit", self.project.root), ("GPT-SoVITS", self.project.sovits_root)):
+        for name, folder in (("korean-tts-kit", self.project.root), ("engine", self.project.sovits_root)):
             text = text.replace(str(folder), name)
         print(text, flush=True)
 
@@ -158,7 +158,7 @@ class Drill:
         """가짜 가중치로 모델을 등록할 때 쓰는 인자."""
         text = json.dumps({"voice": VOICES[name], **behaviour})
         gpt, sovits = (write(self.folder / "GPT-SoVITS" / f"{name}.{kind}", text) for kind in ("ckpt", "pth"))
-        return [name, "--gpt", str(gpt), "--sovits", str(sovits)]
+        return [name, "--style-weights", str(gpt), "--voice-weights", str(sovits)]
 
 
 # --- 장면 ----------------------------------------------------------------------------------
@@ -166,8 +166,7 @@ class Drill:
 
 def first_model(drill: Drill) -> subprocess.Popen:
     drill.step("사전학습 모델을 prod 로 등록하고 게이트웨이를 켠다")
-    gpt, sovits = (drill.project.sovits_root / path for path in BASE)
-    drill.run("promote.py", "register", "base", "--gpt", gpt, "--sovits", sovits, "--prod")
+    drill.run("promote.py", "register", "base", "--model-profile", "standard", "--prod")
     gateway = drill.open_gateway()
     drill.expect("요청 3개에 답한 모델", drill.answers(3), ["base"] * 3)
     return gateway

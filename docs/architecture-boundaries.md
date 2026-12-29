@@ -215,6 +215,44 @@ python3 -m controller.app --host 127.0.0.1 --port 8000 \
 `scripts/export_voices_cli.py`는 studio_api의 저장 형식만 읽는다. 서버 상태나
 build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 않으며 품질 판정을 다시 계산하지 않는다.
 
+<a id="training-backend"></a>
+## 학습과 점검의 경계
+
+추론과 같은 방식으로 학습도 계약 뒤에 둔다. `scripts/ready_check.py` 와 `scripts/retrain_job.py` 는 고른 백엔드의
+계약만 부르고, 어떤 엔진인지 모른다.
+
+| 파일 | 하는 일 |
+| --- | --- |
+| [`engines/training_base.py`](../engines/training_base.py) | 계약 `TrainingBackend` 와 결과 형식(`Check`, `Problem`, `TrainingPlan`), 시험용·외부 서비스용 백엔드 |
+| [`engines/gpt_sovits/training.py`](../engines/gpt_sovits/training.py) | 내부 기본 어댑터. 학습 순서, 폴더 구조, 가중치 파일, 설치 점검 |
+| [`engines/registry.py`](../engines/registry.py) | `build_training_backend()` 가 `TTS_BACKEND` 로 하나를 고르고 그 어댑터만 불러온다 |
+
+| 계약 | 뜻 |
+| --- | --- |
+| `check_env(project)` | 이 자리에서 학습할 수 있는지 고치는 순서대로 본다. 바꾸거나 내려받지 않는다 |
+| `problems(request)` | 시작하기 전에 갖춰야 하는데 없는 것 |
+| `dry_run(request)` | 실행하지 않고 순서만 돌려준다 |
+| `prepare_command()` | 코드, 모델, 의존성을 준비하는 명령 한 줄 |
+| `train(request)` | 학습하고 시험 합성까지 되면 staging 으로 등록한다 |
+
+| `TTS_BACKEND` | 학습과 점검 |
+| --- | --- |
+| 비움, `default`, `all` | 내부 기본 어댑터 |
+| `mock` | GPU 와 모델 없이 흐름만 본다. 점검은 '준비됐다'고 하지 않고, 학습은 거절한다 |
+| `http-vendor` | 외부 서비스라 이 PC 에서 학습할 수 없다고 알린다 |
+
+- **사용자에게 보이는 글에는 엔진 이름과 내부 경로가 없다.** 없는 것이 있으면 준비 명령을 알려 준다. 내부 파일과 어댑터
+  이름은 `--verbose` 에서만 `[내부]` 로 시작하는 줄이나 JSON 의 `internal`·`adapter` 에 나온다.
+- 학습기가 스스로 찍은 오류에서는 이름과 경로만 빼고 원인은 남긴다. 원문은 `data/runs/<model_id>/job.log` 에 있다.
+- `--model-profile` 은 `standard`·`fast`·`research` 로 안내한다. 예전 값(`v2ProPlus`·`v5-turbo`·`v5-dev`)도 계속 받고,
+  저장되는 기록과 API 에는 예전 값이 그대로 남는다. 웹 화면은 아직 예전 값을 보여 준다.
+- 새 학습 엔진은 `engines/<이름>/training.py` 에 계약을 구현하고 `build_training_backend()` 에 등록한다. 두 명령은 고치지 않는다.
+- 자동 평가(`gate_check.py`)와 서빙은 아직 내부 기본 엔진의 가중치 형식(파일 두 개)을 쓴다. 다른 엔진으로 바꾸려면 모델
+  등록 형식부터 넓혀야 한다.
+
+[`scripts/test_training_boundary.py`](../scripts/test_training_boundary.py) 가 도움말, 성공, 실패의 출력을 실제로 모아
+엔진 이름이 나오면 실패한다.
+
 ## 5. 테스트와 확인 범위
 
 Linux/WSL bash, cwd 저장소 루트, Python 3.10 이상과 루프백 포트 권한이 필요하다. 종료 시 OK를 확인한다.

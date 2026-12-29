@@ -42,6 +42,7 @@ sys.path.append(str(ROOT))
 for folder in ("pipeline", "recorder", "eval-ui"):
     sys.path.append(str(ROOT / folder / "scripts"))
 
+from engines.training_base import hide_places  # noqa: E402
 from prepare_prompts import ensure_utf8_stdio, write_atomic  # noqa: E402
 
 SCHEMA = json.loads((ROOT / "models" / "manifest.schema.json").read_text(encoding="utf-8"))
@@ -107,9 +108,18 @@ class Project:
 # --- 명령줄 --------------------------------------------------------------------------------
 
 
+ENV_KIT_ROOT = "TTS_KIT_ROOT"
+ROOT_HELP = f"data/ 와 models/ 가 있는 폴더 (기본: 환경 변수 {ENV_KIT_ROOT}, 없으면 이 리포)"
+
+
+def default_root() -> Path:
+    """--root 를 주지 않았을 때의 폴더. 이미지가 환경 변수로 정해 두어 컨테이너 안에서는 경로를 적지 않아도 된다."""
+    return Path(os.environ.get(ENV_KIT_ROOT, "").strip() or ROOT)
+
+
 def make_parser(doc: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--root", type=Path, default=ROOT, help="data/ 와 models/ 가 있는 폴더 (기본: 이 리포)")
+    parser.add_argument("--root", type=Path, default=default_root(), help=ROOT_HELP)
     parser.add_argument("--config", type=Path, default=SCRIPTS / "canary.json", help="설정 파일 (기본: scripts/canary.json)")
     parser.add_argument("--dry-run", action="store_true", help="검사만 하고 아무것도 바꾸지 않는다")
     return parser
@@ -122,10 +132,13 @@ def run(command: Callable[[Project, argparse.Namespace], None], args: argparse.N
         number = getattr(signal, name, None)
         if number and signal.getsignal(number) != signal.SIG_IGN:  # nohup 으로 켰으면 그대로 둔다
             signal.signal(number, lambda *_: sys.exit(143))
+    project = None
     try:
-        command(Project(args.root, args.config), args)
-    except Stop as exc:
-        print(exc, file=sys.stderr)
+        project = Project(args.root, args.config)
+        command(project, args)
+    except Stop as exc:  # 이 PC 의 폴더 위치는 빼고, data/… 처럼 쓰는 사람이 아는 자리만 남긴다
+        shown = str(exc) if getattr(args, "verbose", False) else hide_places(str(exc), Path(args.root).resolve(), project and project.sovits_root)
+        print(shown, file=sys.stderr)
         return exc.code
     return 0
 

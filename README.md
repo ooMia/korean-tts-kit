@@ -79,12 +79,12 @@ docker compose logs tts
 위의 `docker compose up --build -d` 로 켠 뒤, 저장소 루트의 Nushell 이나 PowerShell 에서 차례로 실행한다. 음성은 화면에서 녹음하거나 [정해진 자리](docs/docker.md#ready-check)에 넣는다.
 
 ```nu
-docker compose exec tts python scripts/ready_check.py --root /workspace/GPT-SoVITS/voice
-docker compose exec tts python scripts/intake.py --root /workspace/GPT-SoVITS/voice
-docker compose exec tts python scripts/retrain_job.py --root /workspace/GPT-SoVITS/voice --pause-gateway
+docker compose exec tts python scripts/ready_check.py
+docker compose exec tts python scripts/intake.py
+docker compose exec tts python scripts/retrain_job.py --pause-gateway
 ```
 
-첫 줄이 `준비됐다`로 끝나면 다음 줄로 간다. 막히면 먼저 할 일 한 가지만 나온다. 고치고 첫 줄을 다시 실행한다. 둘째·셋째 줄은 화면의 **학습 시작**과 같다. 음성을 넣기 전에도 첫 줄로 GPU·디스크·모델을 미리 볼 수 있다. 무엇을 실제로 확인했는지는 [확인 범위 표](docs/docker.md#ready-check-scope)에 있다.
+첫 줄이 `준비됐다`로 끝나면 다음 줄로 간다. 막히면 먼저 할 일 한 가지만 나온다(내부 파일까지 보려면 `--verbose`). 고치고 첫 줄을 다시 실행한다. 둘째·셋째 줄은 화면의 **학습 시작**과 같다. 음성을 넣기 전에도 첫 줄로 GPU·디스크·모델을 미리 볼 수 있다. 무엇을 실제로 확인했는지는 [확인 범위 표](docs/docker.md#ready-check-scope)에 있다.
 
 ## 다음 할 일
 

@@ -62,7 +62,7 @@ class PassingTests(GateTest):
         self.assertEqual([s["id"] for s in manifest["systems"]], ["me", "base", "cand"])
         self.assertEqual((manifest["summary"]["complete_sentences"], manifest["missing"]), (30, {}))
         self.assertEqual(sorted(p.name for p in self.folder().iterdir()), ["base", "cand", "eval_manifest.json", "gate.json", "me"])
-        self.assertIn(str(self.folder()), out)
+        self.assertIn(self.folder().relative_to(self.project.root).as_posix(), out)
 
     def test_the_newest_staging_model_is_the_default(self) -> None:
         self.register("older")

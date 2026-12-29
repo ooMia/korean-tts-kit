@@ -110,7 +110,7 @@ def refusal(row: dict, wav: Path | None, speaker: str, evaluated: set[str]) -> s
     if not letters(text):
         return "대본이 비어 있다"
     if "|" in text:
-        return "대본에 GPT-SoVITS 목록의 구분자 '|' 가 있다"
+        return "대본에 쓸 수 없는 글자 '|' 가 있다"
     if letters(text) in evaluated:
         return "평가에 쓰는 문장이다. 학습하면 평가할 수 없다"
     try:

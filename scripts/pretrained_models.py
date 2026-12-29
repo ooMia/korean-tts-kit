@@ -28,8 +28,15 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
 from pathlib import Path
 from typing import Any
+
+_REPO = str(Path(__file__).resolve().parent.parent)
+if _REPO not in sys.path:  # 혼자 실행할 때도 engines/ 를 찾는다
+    sys.path.append(_REPO)
+
+from engines.training_base import PREPARE_COMMAND  # noqa: E402
 
 ENV_ROOT = "PRETRAINED_MODELS_ROOT"
 DEFAULT_RELATIVE_ROOT = ("GPT_SoVITS", "pretrained_models")
@@ -118,7 +125,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
     },
 }
 PROFILES = _PROFILES  # 읽기 전용으로 본다
-_ALIASES = {"v5turbo": "v5-turbo", "v5dev": "v5-dev"}
+# 사용자에게 보이는 이름과 설명. 기록(manifest, job.json)과 API 에는 앞의 id 를 그대로 쓴다. 입력은 둘 다 받는다.
+_PUBLIC = {
+    "v2ProPlus": ("standard", "기본. 내 목소리로 학습할 수 있다"),
+    "v5-turbo": ("fast", "학습 없이 빠르게 합성한다"),
+    "v5-dev": ("research", "학습 없이 합성한다. 느려서 비교와 연구에 쓴다"),
+}
+_ALIASES = {"v5turbo": "v5-turbo", "v5dev": "v5-dev", **{name: profile_id for profile_id, (name, _) in _PUBLIC.items()}}
 
 
 class ProfileError(ValueError):
@@ -131,6 +144,22 @@ def default_profile_id() -> str:
 
 def profile_ids() -> tuple[str, ...]:
     return tuple(_PROFILES)
+
+
+def public_name(profile_id: str) -> str:
+    """화면과 도움말에 쓰는 이름."""
+    return _PUBLIC[profile_id][0]
+
+
+def public_names() -> tuple[str, ...]:
+    return tuple(name for name, _ in _PUBLIC.values())
+
+
+def prepare_hint(profile_id: str) -> str:
+    """이 프로필의 파일이 없을 때의 한 가지 조치. 기본 프로필만 이미지에 들어 있다."""
+    if profile_id == DEFAULT_PROFILE_ID:
+        return f"이 단계에 필요한 준비 명령: {PREPARE_COMMAND}"
+    return "이 모델은 이미지에 들어 있지 않아 파일을 따로 넣어야 한다. 넣을 자리는 docs/docker.md 에 있다"
 
 
 def resolve_profile_id(value: str | None = None) -> str:
@@ -146,7 +175,7 @@ def resolve_profile_id(value: str | None = None) -> str:
             return profile_id
     if lowered in _ALIASES:
         return _ALIASES[lowered]
-    raise ProfileError(f"알 수 없는 모델 프로필이다: {value}. 쓸 수 있는 것: {', '.join(_PROFILES)}")
+    raise ProfileError(f"알 수 없는 모델 프로필이다: {value}. 쓸 수 있는 것: {', '.join(public_names())}")
 
 
 def profile(profile_id: str | None = None) -> dict[str, Any]:
@@ -392,24 +421,27 @@ def command_plan(profile_id: str | None, mode: str, *, project: Any = None, root
 
 
 def main(argv: list[str] | None = None) -> int:
-    """GPU 없이 프로필과 로컬 가중치 존재를 확인한다.
+    """GPU 없이 사전 학습 모델의 종류와, 필요한 파일이 있는지 본다.
 
-    예: python scripts/pretrained_models.py --check v5-turbo
-        python scripts/pretrained_models.py --list
+    예: python scripts/pretrained_models.py --list
+        python scripts/pretrained_models.py --check fast
     """
     import argparse
     import json
 
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "사전 학습 모델 프로필")
-    parser.add_argument("--check", metavar="PROFILE", help=f"이 프로필의 로컬 가중치를 진단한다: {', '.join(_PROFILES)}")
-    parser.add_argument("--list", action="store_true", help="프로필 목록")
+    parser = argparse.ArgumentParser(description=main.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", metavar="PROFILE", help=f"이 모델의 파일이 모두 있는지 본다: {', '.join(public_names())}")
+    parser.add_argument("--list", action="store_true", help="고를 수 있는 모델과 설명")
     parser.add_argument("--config", type=Path, help="canary.json (기본: 이 리포 scripts/canary.json)")
-    parser.add_argument("--sovits-root", type=Path, help="GPT-SoVITS 폴더 (기본: canary.json 의 gpt_sovits_root)")
-    parser.add_argument("--root", type=Path, help=f"사전 학습 모델 폴더 직접 지정 ({ENV_ROOT} 보다 우선)")
+    parser.add_argument("--engine-root", dest="sovits_root", metavar="DIR", type=Path, help="합성 엔진이 설치된 폴더 (기본: 설정 파일을 따른다)")
+    parser.add_argument("--sovits-root", type=Path, help=argparse.SUPPRESS)  # 옛 이름
+    parser.add_argument("--root", type=Path, help="사전 학습 모델 폴더를 직접 지정한다")
+    parser.add_argument("--verbose", action="store_true", help="내부 이름, 파일마다의 경로와 확인 명령까지 JSON 으로 본다")
     args = parser.parse_args(argv)
     if args.list or not args.check:
         for item in _PROFILES.values():
-            print(f"{item['id']}\t{item['version']}\t{item['architecture']}\t{item['finetune_maturity']}\t{item['label']}")
+            name, description = _PUBLIC[item["id"]]
+            print("\t".join([name, description, *([item["id"], item["version"], item["architecture"], item["finetune_maturity"]] if args.verbose else [])]))
         return 0
     config_path = args.config or Path(__file__).resolve().parent / "canary.json"
     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -421,7 +453,12 @@ def main(argv: list[str] | None = None) -> int:
     except ProfileError as exc:
         print(str(exc))
         return 2
-    print(json.dumps(inspected, ensure_ascii=False, indent=2))
+    if args.verbose:
+        print(json.dumps(inspected, ensure_ascii=False, indent=2))
+    elif inspected["ok"]:
+        print(f"{public_name(inspected['id'])}: 필요한 파일이 모두 있다")
+    else:
+        print(f"{public_name(inspected['id'])}: 필요한 파일 {len(inspected['missing'])}개가 없다. {prepare_hint(inspected['id'])}")
     return 0 if inspected["ok"] else 1
 
 

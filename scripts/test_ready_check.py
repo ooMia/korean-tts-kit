@@ -20,8 +20,8 @@ from unittest import mock
 import gpu_probes
 import ready_check
 import registry
-import retrain_job
 import studio_api
+from engines.gpt_sovits import training
 from eval_tts import DEFAULT_SENTENCES, letters, load_sentences
 from fakes import write
 from fixtures import ProjectTest
@@ -116,8 +116,8 @@ class MachineTest(ProjectTest):
         done = gpu_probes.Check("rehearsal", "더미 음성 드라이런", "pass", "됨")
         self._patch("rehearsal", mock.patch.object(ready_check, "rehearse", return_value=(done, {})))
 
-    def report(self) -> tuple[int, dict]:
-        code, out = self.run_cli(ready_check, "--json")
+    def report(self, *args: str) -> tuple[int, dict]:
+        code, out = self.run_cli(ready_check, "--json", *args)
         return code, json.loads(out)
 
     # --- 사용자가 넣은 데이터 ---
@@ -198,7 +198,7 @@ class ModelFileTests(MachineTest):
         self.skip_rehearsal()
 
     def models_check(self) -> dict:
-        return next(check for check in self.report()[1]["checks"] if check["id"] == "models")
+        return next(check for check in self.report("--verbose")[1]["checks"] if check["id"] == "models")
 
     def test_complete_files_pass(self) -> None:
         self.assertEqual(self.models_check()["status"], "pass")
@@ -207,7 +207,7 @@ class ModelFileTests(MachineTest):
         (self.models / "s1v3.ckpt").unlink()
         check = self.models_check()
         self.assertEqual((check["status"], check["code"]), ("fail", "model_missing"))
-        self.assertIn("s1v3.ckpt", check["detail"])
+        self.assertIn("s1v3.ckpt", check["internal"])
 
     def test_an_interrupted_download(self) -> None:
         target = self.models / "v2Pro/s2Gv2ProPlus.pth"
@@ -218,7 +218,7 @@ class ModelFileTests(MachineTest):
                 target.write_bytes(content)
                 check = self.models_check()
                 self.assertEqual((check["status"], check["code"]), ("fail", "model_incomplete"))
-                self.assertIn("s2Gv2ProPlus.pth", check["detail"])
+                self.assertIn("s2Gv2ProPlus.pth", check["internal"])
 
     def test_a_model_folder_without_weights(self) -> None:
         (self.models / "chinese-hubert-base/pytorch_model.bin").unlink()
@@ -262,7 +262,7 @@ class OneActionTests(MachineTest):
             ("cuda_mismatch", lambda: self.torch(GOOD_TORCH)),
             ("vram_low", lambda: self.smi(GOOD_SMI)),
             ("disk_low", lambda: self.disk(500)),
-            ("sovits_missing", lambda: restore(sovits)),
+            ("engine_missing", lambda: restore(sovits)),
             ("model_missing", lambda: restore(model)),
             ("package_missing", lambda: write(self.packages / "faster_whisper.py", "")),
             ("base_missing", lambda: restore(serving)),
@@ -381,7 +381,7 @@ class RehearsalTests(MachineTest):
         self.smi("print('No devices were found')")
         before = tree(self.tmp)
         # when
-        code, out = self.run_cli(ready_check, "--rehearsal-only", "--json")
+        code, out = self.run_cli(ready_check, "--rehearsal-only", "--json", "--verbose")
         # then
         report = json.loads(out)
         self.assertEqual(code, 0, out)
@@ -444,10 +444,10 @@ class SharedRuleTests(MachineTest):
         self.assertEqual(ready_check.MIN_TRAIN, studio_api.MIN_TRAIN)
 
     def test_lists_what_missing_reports(self) -> None:
-        """retrain_job 이 요구하는 목록을 따로 적지 않고 그대로 쓴다."""
+        """학습 어댑터가 요구하는 목록을 따로 적지 않고 그대로 쓴다."""
         shutil.rmtree(self.project.sovits_root)
-        job = retrain_job.Job(self.project, self.project.data, {"artifacts": []})
-        message = "\n".join(job.missing())
+        job = training.Job(self.project, self.project.data, {"artifacts": []})
+        message = "\n".join(problem.internal or "" for problem in job.problems())
         for path in job.needed():
             self.assertIn(str(path), message)
 

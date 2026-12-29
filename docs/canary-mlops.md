@@ -69,7 +69,7 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 
    ```bash
    cd korean-tts-kit
-   python scripts/promote.py register base --gpt ../GPT_SoVITS/pretrained_models/s1v3.ckpt --sovits ../GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --prod
+   python scripts/promote.py register base --model-profile standard --prod
    python scripts/tts_gateway.py --dry-run
    ```
 
@@ -99,6 +99,14 @@ prod                           6. promote.py promote. 되돌릴 때는 promote.p
 
 GPT-SoVITS 사전 학습 모델의 경로·버전·파일명은 `scripts/pretrained_models.py` 한 곳(프로필 레지스트리)에만 둔다. `engine.py` · `retrain_job.py` · `promote.py` · `gate_check.py` · `serve.py` · 워크벤치는 여기서 읽는다. **기본은 `v2ProPlus`** 라서 `--model-profile` 을 주지 않으면 기존 동작·경로·산출물이 그대로다.
 
+명령의 도움말과 출력에는 아래 '명령에서 쓰는 이름'만 나온다. 프로필 id 도 입력으로 계속 받으므로 예전 명령과 설정 파일을 고칠 필요가 없다. 매니페스트, `job.json`, API 에는 프로필 id 가 그대로 남는다.
+
+| 명령에서 쓰는 이름 | 프로필 id | 고를 때 |
+| --- | --- | --- |
+| `standard` (기본) | `v2ProPlus` | 내 목소리로 학습할 때 |
+| `fast` | `v5-turbo` | 학습 없이 빠르게 합성할 때 |
+| `research` | `v5-dev` | 학습 없이, 느려도 비교와 연구에 쓸 때 |
+
 | 프로필 id | 버전 문자열 | 아키텍처 | SoVITS·vocoder | 추론 | 파인튜닝 |
 | --- | --- | --- | --- | --- | --- |
 | `v2ProPlus` (기본) | `v2ProPlus` | `vits` (32kHz) | `v2Pro/s2Gv2ProPlus.pth` (+ `s2Dv2ProPlus.pth`) | VITS 단일 패스 | 검증됨(`stable`) · 파인튜닝 유일 지원 |
@@ -121,14 +129,14 @@ powershell -NoProfile -Command "Get-ChildItem -Force 'F:\FDE\GPT-SOVITS\GPT_SOVI
 ```
 
 ```bash
-# 컨테이너 안(korean-tts-kit)에서 GPU 없이 프로필·로컬 가중치 진단 (없으면 종료 코드 1)
-python scripts/pretrained_models.py --check v5-turbo
+# 컨테이너 안(korean-tts-kit)에서 GPU 없이 프로필·로컬 가중치 진단 (없으면 종료 코드 1, --verbose 를 붙이면 없는 파일의 경로까지)
+python scripts/pretrained_models.py --check fast
 ```
 
 ### 선택과 기록
 
-- **Zero-Shot 추론**(`v2ProPlus` · `v5-turbo` · `v5-dev` 모두): 워크벤치 ③/④ → 모델 프로필·모드에서 프로필과 `Zero-Shot 추론`을 고르고 ③의 **Zero-Shot 모델 등록**을 누른다(또는 `python scripts/promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot`). 학습 없이 사전 학습 가중치를 `base-v5turbo`(`v5-dev` 는 `base-v5dev`, `v2ProPlus` 는 기존 `base`) 모델로 staging 등록하고, ④에서 자동 평가·승인·승격한다. 대부분의 경우 이 Zero-Shot 등록만으로 충분하다(`v5-turbo` 는 고속 Zero-Shot 권장).
-- **소수 데이터셋 파인튜닝**(`v2ProPlus` 전용): 모드에서 `소수 데이터셋 파인튜닝`을 고르고 ③의 **학습 시작**, 또는 `python scripts/retrain_job.py --dry-run` 로 명령을 먼저 확인한 뒤 `--pause-gateway` 로 실행한다. `v5-turbo`/`v5-dev` 를 고르면 워크벤치가 `소수 데이터셋 파인튜닝` 옵션을 비활성화하고 `Zero-Shot 추론`으로 자동 전환하며 배지를 띄운다. `retrain_job.py --model-profile v5-turbo` 는 종료 코드 2 로 거절한다.
+- **Zero-Shot 추론**(`v2ProPlus` · `v5-turbo` · `v5-dev` 모두): 워크벤치 ③/④ → 모델 프로필·모드에서 프로필과 `Zero-Shot 추론`을 고르고 ③의 **Zero-Shot 모델 등록**을 누른다(또는 `python scripts/promote.py register base-v5turbo --model-profile fast --mode zero-shot`). 학습 없이 사전 학습 가중치를 `base-v5turbo`(`v5-dev` 는 `base-v5dev`, `v2ProPlus` 는 기존 `base`) 모델로 staging 등록하고, ④에서 자동 평가·승인·승격한다. 대부분의 경우 이 Zero-Shot 등록만으로 충분하다(`v5-turbo` 는 고속 Zero-Shot 권장).
+- **소수 데이터셋 파인튜닝**(`v2ProPlus` 전용): 모드에서 `소수 데이터셋 파인튜닝`을 고르고 ③의 **학습 시작**, 또는 `python scripts/retrain_job.py --dry-run` 로 명령을 먼저 확인한 뒤 `--pause-gateway` 로 실행한다. `v5-turbo`/`v5-dev` 를 고르면 워크벤치가 `소수 데이터셋 파인튜닝` 옵션을 비활성화하고 `Zero-Shot 추론`으로 자동 전환하며 배지를 띄운다. `retrain_job.py --model-profile fast` 는 종료 코드 2 로 거절한다.
 - 매니페스트 `config`·`job.json`·`gate.json`·`models/events.jsonl` 에 `model_profile` 과 `mode`(`zero-shot` | `finetune`)가 additive 로 남는다. 기존 기록은 `config.model_profile` 이 없으면 기본 `v2ProPlus`, `mode` 는 `dataset_version` 유무로 정한다(학습한 모델이면 `finetune`, 아니면 `zero-shot`).
 - `GET /api/models/profiles` 는 프로필 목록과 함께 로컬 가중치 존재 여부(`zero_shot_ready` · `finetune_ready` · `missing_*`), 경로, 체크 명령, `zero_shot_only` · `zero_shot_only_notice_ko`, 명령 계획을 돌려준다. `supports_finetune: false` 인 프로필은 `finetune_ready: false` 이고 `finetune_plan` 은 `null`, `ok` 는 `zero_shot_ready` 를 따른다. 누락이 있으면 워크벤치 카드에 누락 파일·경로·확인 명령이 보인다.
 

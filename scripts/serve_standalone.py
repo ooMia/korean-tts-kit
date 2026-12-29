@@ -73,8 +73,8 @@ def standalone_backend(value: str | None = None) -> str:
     if mode not in STANDALONE_BACKENDS:
         allowed = ", ".join(STANDALONE_BACKENDS)
         raise ValueError(
-            f"serve_standalone.py 는 TTS_BACKEND={allowed} 만 지원한다(지금 {mode!r}). "
-            "GPT-SoVITS 통합 서버는 scripts/serve.py 또는 docker compose 를 쓴다."
+            f"serve_standalone.py 는 TTS_BACKEND={allowed} 만 지원한다(지금 {raw!r}). "
+            "녹음과 학습까지 하는 통합 서버는 scripts/serve.py 또는 docker compose 를 쓴다."
         )
     return mode
 
@@ -258,7 +258,7 @@ def make_standalone_server(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="scripts/serve_standalone.py",
-        description="korean-tts-kit 독립 UI 서버 (GPU·GPT-SoVITS 없이 MockEngine 또는 HTTP 벤더로 9880)",
+        description="korean-tts-kit 독립 UI 서버 (GPU 와 학습 모델 없이 MockEngine 또는 HTTP 벤더로 9880)",
     )
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"바인딩 주소(기본 {DEFAULT_HOST}, 컨테이너 안에서는 0.0.0.0)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"포트(기본 {DEFAULT_PORT}, 0=빈 포트)")

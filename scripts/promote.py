@@ -2,9 +2,9 @@
 """모델을 카나리로 내보내고, 사람이 듣고 승인하면 prod 로 승격하고, 한 줄로 되돌린다.
 
 사용 예:
-  promote.py register base --gpt GPT_SoVITS/pretrained_models/s1v3.ckpt \\
-             --sovits GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth --prod    처음 한 번
-  promote.py register base-v5turbo --model-profile v5-turbo --mode zero-shot --prod   v5-turbo Zero-Shot(가중치 생략)
+  promote.py register base --model-profile standard --prod    처음 한 번. 사전 학습 모델을 그대로 쓴다
+  promote.py register base-fast --model-profile fast          학습 없이 빠르게 합성하는 모델
+  promote.py register mine --style-weights mine.ckpt --voice-weights mine.pth    따로 가진 가중치 한 쌍
   promote.py canary <model_id> --weight 10       트래픽의 10% 를 새 모델로 (10 → 50 → 100 순서로만 올린다)
   promote.py approve <model_id> --results eval_results.json    eval-ui 에서 듣고 내보낸 결과로 승인한다
   promote.py promote <model_id>                  승인된 카나리를 prod 로 바꾼다
@@ -167,24 +167,25 @@ def _register_settings(project: Project, args: argparse.Namespace) -> tuple[dict
     if mode not in pretrained_models.MODES:
         raise InputError(f"모드는 {' 또는 '.join(pretrained_models.MODES)} 여야 한다: {mode}")
     if mode == "zero-shot" and not profile["supports_zero_shot"]:
-        raise InputError(f"이 프로필은 Zero-Shot 을 지원하지 않는다: {profile_id}")
+        raise InputError(f"이 프로필은 Zero-Shot 을 지원하지 않는다: {pretrained_models.public_name(profile_id)}")
     if mode == "finetune" and not profile["supports_finetune"]:
-        raise InputError(f"이 프로필은 파인튜닝을 지원하지 않는다: {profile_id}")
+        raise InputError(f"이 프로필은 파인튜닝을 지원하지 않는다: {pretrained_models.public_name(profile_id)}")
     if args.gpt or args.sovits:
         if not (args.gpt and args.sovits):
-            raise InputError("--gpt 와 --sovits 를 함께 주거나, 둘 다 생략하고 --model-profile 로 사전 학습 모델을 고른다.")
+            raise InputError("--style-weights 와 --voice-weights 를 함께 주거나, 둘 다 생략하고 --model-profile 로 사전 학습 모델을 고른다.")
         gpt, sovits = Path(args.gpt), Path(args.sovits)
     else:
         if not args.model_profile:
-            raise InputError("등록할 가중치가 필요하다. --gpt 와 --sovits 를 주거나 --model-profile 로 사전 학습 모델을 골라라.")
+            raise InputError("등록할 가중치가 필요하다. --style-weights 와 --voice-weights 를 주거나 --model-profile 로 사전 학습 모델을 골라라.")
         inspected = pretrained_models.inspect_profile(profile_id, project=project)
         missing = inspected["missing_zero_shot"] if mode == "zero-shot" else inspected["missing_finetune"]
         if missing:
-            raise InputError(
-                f"사전 학습 가중치가 없다({profile_id}, {mode}): {', '.join(missing)}\n"
-                f"  경로: {inspected['resolved_dir']}\n  확인: {inspected['check_command']}\n"
-                f"  Windows 기본 경로 예: {inspected['v5_doc_dir_windows'] if profile['pretrained_dir'] == 'gsv-v5-pretrained' else inspected['doc_root_windows']}"
-            )
+            if args.verbose:
+                windows = inspected["v5_doc_dir_windows"] if profile["pretrained_dir"] == "gsv-v5-pretrained" else inspected["doc_root_windows"]
+                print(f"[내부] 없는 파일({profile_id}, {mode}): {', '.join(missing)}\n[내부] 경로: {inspected['resolved_dir']}\n"
+                      f"[내부] 확인: {inspected['check_command']}\n[내부] Windows 기본 경로 예: {windows}")
+            raise InputError(f"사전 학습 모델 {pretrained_models.public_name(profile_id)} 의 파일 {len(missing)}개가 없다. "
+                             f"{pretrained_models.prepare_hint(profile_id)}")
         paths = pretrained_models.resolved_paths(profile_id, project=project)
         gpt, sovits = paths["gpt"], paths["sovits"]
     config: dict = {
@@ -206,7 +207,7 @@ def register(project: Project, args: argparse.Namespace) -> None:
     if args.dry_run:
         return print(
             f"등록할 모델  {args.model_id} ({'prod' if args.prod else 'staging'})"
-            f" · 프로필 {config['model_profile']} · 모드 {config['mode']}"
+            f" · 프로필 {pretrained_models.public_name(config['model_profile'])} · 모드 {config['mode']}"
         )
     registry.register(
         project, args.model_id, gpt, sovits, parent=args.parent, dataset_version=args.dataset_version,
@@ -400,10 +401,13 @@ def main(argv: list[str] | None = None) -> int:
 
     add = command(register, "가중치를 레지스트리에 등록한다")
     add.add_argument("model_id")
-    add.add_argument("--gpt", type=Path, help="GPT 가중치 (.ckpt). --model-profile 로 사전 학습 모델을 고르면 생략한다")
-    add.add_argument("--sovits", type=Path, help="SoVITS 가중치 (.pth). --gpt 와 함께 주거나 둘 다 생략한다")
+    add.add_argument("--style-weights", dest="gpt", metavar="FILE", type=Path, help="말투 가중치 (.ckpt). --model-profile 로 사전 학습 모델을 고르면 생략한다")
+    add.add_argument("--voice-weights", dest="sovits", metavar="FILE", type=Path, help="음색 가중치 (.pth). --style-weights 와 함께 주거나 둘 다 생략한다")
+    for old in ("--gpt", "--sovits"):  # 옛 이름. 계속 받지만 도움말에는 적지 않는다
+        add.add_argument(old, type=Path, help=argparse.SUPPRESS)
+    add.add_argument("--verbose", action="store_true", help="문제를 찾을 때 쓴다. 없는 파일의 내부 이름과 경로까지 보인다")
     add.add_argument("--model-profile", metavar="PROFILE",
-                     help=f"사전 학습 모델 프로필 ({', '.join(pretrained_models.profile_ids())}). 가중치를 생략하면 이 프로필의 가중치를 쓴다")
+                     help=f"사전 학습 모델 프로필 ({', '.join(pretrained_models.public_names())}). 가중치를 생략하면 이 프로필의 가중치를 쓴다")
     add.add_argument("--mode", choices=pretrained_models.MODES,
                      help="추론 경로 기록 (기본: dataset-version 이 있으면 finetune, 없으면 zero-shot)")
     add.add_argument("--parent", metavar="MODEL_ID", help="이 가중치가 나온 모델 (매니페스트의 parent_model_id)")
