@@ -16,7 +16,8 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   POST /api/bundle/import                     pipeline_bundle.json 본문 병합 (413/422/409)
   GET  /api/runs/config                       canary.json 학습 파라미터(읽기 전용, 경로·명령 제외)
   GET  /api/models/profiles                   사전 학습 모델 프로필(v2ProPlus · v5-turbo · v5-dev)과 로컬 가중치 존재 상태
-  GET  /api/runs                              data/runs/*/job.json 실행 이력
+  GET  /api/training/schema                   지금 엔진의 학습 옵션 선언(options_schema)과 프리셋
+  GET  /api/runs                              data/runs/*/job.json 실행 이력. 공통 항목은 engines/run_contract.py
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
   GET  /api/runs/<id>/comparison              말투 에포크를 비교한 마지막 결과
   POST /api/runs/<id>/compare                 말투 에포크를 비교한다(compare_epochs.py, GPU). 아무것도 등록하지 않는다
@@ -54,6 +55,7 @@ import promote
 import pretrained_models
 import registry
 import studio_api
+from engines import run_contract
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from prepare_prompts import wav_info, write_atomic
 from quality_gate_cli import (
@@ -150,6 +152,7 @@ def answer(studio, method: str, path: str, query: str, headers, read):
          lambda: studio_api.Reply(bundle_import_recordings(studio, query, read(studio_api.MAX_JSON)))),
         ("POST", r"/api/bundle/import", lambda: studio_api.Reply(bundle_import(studio, read(studio_api.MAX_JSON)))),
         ("GET", r"/api/runs/config", lambda: studio_api.Reply(runs_config(studio))),
+        ("GET", r"/api/training/schema", lambda: studio_api.Reply(training_schema(studio))),
         ("GET", r"/api/models/profiles", lambda: studio_api.Reply(model_profiles(studio))),
         ("GET", r"/api/runs", lambda: studio_api.Reply(runs(studio))),
         ("GET", r"/api/runs/([\w.-]+)", lambda run: studio_api.Reply(run_detail(studio, run))),
@@ -703,6 +706,27 @@ def runs_config(studio) -> dict:
     }
 
 
+def training_schema(studio) -> dict:
+    """지금 엔진의 학습 옵션 선언과 프리셋. 화면은 이것만 보고 폼을 그린다."""
+    backend = studio.training_backend()
+    return {
+        "engine_id": backend.backend_id,
+        "trains": backend.trains,
+        "core_fields": list(run_contract.CORE_FIELDS),
+        "options_schema": [spec.describe() for spec in backend.options_schema(studio.project)],
+        "presets": [preset.describe() for preset in backend.option_presets(studio.project)],
+    }
+
+
+def _run_evaluation(project, model_id: str) -> dict | None:
+    """등록한 모델의 자동 평가 판정. 아직이면 None."""
+    try:
+        gate = registry.load_manifest(project, model_id)["eval_summary"].get("gate")
+    except Stop:
+        return None
+    return {key: gate.get(key) for key in ("passed", "reasons", "baseline", "at")} if isinstance(gate, dict) else None
+
+
 def _run_steps(job: dict) -> list[dict]:
     steps = job.get("steps") if isinstance(job.get("steps"), dict) else {}
     listing = []
@@ -728,20 +752,31 @@ def _run_summary(project, folder: Path) -> dict | None:
     model_id = str(job.get("model_id") or folder.name)
     registered = job.get("status") == "registered" and Path(project.models / model_id / "manifest.json").is_file()
     return {
+        **run_contract.core(folder.name, job),
         "id": folder.name,
         "model_id": model_id,
         "dataset_version": job.get("dataset_version"),
         "model_profile": job.get("model_profile"),
         "mode": job.get("mode"),
-        "status": job.get("status") or "unknown",
         "started_at": job.get("started_at") or "",
         "error": job.get("error"),
         "total_seconds": round(sum(step["seconds"] for step in steps), 2),
         "peak_mib": max((step["peak_mib"] for step in steps), default=0),
         "registered": bool(registered),
+        "evaluation": _run_evaluation(project, model_id) if registered else None,
         "steps": steps,
         "has_log": (folder / "job.log").is_file(),
+        "dataset_ready": parent_bundle(project, job) is not None,
     }
+
+
+def parent_bundle(project, job: dict) -> Path | None:
+    """이 실행이 학습한 스냅샷의 번들. 스냅샷이 남아 있을 때만 준다. 내용은 학습을 시작할 때 체크섬으로 확인한다."""
+    for folder in intake.snapshots(project):
+        bundle = folder / intake.BUNDLE
+        if folder.name == job.get("dataset_version") and not folder.is_symlink() and not bundle.is_symlink() and bundle.is_file():
+            return bundle
+    return None
 
 
 def runs(studio) -> dict:
@@ -800,6 +835,7 @@ def run_detail(studio, run_id: str) -> dict:
     folder, job = _run_job(project, run_id)
     summary = _run_summary(project, folder) or {}
     return {
+        **run_contract.core(folder.name, job),
         "job": job,
         "summary": summary,
         "log_tail": _tail(folder / "job.log", studio_api.LOG_LINES),
@@ -1054,12 +1090,21 @@ def _ready_state(project, model: str, state: dict) -> dict:
         except Stop as exc:
             promote_reasons.append(str(exc))
     promote_ready = not promote_reasons
+    # 화면의 '운영 모델로 배포'(POST /promote)는 카나리를 스스로 거치므로 평가와 승인만 본다
+    deploy_reasons = [f"이미 운영 중이다: {model}"] if model == state["prod"] else []
+    if not deploy_reasons:
+        try:
+            promote.require(project, model, state["prod"], "gate", "listening")
+        except Stop as exc:
+            deploy_reasons.append(str(exc))
     return {
         "next_canary_weight": next_weight,
         "canary_ready": canary_ready,
         "canary_reasons": canary_reasons,
         "promote_ready": promote_ready,
         "promote_reasons": promote_reasons,
+        "deploy_ready": not deploy_reasons,
+        "deploy_reasons": deploy_reasons,
         "rollback_available": bool(state["canary"] or state["previous_prod"]),
     }
 

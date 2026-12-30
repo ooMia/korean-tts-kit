@@ -334,6 +334,11 @@ def verify_weights(project: Project, model_id: str) -> None:
             raise Rejected(f"등록한 파일과 다르다: {path}. 이 모델은 쓸 수 없다.")
 
 
+def run_exists(project: Project, run_id: str) -> bool:
+    """data/runs/ 에 있는 학습 실행인지. 폴더 밖을 가리키는 이름은 없는 것으로 친다."""
+    return bool(re.fullmatch(r"[A-Za-z0-9][\w.-]*", run_id)) and (project.data / "runs" / run_id / "job.json").is_file()
+
+
 def record_evaluation(project: Project, model_id: str, **results: dict) -> None:
     """eval_summary 에 결과를 적는다. 예: gate={...}"""
     with _changing(project):

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작업 기록 · 한국어 TTS 키트</title>
+<style>
+  :root { color-scheme: light; --paper: #fff; --bg: #f5f7fa; --ink: #18263b; --muted: #506075; --line: #d7dfe7; --accent: #1d4fd8; --wash: #e6eeff; --green: #0a6847; --mint: #dcf5e8; --red: #a42338; --pink: #ffedf0; --violet: #6a3fc0; --lilac: #f0e9ff; --amber: #7a4b00; --sand: #fff1cc; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --paper: #192332; --bg: #101722; --ink: #eef4ff; --muted: #bdcbdc; --line: #39495d; --accent: #9dbdff; --wash: #22355c; --green: #8be3bb; --mint: #143d31; --red: #ffabb6; --pink: #502431; --violet: #cdb8ff; --lilac: #382c5c; --amber: #ffd88a; --sand: #493714; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+  h1 { font-size: 30px; letter-spacing: -.5px; margin: 0; }
+  h2 { font-size: 19px; margin: 0; }
+  h3 { font-size: 16px; margin: 20px 0 4px; }
+  p { margin: 4px 0; }
+  a { color: var(--accent); }
+  .muted, small { color: var(--muted); }
+  small { font-size: 13px; }
+  .good { color: var(--green); } .bad { color: var(--red); }
+  button, input, textarea, select, a.button { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: 9px 14px; min-height: 44px; max-width: 100%; }
+  button, a.button { font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; text-align: center; }
+  button:hover:not(:disabled), a.button:hover { border-color: var(--accent); }
+  button:disabled { color: var(--muted); background: var(--bg); cursor: not-allowed; }
+  .primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+  :focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+  [aria-invalid="true"] { border-color: var(--red); }
+  textarea, select { width: 100%; }
+  label { font-weight: 700; }
+
+  .top { position: fixed; inset: 0 0 auto; height: 64px; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 18px; padding: 0 28px; }
+  .top strong { font-size: 18px; }
+  .top nav { margin-left: auto; display: flex; gap: 16px; white-space: nowrap; }
+  #quick { display: flex; flex: 1; max-width: 460px; gap: 8px; }
+  #quick input { flex: 1; min-width: 0; }
+  .rail { position: fixed; inset: 64px auto 0 0; width: 184px; z-index: 3; background: var(--paper); border-right: 1px solid var(--line); padding: 24px 12px; display: flex; flex-direction: column; gap: 6px; }
+  #place { margin-top: auto; padding: 0 10px; font-size: 13px; color: var(--muted); }
+  .rail button { border: 0; border-radius: 9px; text-align: left; padding: 11px 16px; color: var(--muted); }
+  .rail [aria-selected="true"] { background: var(--wash); color: var(--accent); }
+  main { margin-left: 184px; padding: 92px 32px 40px; }
+  main > section { max-width: 1120px; margin: 0 auto; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+  .spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .badge { background: var(--lilac); color: var(--violet); font-size: 13px; font-weight: 700; border-radius: 20px; padding: 3px 11px; white-space: nowrap; }
+  .badge.good { background: var(--mint); color: var(--green); }
+  .badge.bad { background: var(--pink); color: var(--red); }
+  .badge.changed { background: var(--sand); color: var(--amber); }
+  .badge.off { background: var(--bg); color: var(--muted); }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(330px, 1fr); gap: 26px; align-items: start; }
+  .split:has(> aside[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .dataset { background: var(--wash); border: 0; color: var(--accent); }
+  .dataset small { color: var(--accent); font-weight: 700; }
+  .bar { height: 9px; border-radius: 6px; margin: 14px 0 8px; background: var(--violet); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-right: 3px solid var(--wash); }
+  .record { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; border-radius: 13px; padding: 14px 18px; margin-top: 10px; }
+  .record > span:first-child { flex: 1; min-width: 0; }
+  .record small { display: block; font-weight: 400; }
+  .record::after { content: "›"; font-size: 22px; color: var(--muted); }
+  .record[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .close { border: 0; font-size: 22px; width: 44px; padding: 0; }
+  #sheet { margin: 0; position: sticky; top: 88px; }
+  #sheet [data-cta] { width: 100%; margin-top: 20px; }
+
+  .alert { background: var(--pink); border-color: var(--red); }
+  .alert { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 16px 20px; }
+  .alert h2 { color: var(--red); font-size: 17px; }
+  .alert .actions { margin: 0; flex: none; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+  .facts dt { color: var(--muted); font-size: 13px; }
+  .facts dd { margin: 0; font-weight: 700; }
+  #runs { padding: 6px 0 0; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 11px 6px; border-top: 1px solid var(--line); }
+  td:nth-child(2), td .badge, td b { white-space: nowrap; }
+  th, td { overflow-wrap: normal; }
+  td .under { display: none; }
+  th:first-child, td:first-child { padding-left: 18px; }
+  thead th { font-size: 12.5px; line-height: 1.35; border: 0; vertical-align: bottom; }
+  td { font-variant-numeric: tabular-nums; }
+  td b { color: var(--amber); background: var(--sand); border-radius: 5px; padding: 1px 6px; }
+  td small { display: block; }
+  tr.pick { cursor: pointer; }
+  tr.pick:hover:not(.on) { background: var(--bg); }
+  tr.on { background: var(--wash); box-shadow: inset 4px 0 var(--accent); }
+  tr button { border: 0; background: none; padding: 0; min-height: 24px; text-align: left; white-space: nowrap; }
+  .compare { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) 176px; gap: 12px; align-items: end; }
+  .compare h2, .compare .wide { grid-column: 1 / -1; }
+  .compare .side { display: grid; gap: 8px; }
+  .compare .side button { width: 100%; }
+  .versus { align-self: center; text-align: center; color: var(--muted); }
+  .metrics { display: flex; gap: 8px 26px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
+  .metrics b { display: block; }
+
+  #drawer { position: fixed; inset: 64px 0 0 auto; width: 384px; z-index: 2; background: var(--paper); border-left: 1px solid var(--line); padding: 20px 22px; overflow-y: auto; scroll-padding-bottom: 170px; }
+  #experiments { padding-right: 384px; max-width: none; margin-right: -32px; }
+  #experiments > * { margin-right: 28px; }
+  #drawer { margin: 0; }
+  #openDrawer, #closeDrawer { display: none; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); margin: 12px 0 16px; }
+  .tabs button { border: 0; border-radius: 0; flex: 1; padding: 8px 4px; color: var(--muted); }
+  .tabs [aria-selected="true"] { color: var(--accent); box-shadow: inset 0 -3px var(--accent); }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .presets button { border-radius: 30px; font-size: 14px; padding: 6px 13px; min-height: 40px; }
+  .presets [aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
+  #advanced { margin-top: 14px; width: 100%; display: flex; justify-content: space-between; }
+  #advanced::after { content: "＋"; }
+  #advanced[aria-expanded="true"]::after { content: "−"; }
+  .option { border-bottom: 1px solid var(--line); padding: 14px 0; }
+  .option .control { display: flex; gap: 8px; margin: 6px 0; }
+  .option .control > * { min-width: 0; }
+  .option .control > :only-child { flex: 1; }
+  .option input[type="range"] { flex: 1; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+  .option input[type="number"] { width: 84px; }
+  .option .control > input[type="number"]:only-child { width: auto; }
+  .option .spread { min-height: 32px; }
+  .option .spread button { min-height: 32px; padding: 3px 11px; font-size: 13px; }
+  #dataRow label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  #dataRow input { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
+  .option input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
+  #startRow { position: sticky; bottom: -22px; background: var(--paper); padding: 14px 22px 20px; margin: 0 -22px -20px; border-top: 1px solid var(--line); }
+  #startRow .control { display: flex; gap: 8px; }
+  #start { flex: 1; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  audio { width: 100%; margin-top: 12px; }
+  dialog { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 24px; max-width: min(460px, calc(100vw - 32px)); }
+  dialog::backdrop { background: #08122899; }
+
+  /* 표가 좁아지면 데이터셋을 실행 이름 아래로 옮긴다 */
+  @media (min-width: 701px) and (max-width: 1400px) {
+    #runs th:nth-child(2), #runs td:nth-child(2) { display: none; }
+    td .under { display: block; }
+  }
+  @media (max-width: 1180px) {
+    .top { height: 56px; padding: 0 16px; gap: 12px; font-size: 13px; }
+    .top strong { font-size: 15px; }
+    #quick, #live, #place { display: none; }
+    #experiments { padding: 0; margin: 0 auto; }
+    #experiments > * { margin-right: 0; }
+    #openDrawer, #closeDrawer { display: inline-block; }
+    #drawer { display: none; }
+    body.drawer-open #drawer { display: block; }
+    .rail { inset: auto 0 0; width: auto; flex-direction: row; gap: 0; padding: 8px 6px; border: 0; border-top: 1px solid var(--line); }
+    .rail button { flex: 1; border-radius: 30px; text-align: center; padding: 6px 0; font-size: 14px; }
+    main { margin: 0; padding: 76px 16px 90px; }
+    h1 { font-size: 25px; }
+    .card { padding: 16px; }
+    .split { display: block; }
+    #sheet, #drawer { position: fixed; inset: auto 0 61px; top: auto; width: auto; max-height: 72dvh; overflow-y: auto; z-index: 2; border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 18px; box-shadow: 0 -10px 34px #08122840; }
+    #startRow { bottom: -18px; padding: 14px 18px 18px; margin: 0 -18px -18px; }
+  }
+  @media (max-width: 700px) {
+    .compare { grid-template-columns: minmax(0, 1fr); }
+    .versus { display: none; }
+    .alert { display: block; }
+    .alert .actions { margin-top: 12px; }
+    #runs { padding: 0 16px; }
+    table, tbody, tr, td { display: block; }
+    thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    tr { border-top: 1px solid var(--line); padding: 10px 0; }
+    tbody tr:first-child { border: 0; }
+    tr.on { margin: 0 -16px; padding: 10px 16px; }
+    td, td:first-child { border: 0; padding: 2px 0; display: flex; justify-content: space-between; gap: 12px; text-align: right; }
+    td::before { content: attr(data-label); color: var(--muted); }
+    td:first-child::before { content: none; }
+    tr button { min-height: 32px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    button, a.button { transition: background-color .15s, border-color .15s; }
+    #sheet, #drawer { animation: appear .18s ease-out; }
+    @keyframes appear { from { opacity: 0; transform: translateY(8px); } }
+  }
+</style>
+</head>
+<body>
+<header class="top"><strong>한국어 TTS</strong><span id="live" class="badge good" hidden></span>
+  <form id="quick"><input id="quickText" aria-label="합성할 글" placeholder="합성할 한국어 글을 입력하세요" maxlength="300" required><button>읽기</button></form>
+  <nav aria-label="다른 화면"><a href="/">간편 모드</a><a href="/workbench/">워크벤치</a></nav></header>
+<nav class="rail" role="tablist" aria-label="작업">
+  <button type="button" role="tab" id="tab-synth" aria-controls="synth">합성</button>
+  <button type="button" role="tab" id="tab-history" aria-controls="history">작업 기록</button>
+  <button type="button" role="tab" id="tab-experiments" aria-controls="experiments">실험</button>
+  <button type="button" role="tab" id="tab-release" aria-controls="release">평가·배포</button>
+  <p id="place" role="none"></p>
+</nav>
+<main>
+  <p id="notice" role="status"></p>
+  <form id="tokenForm" class="card" hidden>
+    <label for="tokenInput">토큰</label>
+    <p class="muted">컨테이너의 출력에 나온 주소로 열거나, 토큰을 붙여 넣으세요.</p>
+    <input id="tokenInput" type="password" autocomplete="off"> <button>확인</button>
+  </form>
+
+  <section id="synth" role="tabpanel" aria-labelledby="tab-synth" hidden>
+    <div class="head"><h1>합성</h1></div>
+    <form id="synthForm" class="card">
+      <label for="text">읽을 글</label>
+      <textarea id="text" rows="4" maxlength="300" required></textarea>
+      <div class="actions"><button id="speak" data-cta="1">합성해서 듣기</button><a class="button" href="/workbench/?tab=engine">엔진과 말하기 옵션 바꾸기</a></div>
+      <p id="synthStatus" class="muted" role="status"></p>
+      <audio id="player" controls hidden></audio>
+    </form>
+  </section>
+
+  <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+    <div class="head"><div><h1>작업 기록</h1><p class="muted">기록을 고르면 결과와 다음 할 일이 나옵니다.</p></div>
+      <button type="button" id="prepare" data-cta="1">새 학습 준비</button></div>
+    <div class="split">
+      <div>
+        <article class="card dataset" id="dataset"></article>
+        <h2>학습 내역</h2>
+        <div id="records"></div>
+      </div>
+      <aside id="sheet" class="card" aria-labelledby="sheetTitle" hidden>
+        <div class="spread"><small>작업 상세</small><button type="button" class="close" id="closeSheet" aria-label="상세 닫기">×</button></div>
+        <div id="sheetBody"></div>
+        <button type="button" id="next" data-cta="2"></button>
+      </aside>
+    </div>
+  </section>
+
+  <section id="experiments" role="tabpanel" aria-labelledby="tab-experiments" hidden>
+    <div class="head"><div><h1>실험</h1><p class="muted">행을 고르면 상세 판의 설정과 기록이 그 실행으로 바뀝니다.</p></div><button type="button" id="openDrawer" data-cta="1" aria-controls="drawer" aria-expanded="false">다음 실행 조건 정하기</button></div>
+    <article id="failure" class="card alert" hidden>
+      <div id="failureText"></div>
+      <div class="actions"><button type="button" id="openLog">원인 로그 열기</button><button type="button" id="sameRun">같은 조건 불러오기</button></div>
+    </article>
+    <p id="noRuns" class="card muted" hidden></p>
+    <article class="card" id="runs"><table aria-label="실행과 학습 조건"><thead><tr id="runsHead"></tr></thead><tbody id="runsBody"></tbody></table></article>
+    <section class="card compare" id="compare" aria-labelledby="compareTitle">
+      <h2 id="compareTitle">회귀 비교와 배포</h2>
+      <div class="side"><label>기준 모델<select id="baseline"></select></label><button type="button" id="playBaseline"></button></div>
+      <span class="versus" aria-hidden="true">vs</span>
+      <div class="side"><label>선택한 실행<select id="runSelect"></select></label><button type="button" id="playRun"></button></div>
+      <div class="side"><button type="button" id="again">자동 평가 다시</button><button type="button" id="canary">카나리 10% 배포</button><button type="button" id="use" aria-describedby="useReason">이 모델 쓰기</button></div>
+      <p id="useReason" class="wide muted" role="status"></p>
+      <div id="regression" class="wide" role="status"></div>
+    </section>
+    <aside id="drawer" aria-labelledby="drawerTitle">
+      <div class="spread"><h2 id="drawerTitle"></h2><button type="button" class="close" id="closeDrawer" aria-label="상세 닫기">×</button></div>
+      <div class="tabs" role="tablist" aria-label="실행 상세">
+        <button type="button" role="tab" id="pane-log" aria-controls="log">실행 로그</button>
+        <button type="button" role="tab" id="pane-settings" aria-controls="settings">학습 설정</button>
+        <button type="button" role="tab" id="pane-verdict" aria-controls="judged">평가 상세</button>
+      </div>
+      <div id="log" role="tabpanel" aria-labelledby="pane-log" hidden><dl class="facts" id="facts"></dl><pre id="logText" tabindex="0"></pre></div>
+      <div id="judged" role="tabpanel" aria-labelledby="pane-verdict" hidden></div>
+      <div id="settings" role="tabpanel" aria-labelledby="pane-settings">
+        <p class="muted" id="origin"></p>
+        <div id="dataRow"><label><input type="checkbox" id="sameData" aria-describedby="sameDataHelp"> 이 실행과 같은 데이터로 학습</label><p id="sameDataHelp" class="muted"></p></div>
+        <h3>프리셋</h3>
+        <div class="presets" id="presets" role="group" aria-label="프리셋"></div>
+        <p id="presetHelp" class="muted"></p>
+        <div id="mainFields"></div>
+        <button type="button" id="advanced" aria-controls="fields" aria-expanded="false">고급 파라미터 조정</button>
+        <div id="fields" hidden></div>
+        <div id="startRow">
+          <p id="diff" role="status"></p>
+          <div class="control"><button type="button" id="resetAll">전체 원복</button><button type="button" id="start" data-cta="2" aria-describedby="startReason">이 설정으로 새 학습 시작</button></div>
+          <p id="startReason" class="muted" role="status"></p>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section id="release" role="tabpanel" aria-labelledby="tab-release" hidden>
+    <div class="head"><h1>평가·배포</h1></div>
+    <article class="card">
+      <label>대상 모델<select id="target"></select></label>
+      <div id="verdict" style="margin-top:16px"></div>
+      <div class="actions"><button type="button" id="deploy" data-cta="1" aria-describedby="deployReason">운영 모델로 배포</button>
+        <a class="button" id="listen" data-cta="2" hidden>듣고 승인하기</a><button type="button" id="evaluate">자동 평가 다시</button><button type="button" id="rollback"></button></div>
+      <p id="deployReason" role="status"></p>
+    </article>
+  </section>
+</main>
+<dialog id="confirm" aria-labelledby="confirmTitle"><form method="dialog"><h2 id="confirmTitle">바꾸기 전에 확인하세요</h2><p id="confirmText"></p><div class="actions"><button autofocus>취소</button><button value="ok" data-cta="3">바꾸기</button></div></form></dialog>
+</body>
+</html>

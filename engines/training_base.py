@@ -17,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from engines.training_options import OptionPreset, OptionsError, OptionSpec, validate
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PREPARE_COMMAND = "docker compose up --build -d"  # 이미지 하나에 코드, 사전 학습 모델, 의존성이 모두 들어 있다
 
@@ -65,6 +67,8 @@ class TrainingRequest(NamedTuple):
     checkpoint_every: int | None = None
     model_profile: str | None = None
     style_checkpoint_every: int | None = None  # 말투 학습만 따로 정한 간격. 없으면 설정을 따른다
+    options: dict | None = None  # validate_options() 를 거친 학습 옵션. 없으면 설정을 따른다
+    parent_run_id: str | None = None  # 어느 실행의 조건에서 출발했는지
 
 
 class TrainingPlan(NamedTuple):
@@ -112,6 +116,25 @@ class TrainingBackend(ABC):
                      folder: Path) -> dict[str, dict]:
         """학습하지 않은 녹음에서 말투 가중치마다 잰 {loss, top3, tokens}. 재지 못하면 RuntimeError. GPU 잠금은 부르는 쪽이 잡는다."""
         raise RuntimeError("이 학습 백엔드는 토큰 손실을 재지 않는다")
+
+    def options_schema(self, project: Any) -> tuple[OptionSpec, ...]:
+        """화면과 명령에서 바꿀 수 있는 학습 옵션. 선언하지 않은 것은 받지 않는다."""
+        return ()
+
+    def option_presets(self, project: Any) -> tuple[OptionPreset, ...]:
+        """자주 쓰는 옵션 조합."""
+        return ()
+
+    def option_conflicts(self, values: dict[str, Any]) -> list[str]:
+        """하나씩 보면 맞지만 함께 쓸 수 없는 값. 문구는 그대로 사용자에게 보인다."""
+        return []
+
+    def validate_options(self, project: Any, options: Any) -> dict[str, Any]:
+        """옵션을 이 엔진의 선언으로 검사하고 기본값을 채운다. 맞지 않으면 OptionsError."""
+        values = validate(self.options_schema(project), options)
+        if options and (conflicts := self.option_conflicts(values)):
+            raise OptionsError(conflicts)
+        return values
 
     def check_profile(self, project: Any, model_profile: str | None) -> None:
         """이 프로필로 학습할 수 없으면 입력 오류를 낸다. 데이터를 읽기 전에 부른다."""
