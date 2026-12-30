@@ -146,6 +146,16 @@ class DockerfileTests(unittest.TestCase):
             self.assertNotIn(folder, copied)
         self.assertNotRegex(text, r"(?m)^RUN .*pip install")
 
+    def test_the_core_image_has_every_module_its_engines_import(self) -> None:
+        text = (ROOT / "Dockerfile.standalone").read_text(encoding="utf-8")
+        copied = set(re.findall(r"engines/(\w+)\.py", " ".join(re.findall(r"^COPY (.+)$", text, re.M))))
+        needed = set()
+        for name in copied - {"registry"}:  # registry 는 고른 엔진만 그때 불러온다
+            source = (ROOT / "engines" / f"{name}.py").read_text(encoding="utf-8")
+            needed |= set(re.findall(r"^\s*from engines\.(\w+) import", source, re.M))
+        self.assertIn("korean_reading", needed)
+        self.assertLessEqual(needed, copied)
+
     def test_the_core_does_not_know_the_candidate(self) -> None:
         files = [*ROOT.glob("controller/*.py"), *ROOT.glob("engines/*.py"), *ROOT.glob("engines/gpt_sovits/*.py"),
                  *ROOT.glob("scripts/*.py"), *ROOT.glob("studio/*.*")]

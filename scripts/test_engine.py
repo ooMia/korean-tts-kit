@@ -72,6 +72,14 @@ class SpeakTests(VoiceTest):
             {"prompt_text": "참조 음성입니다", "text_lang": "ko", "prompt_lang": "ko", "media_type": "wav", "seed": 42, "speed_factor": 1.2},
         )
 
+    def test_numbers_and_english_reach_the_engine_as_they_are_read(self) -> None:
+        # 서비스, 자동 평가, 에포크 비교, 프로브가 모두 speak 을 거친다
+        gpt, sovits = self.weights("m", 100)
+        server = FakeEngine(weights={"gpt": gpt, "sovits": sovits}).start()
+        self.addCleanup(server.close)
+        engine.Engine(self.project, server.server_port).speak("새 GPU는 12만 8천 원", timeout=5)
+        self.assertEqual(server.requests[0]["text"], "새 지피유는 십이만 팔천 원")
+
     def test_every_way_to_fail_has_a_name(self) -> None:
         # api_v2.py 는 합성에 실패해도 1초짜리 무음을 200 으로 보낸다
         self.assertEqual(self.failure(mode="silent"), "audio")

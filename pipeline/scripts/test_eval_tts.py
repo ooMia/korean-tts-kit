@@ -223,6 +223,19 @@ class SynthTests(TempDirTest):
         self.assertEqual((path, body["text"], body["text_lang"]), ("/tts", "좋아요.", "ko"))
         self.assertEqual(Path(body["ref_audio_path"]), (self.root / "ref.wav").resolve())
 
+    def test_the_server_gets_the_reading_and_the_run_keeps_it(self) -> None:
+        # given: reading 열은 채점할 때만 쓰는 정답이다. 일부러 틀리게 적어 두면 어느 것을 보냈는지 드러난다.
+        sentences = self.write_sentences(
+            ("n1", "숫자", "모두 12만 8천 원입니다.", "정답 열입니다."), ("s1", "평서", "좋아요.", ""),
+        )
+        # when
+        res = self.synth("--sentences", str(sentences))
+        # then
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([body["text"] for _, body in FakeGptSovits.calls], ["모두 십이만 팔천 원입니다.", "좋아요."])
+        run = json.loads((self.root / "base" / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(run["read_as"], {"n1": "모두 십이만 팔천 원입니다."})
+
     def test_weights_are_loaded_first_and_recorded(self) -> None:
         # when: 미세조정한 가중치로 바꿔서 합성한다.
         res = self.synth("--sovits-weights", "SoVITS_weights/me.pth", "--gpt-weights", "GPT_weights/me.ckpt")

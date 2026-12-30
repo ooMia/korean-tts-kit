@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from engines.base import EngineInputError, EngineLicense, EngineReferenceError, EngineUpstreamError, SynthesisRequest, TtsEngine
+from engines.korean_reading import to_spoken
 
 DEFAULT_API_BASE = "http://127.0.0.1:9880"
 DEFAULT_REF_STYLE = "default"
@@ -158,11 +159,12 @@ def build_payload(
 
     ref 는 (참조 WAV 경로, 그 대본). options 는 검증된 GPT-SoVITS 옵션 또는 합성 설정
     (scripts/engine.py 의 synthesis 구역)이다. 빠진 값은 스키마 기본값으로 채운다.
+    text 는 여기서 읽는 대로 한글로 바꾼다. 참조 대본은 이미 녹음한 말이라 추측해서 바꾸지 않는다.
     """
     audio, prompt_text = ref
     settings = dict(options or {})
     return {
-        "text": text,
+        "text": to_spoken(text),
         "text_lang": "ko",
         "ref_audio_path": str(Path(audio).resolve()),
         "prompt_text": prompt_text,

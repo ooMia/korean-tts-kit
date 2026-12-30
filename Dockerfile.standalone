@@ -11,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY controller/__init__.py controller/app.py controller/schema_validator.py ./controller/
-COPY engines/__init__.py engines/base.py engines/mock.py engines/http_vendor.py engines/registry.py ./engines/
+COPY engines/__init__.py engines/base.py engines/mock.py engines/http_vendor.py engines/korean_reading.py engines/registry.py ./engines/
 COPY studio/standalone.html studio/engine-console.js studio/session.js studio/ui-state.js ./studio/
 COPY scripts/serve_standalone.py ./scripts/
 COPY docs/standalone-ui.md ./docs/

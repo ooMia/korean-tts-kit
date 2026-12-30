@@ -130,6 +130,7 @@ with-env {TTS_BACKEND: "http-vendor", TTS_VENDOR_BASE_URL: "http://127.0.0.1:808
 | `GET {base}/capabilities` | `200` JSON: `display_name`, `description`, `styles[]`, `default_style`, `inline_style_tags`, `max_text_length`, `options_schema` | 404 · 잘못된 JSON · 시간 초과 → **안전한 기본값**: `styles: []`, `default_style: null`, `max_text_length: 500`, `formats: ["wav"]`, `options_schema: {type: object, additionalProperties: true}` |
 | `POST {base}/synthesize` | 본문 `{"text", "style", "options"}` → `200` **16-bit PCM WAV** 바이트 | 아래 오류 매핑 |
 
+- `text` 의 숫자와 영어는 [읽는 대로 한글로 바꾼](architecture-boundaries.md#korean-reading) 뒤에 보낸다. `max_text_length` 는 바꾼 글로도 센다.
 - `capabilities` 는 60초 캐시하고, 실패 결과는 5초만 캐시한다. UI 는 늘 `GET /api/engines` 가 준 스키마만 본다.
 - `formats` 는 벤더가 무엇을 말하든 `["wav"]` 로 고정한다(이 어댑터는 WAV 만 돌려준다).
 - `style` 이 `styles` 에 있으면 그 값만 허용하고, 비어 있으면 `default_style`(없으면 첫 style)을 쓴다.

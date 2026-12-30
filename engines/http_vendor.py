@@ -48,6 +48,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from engines.base import EngineInputError, EngineUpstreamError, SynthesisRequest, TtsEngine
+from engines.korean_reading import to_spoken
 
 DEFAULT_ENGINE_ID = "http-vendor"
 ENGINE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
@@ -368,6 +369,11 @@ class HttpVendorEngine(TtsEngine):
             raise EngineInputError(
                 f"글이 {len(text)}자다. 이 벤더는 {limit}자까지 받는다. 긴 글은 나눠 보낸다."
             )
+        spoken = to_spoken(text)
+        if len(spoken) > limit:
+            raise EngineInputError(
+                f"숫자와 영어를 한글로 풀면 {len(spoken)}자다. 이 벤더는 {limit}자까지 받는다. 긴 글은 나눠 보낸다."
+            )
         style = (request.style or "").strip() if isinstance(request.style, str) else ""
         if len(style) > MAX_STYLE_LENGTH:
             raise EngineInputError(f"스타일 이름이 너무 길다({len(style)}자). {MAX_STYLE_LENGTH}자 까지다.")
@@ -382,7 +388,7 @@ class HttpVendorEngine(TtsEngine):
         elif not style:
             style = caps["default_style"] or ""
         options = self.validate_options(request.options)
-        payload = {"text": text, "style": style, "options": options}
+        payload = {"text": spoken, "style": style, "options": options}
         wav = self._post_synthesize(payload)
         _check_wav_audio(wav)
         return wav

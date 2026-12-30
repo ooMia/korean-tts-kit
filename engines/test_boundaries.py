@@ -511,6 +511,14 @@ class GPTSoVITSAdapterTests(RefsMixin, unittest.TestCase):
         self.assertEqual(payload["seed"], 7)
         self.assertEqual(payload["speed_factor"], 1.2)
 
+    def test_text_is_sent_as_it_is_read_and_the_reference_script_is_not_changed(self) -> None:
+        # 참조 대본은 이미 녹음한 말을 적은 것이라 추측해서 바꾸지 않는다.
+        write_ref(self.refs, "bright", prompt="사과 3개를 샀어요")
+        self.engine.synthesize(SynthesisRequest(text="사과 5개는 12만 원", style="bright"))
+        payload = self.api.requests[0]["json"]
+        self.assertEqual(payload["text"], "사과 다섯 개는 십이만 원")
+        self.assertEqual(payload["prompt_text"], "사과 3개를 샀어요")
+
     def test_default_style_defaults_are_used_when_style_and_options_are_omitted(self) -> None:
         self.engine.synthesize(SynthesisRequest(text="기본 스타일"))
         payload = self.api.requests[0]["json"]

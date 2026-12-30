@@ -162,6 +162,38 @@ data/eval/
 참조 음성과 전사문은 음성 데이터이므로 리포에 올리지 않는다(루트 `.gitignore` 가 `data/`, `*.wav` 를
 막는다).
 
+<a id="korean-reading"></a>
+## 2.1 숫자와 영어 — 엔진에 보내기 직전에 한글로 바꾼다
+
+엔진마다 숫자를 다르게, 때로는 틀리게 읽는다([E07, E08](../research/README.md)). 그래서 [`engines/korean_reading.py`](../engines/korean_reading.py)
+가 "12만 8천 원"을 "십이만 팔천 원"으로 바꾼 글을 보낸다. 표준 라이브러리만 쓰고 어떤 엔진인지 모른다.
+
+| 글이 나가는 자리 | 거치는 것 |
+| --- | --- |
+| `build_payload` ([`gpt_sovits/adapter.py`](../engines/gpt_sovits/adapter.py)) | 화면의 말하기, `/tts`, `/v1/audio/speech`, `/jobs`, `/v1/synthesize`, 자동 평가, 에포크 비교, GPU 프로브 |
+| `HttpVendorEngine.synthesize` ([`http_vendor.py`](../engines/http_vendor.py)) | 외부 벤더와 엔진 워커 |
+| `eval_tts.py synth` ([`eval_tts.py`](../pipeline/scripts/eval_tts.py)) | `api_v2.py` 에 직접 보내는 기준선 합성 |
+
+| 바꾼다 | 확신이 없어 그대로 둔다 |
+| --- | --- |
+| 정수, 소수, `12만 8천`, 연월일, 시각(`오후 3:15`), 전화번호, 버전(`2.0.1`), `3~5개` | 뜻에 따라 다른 `3번`, `20대`, `3:15`, `1/2`, `3-5`. 앞뒤에 단서가 있으면 바꾼다(`3번 반복` → 세 번, `3번 버튼` → 삼 번) |
+| 단위가 붙은 수: `5개` → 다섯 개, `15시` → 십오 시, `50%`, `5kg`, `$5` | 모르는 단위가 붙은 100 미만의 수(`3도시`), 앞에 0 이 붙은 수, 번호일 수 있는 긴 수 |
+| 대문자 약어(`GPU`, `B등급`)와 표에 있는 낱말(`Python`, `iPhone`) | 모르는 영어, 영어 문장, `MP3`·`5G` 처럼 섞인 이름, 주소와 파일 이름 |
+
+- **그대로 둔 글은 이전처럼 엔진이 읽는다.** 거절하거나 지우지 않는다. 추측해서 틀리게 바꾸면 화면의 글과 다른 말이 소리로 나가기 때문이다.
+  원하는 읽기가 있으면 글에 한글로 적는다.
+- 틀릴 수 있는 추측 하나는 받아들인다. `3분` 은 늘 시간으로 보고 "삼 분"으로 읽는다. 사람을 셀 때는 "세 분"이라고 적는다.
+- 참조 음성의 대본은 바꾸지 않는다. 이미 녹음한 말을 적은 것이라 추측이 녹음과 어긋날 수 있다.
+- 학습 대본은 원래 한글로 풀어 적는다(`prepare_prompts.py` 가 숫자나 로마자가 든 문장을 뺀다). 이제 합성도 같은 표기를 쓴다.
+- 평가는 `eval_sentences_ko.tsv` 의 `text` 열을 보내고 `reading` 열은 채점에만 쓴다. 변환기가 틀리면 평가에서도 틀린 채로 드러난다.
+- 자동 평가는 두 모델을 매번 새로 합성하므로 비교 조건은 같다. 변환기를 넣기 전에 끝난 평가의 점수와는 바로 비교하지 않는다.
+
+GPU 없이 어떻게 바뀌는지 볼 수 있다. 낱말이나 단위는 이 파일 위쪽의 표에 더하고 `engines/test_korean_reading.py` 에 사례를 적는다.
+
+```nu
+python engines/korean_reading.py "사과 5개는 12만 8천 원"
+```
+
 ## 3. `CU128-Lite` 평가 — 이미지 크기와 선택
 
 [Docker Hub `xxxxrt666/gpt-sovits` 태그 목록](https://hub.docker.com/r/xxxxrt666/gpt-sovits/tags)을
@@ -285,7 +317,7 @@ build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 �
 - [ ] `GET /health` 가 2초 안에 `200` 과 `{"ok": bool, "detail": "…"}` 로 답한다. 모델을 다 올려 합성할 수 있을 때만 `ok: true` 다.
       `ok` 를 빼면 코어는 200 만 보고 준비됐다고 여기므로 반드시 넣는다
 - [ ] `GET /capabilities` 가 5초 안에 JSON 으로 답한다. 없으면 코어가 안전한 기본값(500자, 옵션 검사 없음)을 쓴다
-- [ ] `POST /synthesize` 가 `{"text", "style", "options"}` 를 받아 **16-bit PCM WAV** 를 돌려준다. 빈 소리, 무음, 64MB 초과는 코어가 거절한다
+- [ ] `POST /synthesize` 가 `{"text", "style", "options"}` 를 받아(`text` 의 숫자와 영어는 코어가 [한글로 바꿔](#korean-reading) 보낸다) **16-bit PCM WAV** 를 돌려준다. 빈 소리, 무음, 64MB 초과는 코어가 거절한다
 - [ ] 입력이 잘못되면 400·413·422, 엔진이 실패하면 5xx 로 답한다. 실패를 소리로 꾸미지 않는다
 - [ ] `TTS_VENDOR_TIMEOUT_SEC` 안에 답한다(코어 기본 30초, 후보 프로필은 120초)
 - [ ] `compose.yaml` 에 프로필 하나로 워커와 코어를 더한다. 9880 이 아닌 빈 포트, `data/` 읽기 전용, 출력은 `worker-data/<엔진>/`,
