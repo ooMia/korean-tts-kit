@@ -1202,6 +1202,7 @@ def model_regression(studio, model: str, query: str) -> dict:
         "comparable": False,
         "reason": None,
         "rows": [],
+        "voice": None,
         "gate": None,
         "failures": [],
         "listening": listening,
@@ -1220,6 +1221,7 @@ def model_regression(studio, model: str, query: str) -> dict:
         gate.update(file_gate)
     reply["gate"] = _gate_brief(record)
     reply["rows"] = _regression_rows(project, gate)
+    reply["voice"] = gate.get("voice") if isinstance(gate.get("voice"), dict) else None
     reply["failures"] = list(gate.get("reasons") or [])
     evaluated = gate.get("metrics_evaluated") if isinstance(gate.get("metrics_evaluated"), dict) else None
     reply["metrics_evaluated"] = {

@@ -11,6 +11,8 @@
   2. 받아쓰기 오류율(CER)이 prod 보다 gate.max_cer_increase %p 넘게 나빠지지 않는다
   3. RTF(합성 시간/소리 길이)와 문장별 응답 시간의 p95 가 기준 안이다
 
+선명도·고역·음량·억양 폭은 본인 녹음과 나란히 재서 보여 주기만 하고 통과 조건에는 넣지 않는다(voice_metrics.py).
+
 - 통과해도 서비스는 바뀌지 않는다. 사람이 듣고 승인하는 단계(promote.py approve)가 남는다.
 - 음성과 점수는 data/gates/<시각>-<model_id>/ 에 남고, 판정은 그 모델의 manifest.json 에 적힌다.
 - 받아쓰기는 CPU 로 하며, 그동안 GPU 는 서비스에 돌려준다.
@@ -42,6 +44,7 @@ import failure_codes
 import prepare_eval_set
 import pretrained_models
 import registry
+import voice_metrics
 from engine import Engine, EngineError
 from registry import InputError, Project, Rejected
 
@@ -324,11 +327,13 @@ class Gate:
                     "sentences_ok": len(self.takes),
                     "sentences_failed": len(self.sentences) - len(self.takes),
                     "clarity_db_median": None, "high_ratio_db_median": None, "active_rms_dbfs_median": None,
+                    "pitch_range_st_median": None,
                 },
                 "baseline": {
                     "sentences_ok": len(self.baseline_takes),
                     "sentences_failed": len(self.sentences) - len(self.baseline_takes),
                     "clarity_db_median": None, "high_ratio_db_median": None, "active_rms_dbfs_median": None,
+                    "pitch_range_st_median": None,
                 },
             },
             "failure_codes": [],
@@ -370,6 +375,7 @@ class Gate:
             measured = self._measure()
             result.update(measured)
             result["metrics_evaluated"].update({"cer": True, "rtf": True, "p95": True})
+            self._compare_voices(result)
             reasons, exceeded_records = self._exceeded_records(result)
             result["reasons"] = reasons
             extra_records.extend(exceeded_records)
@@ -437,6 +443,23 @@ class Gate:
             "rtf": round(sum(elapsed) / sum(audio), 3),
             "p95_sec": p95(elapsed),
         }
+
+    def _compare_voices(self, result: dict) -> None:
+        """본인 녹음, 기준 모델, 새 모델의 선명도와 억양 폭을 적는다. 합격 여부는 바꾸지 않는다."""
+        human = {pid: voice_metrics.measure(path) for pid, path in human_takes(self.project, list(self.sentences)).items()}
+        baseline, candidate = (
+            {pid: voice_metrics.measure(self.folder / model_id / f"{pid}.wav") for pid in self.sentences}
+            for model_id in (self.baseline, self.model_id)
+        )
+        rows = voice_metrics.compare(human, baseline, candidate)
+        result["voice"] = {"rows": rows, "reading": voice_metrics.reading(rows)}
+        for row in rows:
+            for who in ("baseline", "candidate"):
+                result["measurements"][who][f"{row['metric']}_median"] = row[who]
+        measured = {row["metric"]: row["sentences"] > 0 for row in rows}
+        result["metrics_evaluated"].update(
+            clarity=measured["clarity_db"], bandwidth=measured["high_ratio_db"], loudness=measured["active_rms_dbfs"],
+        )
 
     def _exceeded(self, result: dict) -> list[str]:
         reasons, _ = self._exceeded_records(result)

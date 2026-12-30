@@ -22,6 +22,8 @@ import failure_codes
 import failure_router
 import gate_check
 import gate_migrate
+import ready_check
+import script_check
 import serve
 import studio_api
 import studio_workbench
@@ -1828,6 +1830,98 @@ class ReferenceStrictnessTests(StudioTest):
         status, reply = self.record("ref", studio_api.REFERENCE, self.wav(11))
         self.assertEqual(status, 200, reply)
         self.assertIn("ref_", reply["saved"])
+
+    def test_a_reference_saved_before_the_baseline_is_checked_again_before_training(self) -> None:
+        self.assertEqual(self.record("ref", studio_api.REFERENCE, self.muffled_ref())[0], 200)
+        self.record_all("eval")
+        prompts = self.api("GET", "/api/prompts/train")[1]["prompts"]
+        for index, prompt in enumerate(prompts[:10]):
+            self.assertEqual(self.record("train", prompt, self.wav(index))[0], 200)
+        status = self.api("GET", "/api/studio")[1]
+        self.assertEqual(status["missing"], [])
+        self.assertIn("선명도", status["reference_problem"])
+        code, reply = self.api("POST", "/api/train")
+        self.assertEqual(code, 409)
+        self.assertIn("참조 음성을 바꾼 뒤", reply["error"]["message"])
+        self.assertIn("ref_quality", ready_check.voice_data(self.project, self.studio.training_backend()).code)
+
+        # 반영한 학습 녹음을 참조로 고르면 풀린다. 학습 녹음은 그대로 남는다
+        number = prompts[3]["prompt_id"]
+        code, reply = self.api("POST", f"/api/reference/from-train/{number}/1")
+        self.assertEqual(code, 200, reply)
+        self.assertEqual((reply["reference"]["text"], reply["reference"]["source"]), (prompts[3]["text"], f"train:{number}:1"))
+        self.assertEqual((self.project.root / reply["saved"]).read_bytes(), self.wav(3))
+        self.assertEqual(engine.reference(self.project), (self.project.root / reply["saved"], prompts[3]["text"]))
+        self.assertTrue((self.studio.inbox / f"read_{number}_take01.wav").is_file())
+        self.assertIsNone(self.api("GET", "/api/studio")[1]["reference_problem"])
+
+    def test_only_an_accepted_take_becomes_the_reference(self) -> None:
+        prompt = self.api("GET", "/api/prompts/train")[1]["prompts"][0]
+        url = f"/api/reference/from-train/{prompt['prompt_id']}"
+        self.assertEqual(self.api("POST", f"{url}/1")[0], 404)
+        self.assertEqual(self.record("train", prompt, self.wav(1))[0], 200)
+        self.assertEqual(self.record("train", prompt, self.wav(2))[0], 200)
+        self.assertEqual(self.api("POST", f"{url}/1")[0], 409)  # 반영하지 않은 take
+        self.assertIsNone(self.api("GET", "/api/prompts/ref")[1]["reference"])
+
+
+class TrainingDataTests(StudioTest):
+    """학습 전 요약과 대본 확인(Issue #8)."""
+
+    def test_the_summary_names_recordings_unlike_the_rest(self) -> None:
+        prompts = self.api("GET", "/api/prompts/train")[1]["prompts"]
+        for index, prompt in enumerate(prompts[:11]):
+            self.assertEqual(self.record("train", prompt, self.wav(index))[0], 200)
+        self.assertEqual(self.record("train", prompts[11], self.wav(gain=0.5))[0], 200)
+        found = self.api("GET", "/api/training/data")[1]
+        self.assertEqual(found["count"], 12)
+        self.assertAlmostEqual(found["seconds"], 12 * len(self.sound) / 48000, delta=0.2)
+        self.assertEqual([item["prompt_id"] for item in found["outliers"]], [prompts[11]["prompt_id"]])
+        self.assertIn("작다", found["outliers"][0]["reasons"][0])
+        self.assertEqual((found["scripts"]["total"], found["scripts"]["checked"]), (12, 0))
+
+    def heard(self, prompt: dict, text: str) -> str:
+        """받아쓰기가 끝난 것처럼 적어 두고, 이 녹음의 id 를 돌려준다."""
+        digest = next(row["sha256"] for row in self.studio._rows() if row["prompt_id"] == prompt["prompt_id"])
+        write(script_check.heard_file(self.project), json.dumps({"model": "fake", "heard": {digest: text}}, ensure_ascii=False))
+        return digest[:12]
+
+    def test_a_person_settles_what_the_transcript_doubts(self) -> None:
+        prompts = self.api("GET", "/api/prompts/train")[1]["prompts"]
+        prompt = prompts[0]
+        self.assertEqual(self.record("train", prompt, self.wav(1))[0], 200)
+        self.assertEqual(self.api("POST", f"/api/reference/from-train/{prompt['prompt_id']}/1")[0], 200)
+        key = self.heard(prompt, "전혀 다른 말로 들렸다")
+        flagged = self.api("GET", "/api/training/data")[1]["scripts"]["flagged"]
+        self.assertEqual([(item["id"], item["heard"]) for item in flagged], [(key, "전혀 다른 말로 들렸다")])
+
+        for bad in ({"text": " "}, {"text": "가|나"}, {"text": next(iter(load_sentences(DEFAULT_SENTENCES).values()))["text"]}, [], {}):
+            self.assertEqual(self.api("POST", f"/api/scripts/{key}/text", bad)[0], 422, bad)
+        code, reply = self.api("POST", f"/api/scripts/{key}/text", {"text": "실제로 말한 문장입니다."})
+        self.assertEqual((code, reply["scripts"]["flagged"]), (200, []), reply)
+        # 녹음, 앞으로 보일 대본, 이 녹음을 쓰는 참조 음성의 대본이 함께 바뀐다
+        self.assertEqual(self.studio._rows()[0]["text"], "실제로 말한 문장입니다.")
+        validate_schema(self.studio._rows()[0], RECORDING_SCHEMA)
+        after = self.api("GET", "/api/prompts/train")[1]["prompts"]
+        self.assertEqual([p["text"] for p in after], ["실제로 말한 문장입니다.", *(p["text"] for p in prompts[1:])])
+        self.assertEqual(engine.reference(self.project)[1], "실제로 말한 문장입니다.")
+
+    def test_a_confirmed_recording_is_not_listed_again(self) -> None:
+        prompt = self.api("GET", "/api/prompts/train")[1]["prompts"][0]
+        self.assertEqual(self.record("train", prompt, self.wav(1))[0], 200)
+        key = self.heard(prompt, "다르게 들렸다")
+        self.assertEqual(self.api("POST", f"/api/scripts/{key}/confirm")[0], 200)
+        self.assertEqual(self.api("GET", "/api/training/data")[1]["scripts"]["flagged"], [])
+        self.assertEqual(self.studio._rows()[0]["text"], prompt["text"])
+        self.assertEqual(self.api("POST", "/api/scripts/000000000000/confirm")[0], 404)
+
+    def test_the_check_runs_as_a_job(self) -> None:
+        with mock.patch.object(studio_api, "Work") as started:
+            started.return_value.report.return_value = {}
+            self.assertEqual(self.api("POST", "/api/scripts/check")[0], 200)
+        kind, commands, _log = started.call_args.args
+        self.assertEqual((kind, Path(commands[0][1]).name), ("scripts", "script_check.py"))
+        self.studio.work = None
 
 
 if __name__ == "__main__":

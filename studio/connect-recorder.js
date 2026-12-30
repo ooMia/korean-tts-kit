@@ -28,6 +28,7 @@
   let prompts = [];
   let recorded = [];
   let takes = {}; // 서버가 준 문장별 take 목록
+  let reference = null; // 지금 쓰는 참조 음성 {file, text, duration_sec, source}. 참조 화면에서만 받는다
   let current = null; // 지금 화면에 있는 문장
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch (error) { saved = {}; }
@@ -268,7 +269,8 @@
       return;
     }
     const items = kind === 'ref'
-      ? (recorded.includes('ref') ? [{ take: 1, filename: 'data/eval/ref.wav', accepted: true, created_at: '', duration_sec: null }] : [])
+      ? (recorded.includes('ref') ? [{ take: 1, filename: reference && reference.source ? '학습 녹음에서 고름' : 'data/eval/ref.wav', accepted: true, created_at: '',
+        duration_sec: reference && reference.duration_sec, said: reference && reference.text }] : [])
       : (takes[current.prompt_id] || []);
     if (!items.length) {
       const hint = document.createElement('p');
@@ -291,6 +293,7 @@
       const bits = [item.filename];
       if (item.duration_sec) bits.push(Number(item.duration_sec).toFixed(2) + '초');
       if (item.created_at) bits.push(String(item.created_at).replace('T', ' ').replace('Z', ''));
+      if (item.said) bits.push('“' + item.said + '”');
       if (item.read_only) bits.push('읽기 전용' + (item.source ? ' · ' + item.source + ' 폴더' : ''));
       meta.textContent = bits.join(' · ');
       row.append(name, badge, meta);
@@ -303,6 +306,15 @@
         play.textContent = '▶ 듣기';
         play.addEventListener('click', function () { playTake(current.prompt_id, item.take, play); });
         row.appendChild(play);
+        if (kind === 'train' && item.accepted && item.duration_sec >= 3 && item.duration_sec <= 10) {
+          const refer = document.createElement('button');
+          refer.type = 'button';
+          refer.className = 'small';
+          refer.textContent = '참조 음성으로 쓰기';
+          refer.title = '합성할 때 목소리와 말투의 기준으로 이 녹음을 씁니다. 학습에도 그대로 들어갑니다.';
+          refer.addEventListener('click', function () { referTake(current.prompt_id, item.take, refer); });
+          row.appendChild(refer);
+        }
         if (!item.accepted) {
           const adopt = document.createElement('button');
           adopt.type = 'button';
@@ -341,6 +353,7 @@
     prompts = reply.prompts;
     recorded = reply.recorded;
     takes = reply.takes || {};
+    reference = reply.reference || null;
     shareBaseline(reply);
     renderAll();
   }
@@ -365,6 +378,17 @@
       playingUrl = url;
     } catch (error) {
       say('소리를 불러오지 못했습니다. ' + error.message, true);
+    }
+    button.disabled = false;
+  }
+
+  async function referTake(promptId, take, button) {
+    button.disabled = true;
+    try {
+      await studio.json('/api/reference/from-train/' + encodeURIComponent(promptId) + '/' + take, { method: 'POST' });
+      say('이 녹음을 참조 음성으로 씁니다. 이미 한 자동 평가는 다시 해야 합니다.');
+    } catch (error) {
+      say('참조 음성으로 쓰지 못했습니다. ' + error.message, true);
     }
     button.disabled = false;
   }
@@ -458,6 +482,7 @@
     prompts = reply.prompts;
     recorded = reply.recorded;
     takes = reply.takes || {};
+    reference = reply.reference || null;
     shareBaseline(reply);
     renderAll();
     const resumed = prompts.findIndex(function (p) { return p.prompt_id === saved.prompt_id; });

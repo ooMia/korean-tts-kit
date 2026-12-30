@@ -48,6 +48,22 @@ class PassingTests(GateTest):
         self.assertEqual(registry.load_state(self.project), before)
         self.assertEqual(registry.load_manifest(self.project, "cand")["status"], "staging")
 
+    def test_the_voices_are_compared_with_the_owners_recordings_without_deciding(self) -> None:
+        # given: 새 모델만 본인 녹음보다 훨씬 작게 말한다
+        self.register(level=0.1)
+        # when
+        code, out = self.run_cli(gate_check, "cand")
+        # then: 값과 차이는 남지만 합격은 그대로다
+        self.assertEqual(code, 0, out)
+        gate = self.gate()
+        loudness = next(row for row in gate["voice"]["rows"] if row["metric"] == "active_rms_dbfs")
+        self.assertEqual(loudness["sentences"], 30)
+        self.assertAlmostEqual(loudness["baseline_gap"], 0, delta=0.5)
+        self.assertAlmostEqual(loudness["candidate_gap"], -20, delta=0.5)
+        self.assertEqual(gate["measurements"]["candidate"]["active_rms_dbfs_median"], loudness["candidate"])
+        self.assertTrue(gate["metrics_evaluated"]["loudness"])
+        self.assertEqual((gate["passed"], gate["failure_codes"]), (True, []))
+
     def test_both_models_read_every_sentence_with_their_own_voice(self) -> None:
         self.register()
         self.run_cli(gate_check, "cand")

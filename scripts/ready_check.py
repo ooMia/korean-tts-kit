@@ -198,6 +198,15 @@ def rehearse(project: Project, backend: TrainingBackend | None = None, verbose: 
 # --- 사용자가 넣은 음성 -----------------------------------------------------------------------
 
 
+def voice_baseline(project: Project) -> dict | None:
+    """통합 화면이 적어 둔 본인 기준. 없으면 참조 음성을 절대 기준으로만 본다."""
+    try:
+        found = json.loads((project.data / "studio" / "voice_baseline.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
 def voice_data(project: Project, backend: TrainingBackend) -> Check:
     """참조 음성 → 평가 문장 → 학습 녹음 순서로, 학습을 시작하지 못하게 하는 첫 문제를 찾는다."""
     bad = lambda code, detail, action: Check("data", "넣은 음성", "fail", backend.public(project, detail), code, action)  # noqa: E731
@@ -210,7 +219,7 @@ def voice_data(project: Project, backend: TrainingBackend) -> Check:
     record = f"참조 음성을 3–10초, 16-bit PCM WAV 로 다시 녹음해 {voice['ref_audio']} 와 {voice['ref_text']}(대본)로 둔다."
     try:
         reference, _ = engine.reference(project)
-        report = analyze_wav(reference)
+        report = analyze_wav(reference, baseline=voice_baseline(project))
     except (InputError, ValueError) as exc:
         return bad("ref_missing", str(exc), record)
     if failed := [check["detail"] for check in report["checks"] if check["status"] == "fail"]:

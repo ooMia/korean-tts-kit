@@ -137,6 +137,7 @@ class Draft:
         self.removed = len(before["artifacts"]) - len(self.items)
         self.prompts = {prompt["prompt_id"]: prompt for prompt in before["prompts"]}
         self.sources: dict[str, Path] = {}
+        self.rewritten = 0
         self.sides = {key: item["split"] for item in self.items for key in _keys(item).items()}
 
     def is_dropped(self, digest: str) -> bool:
@@ -180,6 +181,25 @@ class Draft:
         )
         self.items.append(item)
         self.sources[digest] = wav
+        return None
+
+    def rewrite(self, digest: str, given: str) -> str | None:
+        """이미 올린 녹음의 대본을 사람이 고친 대로 바꾼다. 학습·검증 구분은 그대로다."""
+        item, text = next(item for item in self.items if item["sha256"] == digest), normalize_text(given)
+        if item["text"] == text:
+            return None
+        if self.sides.get(("문장", letters(text)), item["split"]) != item["split"]:
+            return "고친 대본이 학습과 검증 양쪽에 걸린다(누수)"
+        if any(other["prompt_id"] == item["prompt_id"] for other in self.items if other is not item):
+            # 같은 번호의 다른 녹음은 옛 대본을 읽었으므로 번호를 나눈다
+            item["prompt_id"] += "-" + hashlib.sha256(text.encode()).hexdigest()[:6]
+            item["id"] = f"me:{item['prompt_id']}:t{item['take']}"
+        item["text"] = text
+        self.sides.update({key: item["split"] for key in _keys({**item, "text": text}).items()})
+        self.prompts[item["prompt_id"]] = {
+            "prompt_id": item["prompt_id"], "text": text, "license": item["license"], "group_id": item["group_id"],
+        }
+        self.rewritten += 1
         return None
 
     def draw(self, group: str) -> str:
@@ -258,7 +278,11 @@ def gather(project: Project) -> tuple[Draft, list[dict]]:
             audio = first_field(row, ("audio", "filename"))
             wav = manifest.parent / Path(normalize_path(audio)).name if audio else None
             digest = sha256(wav) if wav and wav.is_file() else ""
-            if draft.has(digest) or draft.is_dropped(digest):
+            if draft.is_dropped(digest):
+                continue
+            if draft.has(digest):
+                if row.get("text_edited_at") and (reason := draft.rewrite(digest, row["text"])):
+                    held.append({"where": f"{manifest.parent.name}/{manifest.name}:{row['_line']}", "reason": reason})
                 continue
             reason = refusal(row, wav, draft.settings["speaker"], evaluated) or draft.add(row, wav, digest)
             if reason:
@@ -271,7 +295,9 @@ def intake(project: Project, args: argparse.Namespace) -> None:
     for item in held:
         print(f"남김  {item['where']}  {item['reason']}")
     print(f"통과 {len(draft.sources)}개, 뺌 {draft.removed}개, 수집함에 남김 {len(held)}개")
-    if not draft.items or not (draft.sources or draft.removed):
+    if draft.rewritten:
+        print(f"대본 고침 {draft.rewritten}개")
+    if not draft.items or not (draft.sources or draft.removed or draft.rewritten):
         print("새로 올릴 것이 없어 스냅샷을 만들지 않았다.")
     elif args.dry_run:
         print("--dry-run 이라 스냅샷을 만들지 않았다.")

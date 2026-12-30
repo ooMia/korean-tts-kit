@@ -69,6 +69,7 @@
     <section>
       <h2>2. 학습</h2>
       <p id="missing"></p>
+      <div id="trainingData" style="margin-bottom:12px"></div>
       <div class="actions"><button id="trainBtn" class="primary">학습 시작</button><button id="stopBtn" hidden>멈추기</button></div>
       <p class="muted" style="margin-top:10px">학습하고 자동 평가용 소리를 만드는 동안 합성은 쉽니다. 끝날 때까지 컨테이너를 끄지 마세요.</p>
       <pre id="log" hidden tabindex="0" aria-label="작업 기록"></pre>
@@ -94,12 +95,14 @@
 <script src="/studio/session.js"></script>
 <script src="/studio/ui-state.js"></script>
 <script src="/studio/guide.js"></script>
+<script src="/studio/training-data.js"></script>
 <script>
 (function () {
   'use strict';
   const $ = function (id) { return document.getElementById(id); };
-  const KIND = { train: '학습', evaluate: '자동 평가', compare: '에포크 비교', 'zero-shot': '사전 학습 모델 등록' };
+  const KIND = { train: '학습', evaluate: '자동 평가', compare: '에포크 비교', scripts: '대본 대조', 'zero-shot': '사전 학습 모델 등록' };
   let shown = '';
+  let summarized = '';
   let speaking = ''; // 마지막 합성 안내·결과. 3초마다 다시 그려도 지우지 않는다
 
   // 모드 스위치: 누르기 전에 지금 모드를 저장한다(간편 ↔ 심화). 주소는 링크로 그대로 이동한다.
@@ -122,6 +125,31 @@
     } catch (error) { say(error.message, true); }
     button.disabled = false;
     refresh();
+  }
+
+  /** 학습 전 요약. 녹음이나 작업이 바뀌었을 때만 다시 묻는다. */
+  async function summarize(data, running) {
+    const key = JSON.stringify([data.recordings, data.reference_problem, running, data.work && data.work.started_at]);
+    if (key === summarized) return;
+    try {
+      const summary = await studio.json('/api/training/data');
+      summarized = key;
+      trainingData.render($('trainingData'), summary, {
+        running: running,
+        check: function (b) { act(b, '/api/scripts/check', '대본 대조를 시작했습니다.'); },
+        settle: async function (b, id, text) {
+          b.disabled = true;
+          try {
+            await studio.json('/api/scripts/' + id + (text === null ? '/confirm' : '/text'),
+              { method: 'POST', body: text === null ? undefined : JSON.stringify({ text: text }) });
+            say(text === null ? '확인했습니다.' : '대본을 고쳤습니다. 다음 학습부터 반영됩니다.');
+            summarized = '';
+          } catch (error) { say(error.message, true); }
+          b.disabled = false;
+          refresh();
+        }
+      });
+    } catch (error) { $('trainingData').textContent = '학습 녹음 요약을 불러오지 못했습니다. ' + error.message; }
   }
 
   function button(label, action, primary) {
@@ -189,8 +217,9 @@
       $(kind + 'Count').className = count.done >= count.total ? 'good' : 'muted';
     });
     $('trainHint').textContent = '학습에 쓰는 녹음입니다. ' + data.minimum + '개부터 학습할 수 있고, 모두 녹음하는 것을 권합니다.';
-    $('missing').textContent = data.missing.length ? '더 녹음할 것: ' + data.missing.join(', ') : '녹음이 준비됐습니다.';
-    $('trainBtn').disabled = running || data.missing.length > 0;
+    $('missing').textContent = data.missing.length ? '더 녹음할 것: ' + data.missing.join(', ') : data.reference_problem ? '' : '녹음이 준비됐습니다.';
+    $('trainBtn').disabled = running || data.missing.length > 0 || !!data.reference_problem;
+    summarize(data, running);
     $('stopBtn').hidden = !running;
     if (data.work) {
       const work = data.work;
