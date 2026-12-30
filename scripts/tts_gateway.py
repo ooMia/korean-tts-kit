@@ -651,6 +651,8 @@ class Handler(BaseHTTPRequestHandler):
             details = getattr(exc, "details", None)
             if details:
                 error["details"] = details
+            if issues := getattr(exc, "issues", None):
+                error["issues"] = issues
             self._send(exc.status, {"error": error})
         except Exception:
             traceback.print_exc()

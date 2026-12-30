@@ -162,16 +162,32 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - `POST /v1/synthesize` 는 `{"text","style","engine","options"}` 만 받는다. `gpt_sovits` 엔진은 게이트웨이의 엔진 풀·GPU 잠금·쉼(pause) 규칙을 그대로 쓰고, 학습·평가 중이면 503(`engine_paused`)으로 답한다. 참조 음성이 없으면 409(`reference_missing`). 합성 결과는 `X-TTS-Engine` 헤더로 엔진을 알린다.
 - 이 화면과 `/api/engines*`·`/v1/synthesize` · `/workbench/` · `/api/dataset*` · `/api/bundle*` · `/api/runs*` · `/api/voice-spec` · `/studio/legacy/` 도 간편 모드와 같은 “이 PC 전용”(루프백 + 프록시 헤더 0 + Bearer 토큰) 규칙을 따른다.
 
-### 작업 기록과 실험 (`/lab/`)
+### 통합 워크벤치 (`/lab/`)
 
-간편 모드나 워크벤치 상단의 **`작업 기록·실험`** 으로 들어간다. `합성` · `작업 기록` · `실험` · `평가·배포` 네 화면이 있고, 넓은 화면에서는 왼쪽, 좁은 화면에서는 아래에 같은 이름과 순서로 놓인다. 주소가 `?view=experiments&run=<run_id>` 처럼 화면과 실행을 담으므로 링크와 뒤로 가기가 그대로 된다.
+간편 모드나 심화 워크벤치 상단의 **`통합 워크벤치`** 로 들어간다. `녹음 점검` · `학습 설정` · `작업 기록` · `실험 비교` · `평가·배포` · `합성` 이 넓은 화면에서는 왼쪽, 좁은 화면에서는 아래에 같은 이름과 순서로 놓인다. 주소가 `?view=experiments&run=<run_id>` 처럼 화면과 실행을 담으므로 링크와 뒤로 가기가 그대로 된다. 엔진 콘솔, 측면 재녹음, 번들 가져오기, 사전 학습 모델 고르기, GPU 진단은 `전문 도구`(`/workbench/`)에 있다.
 
-- **작업 기록**은 결과만 짧게 보여 준다. 기록을 고르면 실패 이유와 다음 할 일이 나오고, `학습 조건 비교` 가 그 실행을 `실험` 에서 연다.
-- **실험**은 실행마다 학습 조건을 나란히 놓은 표, 기준 모델과의 회귀 비교·듣기·배포, 고른 실행의 로그·학습 설정·평가를 보는 상세 판이다. 상세 판은 넓은 화면에서 오른쪽에 늘 있고, 좁은 화면에서는 아래에서 열린다. 입력 칸은 `GET /api/training/schema` 의 `options_schema` 로 그리므로 엔진이 바뀌면 칸도 바뀐다.
+- **녹음 점검**은 참조 음성을 다시 검사한 결과, 본인 평균과 다른 녹음, 대본 대조를 보여 준다. 위의 버튼 하나가 지금 할 일(녹음, 참조 교체, 학습 설정)을 가리킨다.
+- **학습 설정**은 프리셋, 입력 칸, 전체 설정 JSON 을 함께 둔다. 입력 칸을 바꾸면 JSON 이 바로 바뀐다. JSON 을 고치면 줄마다 문제를 알려 주고, 달라지는 항목을 확인해 `변경 적용` 을 눌러야 입력 칸에 반영된다. 그 전에는 입력 칸과 학습 시작이 잠긴다. JSON 에는 엔진 내부 이름 대신 `timbre_epochs` 같은 공개 이름을 쓴다. 서버가 쓰는 이름으로 붙여 넣어도 읽는다.
+- **작업 기록**은 돌고 있는 작업과 멈추기, 지난 결과를 짧게 보여 준다. 기록을 고르면 실패 이유와 다음 할 일이 나오고, `학습 조건 비교` 가 그 실행을 `실험 비교` 에서 연다.
+- **실험 비교**는 실행마다 학습 조건을 나란히 놓은 표, 기준 모델과의 회귀 비교·듣기·배포, 고른 실행의 로그·에포크 비교·평가를 보는 상세 판이다. 상세 판은 넓은 화면에서 오른쪽에 늘 있고, 좁은 화면에서는 아래에서 열린다.
+
+프리셋 네 가지는 [`training-presets.json`](../engines/gpt_sovits/training-presets.json)에 있다. 값마다 막으려는 실패 사례와 하한·상한의 근거를 적고, 근거가 없는 끝에는 숫자를 채우지 않고 `verified: false` 와 이유를 남긴다.
+
+학습 설정의 규칙은 `GET /api/training/schema` 의 `json_schema` 한 문서에 있다. `$defs` 에 엔진마다 하나씩 있고 `engine` 의 값이 그중 하나를 고른다. 서버와 화면이 이 선언을 함께 쓴다.
+
+| 항목 | 뜻 |
+|---|---|
+| `x-step` | `{from, by}`. `from` 에서 센 간격에 맞아야 한다. `multipleOf` 는 0에서 세고 0.35 같은 소수를 잘못 거절할 수 있어 쓰지 않는다 |
+| `x-rules` | `field` 는 `limit` 보다 클 수 없다 |
+| `x-evidence` | 하한과 상한의 `verified` · `source` · `reason` |
+| `x-name` | 화면의 JSON 에 적는 이름 |
+
+화면은 이 문서로 Zod 의 `.strict()` 검사를 만든다([`settings-schema.js`](../studio/settings-schema.js)). 서버와 판정이 같은지는 `python -m unittest discover -s scripts -p test_settings_contract.py` 가 통과해야 할 글과 거절해야 할 글을 양쪽에 돌려 견준다(Node.js 필요). Zod 는 [`studio/vendor/zod.js`](../studio/vendor/zod.js) 한 파일로 묶어 두어 화면을 여는 데 Node.js 나 인터넷이 필요 없다. 버전을 올릴 때만 `studio/package.json` 을 고치고 `npm install && npm run vendor` 를 실행한다.
+
 - 어느 엔진이든 `GET /api/runs` 와 `/api/runs/<id>` 는 `run_id` · `dataset_id` · `status` · `failure_reason`(`code` · `message` · `stage` · `title` · `action`) · `parent_run_id` · `options_snapshot` 을 준다. 이 항목이 생기기 전의 실패는 원인을 추측하지 않고 `unclassified` 로 둔다.
-- `POST /api/train` 은 `{engine, options, parent_run_id, dataset_id}` 를 더 받는다. 모르는 키, 다른 타입, 범위나 간격(`step`)을 벗어난 값은 아무것도 시작하지 않고 422(`invalid_options`)로 답한다. 명령으로는 `retrain_job.py --options '{"gpt_epochs": 20}' --parent-run <run_id>` 다. `--options` 는 `--checkpoint-every` · `--style-checkpoint-every` 와 함께 쓰지 않는다.
-- `dataset_id` 를 주면 `parent_run_id` 가 학습한 그 스냅샷으로 다시 학습한다. 새 녹음을 검사해 넣는 단계를 건너뛰므로 조건만 바꾼 비교가 된다. 출발한 실행의 데이터와 다른 이름은 422, 스냅샷이 남아 있지 않으면 409다. 화면의 `이 실행과 같은 데이터로 학습` 이 이것이다. 명령으로는 `retrain_job.py --bundle <스냅샷 폴더>/pipeline_bundle.json` 이다.
-- 새 엔진은 `TrainingBackend.options_schema()` 에 옵션을 선언한다([`engines/training_options.py`](../engines/training_options.py)). `min` · `max` 에는 근거(`source_ref`)가 있어야 하고, 근거가 없으면 `null` 과 `확인 안 함` 메모로 남긴다. 둘 다 아니면 선언할 때 오류가 난다.
+- `POST /api/train` 은 `{engine, options, parent_run_id, dataset_id}` 를 더 받는다. 모르는 키, 다른 타입, 범위나 간격(`step`)을 벗어난 값은 아무것도 시작하지 않고 422(`invalid_options`)로 답한다. `error.issues` 에 항목마다 `{field, code, message}` 가 있다. 명령으로는 `retrain_job.py --options '{"gpt_epochs": 20}' --parent-run <run_id>` 다. `--options` 는 `--checkpoint-every` · `--style-checkpoint-every` 와 함께 쓰지 않는다.
+- `dataset_id` 를 주면 `parent_run_id` 가 학습한 그 스냅샷으로 다시 학습한다. 새 녹음을 검사해 넣는 단계를 건너뛰므로 조건만 바꾼 비교가 된다. 출발한 실행의 데이터와 다른 이름은 422, 스냅샷이 남아 있지 않으면 409다. 화면의 `출발한 실행과 같은 데이터로 학습` 이 이것이다. 명령으로는 `retrain_job.py --bundle <스냅샷 폴더>/pipeline_bundle.json` 이다.
+- 새 엔진은 `TrainingBackend.options_schema()` 에 옵션을 선언한다([`engines/training_options.py`](../engines/training_options.py)). `min` · `max` 에는 근거(`source_ref`)가 있어야 하고, 근거가 없으면 `null` 과 `확인 안 함` 메모로 남긴다. 둘 다 아니면 선언할 때 오류가 난다. 근거가 범위 전체에 맞지 않으면 `unverified` 에 이유를 적는다. 함께 쓸 수 없는 값은 `option_rules()` 에 선언한다.
 
 ## 4. 이렇게 정한 이유
 

@@ -1,0 +1,12 @@
+{
+  "name": "korean-tts-kit-studio",
+  "private": true,
+  "description": "브라우저에 함께 싣는 라이브러리를 한 파일로 묶을 때만 쓴다. 화면을 여는 데는 필요 없다.",
+  "scripts": {
+    "vendor": "esbuild vendor/zod-entry.js --bundle --minify --format=iife --global-name=zod --banner:js=\"/* zod 4.6.7, MIT License, Copyright (c) 2025 Colin McDonnell. vendor/zod-entry.js 로 만든 파일이라 직접 고치지 않는다. */\" --outfile=vendor/zod.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "zod": "4.6.7"
+  }
+}

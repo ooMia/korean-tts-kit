@@ -1153,9 +1153,10 @@ class LabStaticTests(unittest.TestCase):
         self.html = (STUDIO / "lab.html").read_text(encoding="utf-8")
         self.script = (STUDIO / "lab.js").read_text(encoding="utf-8")
 
-    def test_four_places_in_the_same_order_everywhere(self) -> None:
+    def test_six_places_in_one_order(self) -> None:
         tabs = re.findall(r'role="tab" id="tab-(\w+)"[^>]*>([^<]+)<', self.html)
-        self.assertEqual(tabs, [("synth", "합성"), ("history", "작업 기록"), ("experiments", "실험"), ("release", "평가·배포")])
+        self.assertEqual(tabs, [("check", "녹음 점검"), ("settings", "학습 설정"), ("history", "작업 기록"),
+                                ("experiments", "실험 비교"), ("release", "평가·배포"), ("synth", "합성")])
 
     def test_every_id_the_script_uses_exists(self) -> None:
         used = set(re.findall(r"\$\('([\w-]+)'\)", self.script)) | set(re.findall(r"fill\('(\w+)'", self.script))
@@ -1167,12 +1168,18 @@ class LabStaticTests(unittest.TestCase):
 
     def test_nothing_is_loaded_from_outside(self) -> None:
         self.assertNotRegex(self.html, r'(?:src|href)="https?:|@import|url\(')
-        self.assertNotIn("innerHTML", self.script)
+        for name in ("lab.js", "epochs.js", "settings-schema.js"):
+            self.assertNotIn("innerHTML", (STUDIO / name).read_text(encoding="utf-8"))
+
+    def test_the_words_hide_the_engine(self) -> None:
+        shown = re.sub(r"(?s)<style>.*?</style>", "", self.html) + self.script + (STUDIO / "epochs.js").read_text(encoding="utf-8")
+        self.assertNotRegex(shown, "(?i)gpt-?sovits|sovits")
 
     def test_script_syntax(self) -> None:
         if shutil.which("node") is None:
             self.skipTest("Node.js 가 없다")
-        subprocess.run(["node", "--check", str(STUDIO / "lab.js")], check=True)
+        for name in ("lab.js", "epochs.js", "settings-schema.js", "vendor/zod.js"):
+            subprocess.run(["node", "--check", str(STUDIO / name)], check=True)
 
 
 class StudioCoreNodeTests(unittest.TestCase):

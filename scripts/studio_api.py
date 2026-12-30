@@ -68,8 +68,8 @@ PAGES = {
     # app.html 은 session.js · ui-state.js 를 직접 부른다(page() 는 script 를 주입하지 않는다).
     "/": ("studio/app.html", ()),
     "/workbench/": ("studio/workbench.html", ("session.js", "ui-state.js", "guide.js", "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js")),
-    # 작업 기록 요약과 실험 상세를 오가는 화면. 학습 옵션 폼은 GET /api/training/schema 로만 그린다.
-    "/lab/": ("studio/lab.html", ("session.js", "lab.js")),
+    # 녹음 점검부터 배포까지 한 화면에서 하는 통합 워크벤치. 학습 옵션 폼은 GET /api/training/schema 로만 그린다.
+    "/lab/": ("studio/lab.html", ("session.js", "ui-state.js", "run-checkpoints.js", "training-data.js", "vendor/zod.js", "settings-schema.js", "epochs.js", "lab.js")),
     "/recorder/": ("recorder/recorder/index.html", ("session.js", "ui-state.js", "connect-recorder.js")),
     "/eval/": ("eval-ui/index.html", ("session.js", "ui-state.js", "connect-eval.js")),
     # 레거시 선형 허브(M6·N4). 원본 studio/index.html 은 file:// 오프라인 도구로 그대로 두고,
@@ -81,6 +81,7 @@ SHARED = {
     for name in (
         "session.js", "ui-state.js", "guide.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
         "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js", "lab.js", "training-data.js",
+        "settings-schema.js", "epochs.js", "vendor/zod.js",
     )
 }
 REFERENCE = {
@@ -102,11 +103,13 @@ ERROR_CODES = {
 class Problem(Exception):
     """요청을 들어줄 수 없다. status 는 HTTP 상태 코드다."""
 
-    def __init__(self, status: int, message: str, code: str | None = None, details: list[str] | None = None) -> None:
+    def __init__(self, status: int, message: str, code: str | None = None, details: list[str] | None = None,
+                 issues: list[dict] | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code or ERROR_CODES.get(status, "error")
         self.details = list(details) if details else []
+        self.issues = list(issues) if issues else []  # 화면이 입력 칸에 붙이는 [{field, code, message}]
 
 
 class Reply(NamedTuple):
@@ -951,7 +954,8 @@ class Studio:
             try:
                 values = self.training_backend().validate_options(self.project, fields["options"])
             except OptionsError as exc:
-                raise Problem(422, str(exc), code="invalid_options", details=exc.errors) from exc
+                raise Problem(422, str(exc), code="invalid_options", details=exc.errors,
+                              issues=[issue._asdict() for issue in exc.issues]) from exc
             arguments += ["--options", json.dumps({name: values[name] for name in fields["options"]})]
         if (parent := fields.get("parent_run_id")) is not None:
             if not isinstance(parent, str) or not registry.run_exists(self.project, parent):

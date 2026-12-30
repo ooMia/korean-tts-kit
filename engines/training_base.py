@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from engines.training_options import OptionPreset, OptionsError, OptionSpec, validate
+from engines.training_options import OptionPreset, OptionRule, OptionSpec, options_document, validate
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PREPARE_COMMAND = "docker compose up --build -d"  # 이미지 하나에 코드, 사전 학습 모델, 의존성이 모두 들어 있다
@@ -125,16 +125,17 @@ class TrainingBackend(ABC):
         """자주 쓰는 옵션 조합."""
         return ()
 
-    def option_conflicts(self, values: dict[str, Any]) -> list[str]:
-        """하나씩 보면 맞지만 함께 쓸 수 없는 값. 문구는 그대로 사용자에게 보인다."""
-        return []
+    def option_rules(self) -> tuple[OptionRule, ...]:
+        """하나씩 보면 맞지만 함께 쓸 수 없는 값의 조건."""
+        return ()
+
+    def options_document(self, project: Any) -> dict[str, Any]:
+        """이 엔진의 학습 옵션 전체를 적은 JSON Schema. 화면과 서버가 같은 것을 본다."""
+        return options_document(self.options_schema(project), self.option_rules())
 
     def validate_options(self, project: Any, options: Any) -> dict[str, Any]:
         """옵션을 이 엔진의 선언으로 검사하고 기본값을 채운다. 맞지 않으면 OptionsError."""
-        values = validate(self.options_schema(project), options)
-        if options and (conflicts := self.option_conflicts(values)):
-            raise OptionsError(conflicts)
-        return values
+        return validate(self.options_schema(project), options, self.option_rules())
 
     def check_profile(self, project: Any, model_profile: str | None) -> None:
         """이 프로필로 학습할 수 없으면 입력 오류를 낸다. 데이터를 읽기 전에 부른다."""

@@ -1,14 +1,18 @@
-/* 작업 기록(요약)과 실험(상세)을 오가는 화면. session.js 다음에 읽는다.
+/* 녹음 점검, 학습 설정, 작업 기록, 실험 비교, 평가·배포를 한 화면에서 하는 통합 워크벤치.
+   session.js, run-checkpoints.js, training-data.js, vendor/zod.js, settings-schema.js, epochs.js 다음에 읽는다.
    - 실행의 상태와 실패 이유는 GET /api/runs 의 공통 항목(engines/run_contract.py)만 읽는다. 여기서 원인을 추측하지 않는다.
-   - 학습 옵션 폼은 GET /api/training/schema 의 options_schema 만 보고 그린다. 엔진이 바뀌면 폼도 바뀐다.
+   - 학습 옵션 폼은 GET /api/training/schema 의 json_schema 만 보고 그린다. 엔진이 바뀌면 폼도 바뀐다.
    - 주소에 화면과 실행이 남는다: /lab/?view=experiments&run=<run_id>. 뒤로 가기와 링크 공유가 된다. */
 'use strict';
 (function () {
   const $ = function (id) { return document.getElementById(id); };
-  const VIEWS = ['synth', 'history', 'experiments', 'release'];
+  const VIEWS = ['check', 'settings', 'history', 'experiments', 'release', 'synth'];
   const NONE = '확인 안 함';
-  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false, pane = 'settings', dataFor = '', sound = null;
-  const PANES = { log: 'log', settings: 'settings', verdict: 'judged' };
+  let runs = [], home = null, schema = null, snapshots = null, selected = '', drawn = '', changes = {}, polling = false, pane = 'log', dataFor = '', sound = null;
+  let rules = null, pending = false, previous = null, picked = '', refused = [], summarized = '';
+  const PANES = { log: 'log', epochs: 'epochs', verdict: 'judged' };
+  const RECORDINGS = { ref: '참조 음성', eval: '평가 문장', train: '학습 문장' };
+  const WORK = { train: '학습', evaluate: '자동 평가', compare: '에포크 비교', scripts: '대본 대조', 'zero-shot': '사전 학습 모델 등록' };
   const player = make('audio');
 
   function make(tag, props, ...children) {
@@ -33,11 +37,10 @@
 
   function asked() {
     const query = new URLSearchParams(location.search);
-    return { view: VIEWS.includes(query.get('view')) ? query.get('view') : 'history', run: query.get('run') || '', model: query.get('model') || '' };
+    return { view: VIEWS.includes(query.get('view')) ? query.get('view') : 'check', run: query.get('run') || '', model: query.get('model') || '' };
   }
   function go(view, more, focus) {
     history.pushState(null, '', '/lab/?' + new URLSearchParams(Object.assign({ view: view }, more)));
-    changes = {};
     show();
     window.scrollTo(0, 0);
     if (focus) $('tab-' + view).focus();
@@ -49,7 +52,7 @@
       tab.setAttribute('aria-selected', view === now);
       tab.tabIndex = view === now ? 0 : -1;
       $(view).hidden = view !== now;
-      if (view === now) document.title = tab.textContent + ' · 한국어 TTS 키트';
+      if (view === now) document.title = tab.textContent + ' · 통합 워크벤치';
     });
     if (now !== 'experiments') { toggleDrawer(false); player.pause(); }
     if (now !== 'history') { selected = ''; $('sheet').hidden = true; }
@@ -100,6 +103,13 @@
     }) : [make('p', { className: 'muted' }, '아직 학습한 기록이 없습니다.')]));
     const run = runs.find(function (item) { return item.run_id === selected; });
     $('sheet').hidden = !run;
+    const work = home.work;
+    $('work').hidden = !work;
+    if (work) {
+      $('workTitle').textContent = (WORK[work.kind] || '작업') + ' ' + (work.running ? '진행 중' : work.stopped ? '멈춤' : work.code === 0 ? '끝남' : '끝까지 하지 못함');
+      $('stop').hidden = !work.running;
+      $('workLog').textContent = work.lines.join('\n') || '아직 출력이 없습니다.';
+    }
     if (!run) return;
     const found = reading(run);
     fill('sheetBody', make('h2', { id: 'sheetTitle' }, found.name + ' ', badge(found)), make('p', { className: 'muted' }, run.run_id + ' · ' + when(run.started_at)),
@@ -127,15 +137,9 @@
     const id = asked().run;
     return id ? runs.find(function (run) { return run.run_id === id; }) : runs[0];
   }
-  function amount(spec, value) {
-    if (value === undefined || value === null) return NONE;
-    return spec.type === 'boolean' ? (value ? '켬' : '끔') : String(value);
-  }
-  function range(spec) {
-    if (spec.type === 'boolean') return '켬 또는 끔';
-    if (spec.choices) return spec.choices.join(', ');
-    if (spec.min === null && spec.max === null) return NONE;
-    return (spec.min === null ? '하한 ' + NONE : spec.min) + ' ~ ' + (spec.max === null ? '상한 ' + NONE : spec.max);
+  function amount(value) {
+    if (value === undefined || value === null || Number.isNaN(value)) return NONE;
+    return typeof value === 'boolean' ? (value ? '켬' : '끔') : String(value);
   }
   function minutes(seconds) { return seconds >= 60 ? (seconds / 60).toFixed(1) + '분' : Math.round(seconds) + '초'; }
 
@@ -162,7 +166,7 @@
     compare(run);
     renderActions(run);
   }
-  /** 실행 한 줄에 학습 조건을 나란히 놓는다. 열은 options_schema 순서대로다. 기본값과 다른 값만 강조한다. */
+  /** 실행 한 줄에 학습 조건을 나란히 놓는다. 열은 학습 옵션을 선언한 순서대로다. 기본값과 다른 값만 강조한다. */
   function renderRuns(chosen) {
     const cell = function (label, ...inside) { return make('td', { 'data-label': label }, make('span', {}, ...inside)); };
     const states = { prod: ['prod', 'good'], staging: ['staging', ''], archived: ['archived', 'off'] };
@@ -171,15 +175,15 @@
       const [text, look] = !model ? ['등록 안 됨', 'off'] : id === home.serving.prod ? states.prod : id === home.serving.canary ? ['canary', ''] : states[model.status] || [model.status, 'off'];
       return make('span', { className: 'badge ' + look }, text);
     };
-    fill('runsHead', ...['실행', '데이터셋', ...schema.options_schema.map(function (spec) { return spec.label; }), '결과', '상태'].map(function (text) { return make('th', { scope: 'col' }, text); }));
+    fill('runsHead', ...['실행', '데이터셋', ...rules.fields.map(function (field) { return field.title; }), '결과', '상태'].map(function (text) { return make('th', { scope: 'col' }, text); }));
     const rows = runs.map(function (run) {
       const found = reading(run), on = run === chosen;
       const pick = make('button', { type: 'button', 'aria-pressed': String(on) }, run.run_id);
       const row = make('tr', { className: 'pick' + (on ? ' on' : '') }, cell('실행', pick, make('small', { className: 'under' }, run.dataset_id || NONE)), cell('데이터셋', run.dataset_id || NONE),
-        ...schema.options_schema.map(function (spec) {
-          const value = run.options_snapshot ? run.options_snapshot[spec.name] : undefined;
-          const text = amount(spec, value);
-          return cell(spec.label, value !== undefined && value !== spec.default ? make('b', { title: '기본값 ' + amount(spec, spec.default) }, text) : text);
+        ...rules.fields.map(function (field) {
+          const value = run.options_snapshot ? run.options_snapshot[field.name] : undefined;
+          const text = amount(value);
+          return cell(field.title, value !== undefined && value !== field.default ? make('b', { title: '기본값 ' + amount(field.default) }, text) : text);
         }),
         cell('결과', make('span', { className: 'badge ' + found.badge[1] }, found.badge[0]), run.failure_reason ? make('small', {}, found.title) : null), cell('상태', state(run.run_id)));
       row.addEventListener('click', function () { choose(run.run_id, true); });
@@ -188,7 +192,7 @@
     // 학습하지 않은 모델(base 등)은 비교 기준으로만 보여 준다
     const plain = home.models.filter(function (model) { return !runs.some(function (run) { return run.run_id === model.id; }); }).map(function (model) {
       return make('tr', {}, cell('실행', model.id), cell('데이터셋', model.dataset_version || '없음'),
-        ...schema.options_schema.map(function (spec) { return cell(spec.label, model.trained ? NONE : '–'); }), cell('결과', model.trained ? NONE : '사전 학습'), cell('상태', state(model.id)));
+        ...rules.fields.map(function (field) { return cell(field.title, model.trained ? NONE : '–'); }), cell('결과', model.trained ? NONE : '사전 학습'), cell('상태', state(model.id)));
     });
     fill('runsBody', ...rows, ...plain);
   }
@@ -278,106 +282,188 @@
     $('useReason').textContent = why(model, gate, busy);
   }
 
-  // --- 다음 실행 조건. changes 에는 기본값과 다른 것만 둔다 ---
+  // --- 녹음 점검 ---
+
+  /** 지금 할 일 하나. 버튼이 가리키는 곳과 문구를 함께 정한다. */
+  function checkNext() {
+    const short = ['ref', 'eval', 'train'].find(function (kind) { return home.recordings[kind].done < (kind === 'train' ? home.minimum : home.recordings[kind].total); });
+    if (short) return ['/recorder/?set=' + short, RECORDINGS[short] + ' 녹음하기'];
+    return home.reference_problem ? ['/recorder/?set=ref', '참조 음성 다시 녹음'] : ['/lab/?view=settings', '학습 설정으로'];
+  }
+  function entry(title, note, link) {
+    return make('div', { className: 'line' }, make('div', {}, make('strong', {}, title), note ? make('div', { className: 'muted' }, note) : null), link ? make('div', { className: 'actions' }, link) : null);
+  }
+  function word(kind, count) { return count.done < count.total ? count.done ? '이어서 하기' : '녹음하기' : kind === 'ref' ? '다시 녹음' : '녹음 보기'; }
+  async function renderCheck() {
+    const [href, label] = checkNext(), running = !!home.work && home.work.running;
+    $('checkNext').href = href;
+    $('checkNext').textContent = label;
+    fill('counts', ...Object.entries(RECORDINGS).map(function ([kind, name]) {
+      const count = home.recordings[kind];
+      return entry(name + ' ' + count.done + ' / ' + count.total, { ref: '합성할 때 목소리의 기준이 됩니다.', eval: '학습에 넣지 않고 자동 평가와 청취 비교에 씁니다.', train: '학습에 씁니다. ' + home.minimum + '개부터 학습할 수 있습니다.' }[kind],
+        make('a', { className: 'button', href: '/recorder/?set=' + kind, 'aria-label': name + ' ' + word(kind, count) }, word(kind, count)));
+    }));
+    const key = JSON.stringify([home.recordings, home.reference_problem, running, home.work && home.work.started_at]);
+    if (key === summarized) return;
+    try {
+      const [spec, data] = await Promise.all([studio.json('/api/voice-spec'), studio.json('/api/training/data')]);
+      const ref = spec.ref, limits = spec.limits;
+      fill('reference', !ref.exists ? entry('참조 음성이 아직 없습니다', '')
+        : entry(home.reference_problem ? '참조 음성' : '참조 음성을 써도 됩니다', (ref.duration_sec === null ? '길이를 읽지 못했습니다' : ref.duration_sec + '초') + ' · ' + (ref.sample_rate || '?') + 'Hz · ' + (ref.bit_depth || '?') + '비트. 기준은 ' + limits.min_sec + '~' + limits.max_sec + '초입니다.',
+          make('a', { className: 'button', href: '/workbench/?tab=dataset' }, '검사 기준 보기')));
+      trainingData.render($('trainingData'), data, {
+        running: running,
+        check: function () { act('/api/scripts/check', '대본 대조를 시작했습니다.'); },
+        settle: function (button, id, text) {
+          button.disabled = true;
+          act('/api/scripts/' + id + (text === null ? '/confirm' : '/text'), text === null ? '확인했습니다.' : '대본을 고쳤습니다. 다음 학습부터 반영됩니다.', text === null ? undefined : { text: text });
+        }
+      });
+      summarized = key;
+    } catch (error) { fill('reference', make('p', { className: 'bad' }, '참조 음성과 대본을 읽지 못했습니다. ' + error.message)); }
+  }
+
+  // --- 학습 설정. changes 에는 기본값과 다른 것만 둔다. 검사는 폼과 JSON 이 모두 settingsSchema 한 곳에서 한다 ---
 
   function same(a, b) { return JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort()); }
   function differing(options) {
-    return Object.fromEntries(schema.options_schema.filter(function (spec) { return spec.name in options && options[spec.name] !== spec.default; })
-      .map(function (spec) { return [spec.name, options[spec.name]]; }));
-  }
-  /** 서버와 같은 기준으로 미리 알려 준다. 최종 판정은 서버가 한다. */
-  function problem(spec, value) {
-    if (spec.type === 'integer' && !Number.isInteger(value)) return '정수를 입력하세요.';
-    if (spec.type === 'number' && !Number.isFinite(value)) return '숫자를 입력하세요.';
-    if (spec.min !== null && value < spec.min) return spec.min + ' 이상이어야 합니다.';
-    if (spec.max !== null && value > spec.max) return spec.max + ' 이하여야 합니다.';
-    const steps = spec.step ? (value - (spec.min || 0)) / spec.step : 0;
-    if (Math.abs(steps - Math.round(steps)) > 1e-6) return (spec.min || 0) + '부터 ' + spec.step + ' 간격이어야 합니다.';
-    return '';
+    return Object.fromEntries(rules.fields.filter(function (field) { return field.name in options && options[field.name] !== field.default; })
+      .map(function (field) { return [field.name, options[field.name]]; }));
   }
   function source(text) {
-    const upstream = /^([\w.-]+\/[\w.-]+)@([0-9a-f]{40}):(.+)$/.exec(text);
-    return upstream ? make('a', { href: 'https://github.com/' + upstream[1] + '/blob/' + upstream[2] + '/' + upstream[3], target: '_blank', rel: 'noreferrer' }, upstream[3])
-      : make('span', {}, text.split(':').pop());
+    const upstream = /^([\w.-]+\/[\w.-]+)@([0-9a-f]{40}):(.+)$/.exec(text), own = /^https:\/\/github\.com\/[\w./-]+\/(issues|pull)\/(\d+)$/.exec(text);
+    const link = function (href, label) { return make('a', { href: href, target: '_blank', rel: 'noreferrer' }, label); };
+    if (upstream) return link('https://github.com/' + upstream[1] + '/blob/' + upstream[2] + '/' + upstream[3], upstream[3]);
+    return own ? link(text, (own[1] === 'pull' ? 'PR ' : '이슈 ') + own[2]) : make('span', {}, text.split(':').pop());
   }
-  function field(spec) {
-    const id = 'option-' + spec.name;
+  /** 하한과 상한 하나씩: 값과 근거, 확인하지 못했으면 이유. */
+  function ending(name, value, found) {
+    return make('small', { style: 'display:block' }, name + ' ' + (value === undefined || value === null ? '' : value + ' '), found.verified ? source(found.source) : make('span', { className: 'badge changed' }, NONE), found.verified ? null : ' ' + found.reason);
+  }
+  function field(item) {
+    const id = 'option-' + item.name, step = item['x-step'], known = item.minimum !== undefined && item.maximum !== undefined;
     let input, slider = null;
-    if (spec.type === 'boolean') input = make('input', { id: id, type: 'checkbox' });
-    else if (spec.choices) input = make('select', { id: id }, ...spec.choices.map(function (choice, index) { return new Option(choice, index); }));
+    if (item.type === 'boolean') input = make('input', { id: id, type: 'checkbox' });
+    else if (item.enum) input = make('select', { id: id }, ...item.enum.map(function (choice, index) { return new Option(choice, index); }));
     else {
-      const limits = Object.fromEntries(['min', 'max', 'step'].filter(function (key) { return spec[key] !== null; }).map(function (key) { return [key, spec[key]]; }));
-      input = make('input', Object.assign({ id: id, type: 'number', inputMode: spec.type === 'integer' ? 'numeric' : 'decimal' }, limits));
+      const limits = Object.fromEntries([['min', item.minimum], ['max', item.maximum], ['step', step ? step.by : 'any']].filter(function (pair) { return pair[1] !== undefined; }));
+      input = make('input', Object.assign({ id: id, type: 'number', inputMode: item.type === 'integer' ? 'numeric' : 'decimal' }, limits));
       // 양 끝을 아는 옵션만 막대로도 고른다. 모르는 끝을 지어내지 않는다
-      if (spec.min !== null && spec.max !== null) {
-        slider = make('input', Object.assign({ id: id + '-slider', type: 'range', 'aria-label': spec.label + ' 막대' }, limits));
+      if (known) {
+        slider = make('input', Object.assign({ id: id + '-slider', type: 'range', 'aria-label': item.title + ' 막대' }, limits));
         slider.addEventListener('input', function () { put(Number(slider.value)); write(); });
       }
     }
-    const put = function (value) { if (value === spec.default) delete changes[spec.name]; else changes[spec.name] = value; };
+    const put = function (value) { if (value === item.default) delete changes[item.name]; else changes[item.name] = value; picked = ''; };
     input.setAttribute('aria-describedby', id + '-help ' + id + '-error');
     input.addEventListener('input', function () {
-      put(spec.type === 'boolean' ? input.checked : spec.choices ? spec.choices[+input.value] : input.value.trim() === '' ? NaN : Number(input.value));
+      put(item.type === 'boolean' ? input.checked : item.enum ? item.enum[+input.value] : input.value.trim() === '' ? NaN : Number(input.value));
       if (slider && Number.isFinite(input.valueAsNumber)) slider.value = input.value;
+      refused = [];
       review();
     });
-    const reset = make('button', { type: 'button', id: id + '-reset', 'aria-label': spec.label + ' 원복' }, '원복');
-    reset.addEventListener('click', function () { delete changes[spec.name]; write(); input.focus(); });
-    const sources = [...new Set(['min', 'max', 'choices'].map(function (key) { return spec.source_ref[key]; }).filter(Boolean))];
-    return make('div', { className: 'option' }, make('label', { htmlFor: id }, spec.label), make('div', { className: 'control' }, slider, input),
+    const reset = make('button', { type: 'button', id: id + '-reset', 'aria-label': item.title + ' 기본값으로' }, '기본값으로');
+    reset.addEventListener('click', function () { delete changes[item.name]; refused = []; write(); input.focus(); });
+    const proof = item['x-evidence'];
+    return make('div', { className: 'option' }, make('label', { htmlFor: id }, item.title), make('div', { className: 'control' }, slider, input),
       make('div', { className: 'spread' }, make('span', { id: id + '-state' }), reset), make('p', { id: id + '-error', className: 'bad' }),
-      make('div', { id: id + '-help' }, make('small', {}, '범위 ' + range(spec) + '. ' + spec.help), spec.note ? make('p', {}, make('small', {}, spec.note)) : null),
-      sources.length ? make('small', {}, '범위의 근거 ', ...sources.flatMap(function (text, index) { return index ? [', ', source(text)] : [source(text)]; })) : null);
+      make('div', { id: id + '-help' }, make('small', {}, item.description),
+        ...(proof.minimum ? [ending('하한', item.minimum, proof.minimum), ending('상한', item.maximum, proof.maximum)] : [])));
   }
   /** changes 를 입력 칸에 옮긴다. 칸을 다시 만들지 않아 쓰던 자리를 잃지 않는다. */
   function write() {
-    schema.options_schema.forEach(function (spec) {
-      const input = $('option-' + spec.name), slider = $('option-' + spec.name + '-slider'), value = spec.name in changes ? changes[spec.name] : spec.default;
-      if (spec.type === 'boolean') input.checked = value;
-      else input.value = spec.choices ? spec.choices.indexOf(value) : value;
+    rules.fields.forEach(function (item) {
+      const input = $('option-' + item.name), slider = $('option-' + item.name + '-slider'), value = item.name in changes ? changes[item.name] : item.default;
+      if (item.type === 'boolean') input.checked = value;
+      else input.value = item.enum ? item.enum.indexOf(value) : value;
       if (slider) slider.value = value;
     });
     review();
   }
+  function swap(next, id) {
+    previous = { changes: changes, picked: picked };
+    changes = Object.assign({}, next);
+    picked = id || '';
+    refused = [];
+    write();
+  }
   function presets(run) {
-    const own = run && run.options_snapshot ? [{ id: 'same-run', label: '이 실행과 같은 조건', help: run.run_id + '에서 쓴 값입니다.', options: differing(run.options_snapshot) }] : [];
+    const own = run && run.options_snapshot ? [{ id: 'same-run', label: '출발한 실행과 같은 조건', help: run.run_id + '에서 쓴 값입니다.', options: differing(run.options_snapshot), prevents: [], bounds: {} }] : [];
     return schema.presets.concat(own);
   }
+  /** 고른 프리셋의 설명. 막으려는 실패 사례와 값의 근거를 보여 준다. */
+  function describe(preset) {
+    if (!preset) return [make('p', { className: 'muted' }, Object.keys(changes).length ? '프리셋과 다른 값입니다.' : '이 PC의 기본값입니다.')];
+    const names = Object.keys(preset.bounds);
+    return [make('p', { className: 'muted' }, preset.help),
+      ...(preset.prevents.length ? [make('h3', {}, '막으려는 실패 사례'), make('ul', { className: 'basis' }, ...preset.prevents.map(function (item) { return make('li', {}, make('b', {}, item.case), make('small', { style: 'display:block' }, item.detail + ' ', source(item.source))); }))] : []),
+      ...(names.length ? [make('h3', {}, '이 프리셋에서 지킬 범위'), make('ul', { className: 'basis' }, ...names.map(function (name) {
+        const low = preset.bounds[name].min, high = preset.bounds[name].max;
+        if (low.verified && high.verified && low.value === high.value) return make('li', {}, rules.byName[name].title, ending('고정', low.value, low));
+        return make('li', {}, rules.byName[name].title, ending('하한', low.value, low), ending('상한', high.value, high));
+      }))] : [])];
+  }
+  function changeList(items) {
+    return make('ul', { className: 'changes' }, ...items.map(function (item) { return make('li', {}, item.label, make('b', {}, amount(item.from) + ' → ' + amount(item.to))); }));
+  }
   function review() {
-    const run = current(), wrong = [];
-    schema.options_schema.forEach(function (spec) {
-      const text = spec.name in changes ? problem(spec, changes[spec.name]) : '';
-      if (text) wrong.push(spec.label);
-      $('option-' + spec.name + '-error').textContent = text;
-      $('option-' + spec.name).setAttribute('aria-invalid', String(!!text));
-      const changed = spec.name in changes, own = run && run.options_snapshot ? run.options_snapshot[spec.name] : undefined;
-      $('option-' + spec.name + '-reset').hidden = !changed;
-      const chip = changed ? make('span', { className: 'badge changed' }, '변경됨: ' + amount(spec, spec.default) + ' → ' + (text ? '확인 필요' : amount(spec, changes[spec.name]))) : make('small', {}, '기본값과 같음');
-      fill('option-' + spec.name + '-state', chip, own !== undefined && own !== spec.default ? make('small', {}, ' · 이 실행은 ' + amount(spec, own)) : null);
+    const run = current(), found = settingsSchema.check(rules, changes).concat(refused), wrong = [];
+    rules.fields.forEach(function (item) {
+      const issue = found.find(function (one) { return one.field === item.name; }), text = issue ? issue.message : '', id = 'option-' + item.name;
+      if (issue) wrong.push(item.title);
+      $(id + '-error').textContent = text;
+      $(id).setAttribute('aria-invalid', String(!!text));
+      const changed = item.name in changes, own = run && run.options_snapshot ? run.options_snapshot[item.name] : undefined;
+      $(id + '-reset').hidden = !changed;
+      const chip = changed ? make('span', { className: 'badge changed' }, '변경됨: ' + amount(item.default) + ' → ' + (text ? '확인 필요' : amount(changes[item.name]))) : make('small', {}, '기본값과 같음');
+      fill(id + '-state', chip, own !== undefined && own !== item.default ? make('small', {}, ' · 출발한 실행은 ' + amount(own)) : null);
     });
-    let matched = null;
-    fill('presets', ...presets(run).map(function (preset) {
-      const on = !matched && same(changes, preset.options);
-      if (on) matched = preset;
-      const button = make('button', { type: 'button', 'aria-pressed': String(on) }, preset.label);
+    const all = presets(run), equal = all.filter(function (preset) { return same(changes, differing(preset.options)); });
+    const matched = equal.find(function (preset) { return preset.id === picked; }) || (Object.keys(changes).length ? equal[0] : undefined);
+    const focused = document.activeElement && document.activeElement.dataset.preset;
+    fill('presets', ...all.map(function (preset) {
+      const button = make('button', { type: 'button', 'aria-pressed': String(preset === matched) }, preset.label);
       button.dataset.preset = preset.id;
-      button.addEventListener('click', function () {
-        changes = Object.assign({}, preset.options);
-        write();
-        document.querySelector('[data-preset="' + preset.id + '"]').focus();
-      });
+      button.addEventListener('click', function () { swap(differing(preset.options), preset.id); });
       return button;
-    }), matched ? null : make('span', { className: 'badge changed', style: 'align-self:center' }, '직접 조정'));
-    $('presetHelp').textContent = matched ? matched.help : '기본값에서 필요한 항목만 바꿨습니다.';
-    const count = Object.keys(changes).length, hidden = schema.options_schema.filter(function (spec) { return spec.advanced && spec.name in changes; }).length;
+    }), make('span', { className: 'badge ' + (matched || !Object.keys(changes).length ? 'off' : 'changed'), style: 'align-self:center' }, matched ? '프리셋' : Object.keys(changes).length ? '사용자 지정' : '기본값'));
+    if (focused) document.querySelector('[data-preset="' + focused + '"]').focus();
+    fill('presetDetail', ...describe(matched));
+    const items = settingsSchema.diff(rules, {}, changes), hidden = rules.fields.filter(function (item) { return item['x-advanced'] && item.name in changes; }).length;
     $('advanced').textContent = '고급 파라미터 조정' + (hidden ? ' (' + hidden + '개 바꿈)' : '');
-    $('diff').textContent = count ? '기본값에서 ' + count + '개를 바꿨습니다.' : '기본 설정과 같습니다.';
-    $('resetAll').disabled = !count;
-    const reason = !schema.trains ? '지금 엔진으로는 학습할 수 없습니다.' : home.work && home.work.running ? '다른 작업이 끝난 뒤에 시작할 수 있습니다.'
-      : home.missing.length && !sameData(run) ? '먼저 녹음하세요: ' + home.missing.join(', ') : wrong.length ? '값을 확인하세요: ' + wrong.join(', ') : '';
+    $('diff').textContent = items.length ? '기본값에서 ' + items.length + '개를 바꿨습니다. ' + items.map(function (item) { return item.label + ' ' + amount(item.from) + ' → ' + amount(item.to); }).join(', ') : '이 PC의 기본값과 같습니다.';
+    if (!pending) { $('json').value = settingsSchema.write(rules, changes); reviewJson(); }
+    $('form').disabled = pending;
+    $('formLock').hidden = !pending;
+    $('resetAll').disabled = pending || !items.length;
+    $('undo').disabled = pending || !previous;
+    const reason = !schema.trains ? '지금 엔진으로는 학습할 수 없습니다.' : pending ? 'JSON에서 고친 내용을 적용하거나 버린 뒤에 시작할 수 있습니다.' : home.work && home.work.running ? '다른 작업이 끝난 뒤에 시작할 수 있습니다.'
+      : home.reference_problem ? '참조 음성을 바꿔야 학습할 수 있습니다. 녹음 점검에서 확인하세요.'
+        : home.missing.length && !sameData(run) ? '먼저 녹음하세요: ' + home.missing.join(', ') : wrong.length ? '값을 확인하세요: ' + wrong.join(', ') : '';
     $('start').disabled = !!reason;
     $('startReason').textContent = reason;
     $('startReason').className = 'muted';
+    emphasize();
+  }
+  /** JSON 칸을 다시 읽는다. 폼과 다르면 pending 이고, 적용할 때까지 폼을 잠근다. */
+  function reviewJson() {
+    const text = $('json').value, found = settingsSchema.read(rules, text), items = found.values && !found.issues.length ? settingsSchema.diff(rules, changes, found.values) : [];
+    const lines = text.split('\n'), bad = new Set(found.issues.map(function (issue) { return issue.line; }));
+    fill('gutter', ...lines.flatMap(function (_, index) { return [index ? '\n' : '', bad.has(index + 1) ? make('b', {}, index + 1) : String(index + 1)]; }));
+    $('json').style.height = Math.max(8, lines.length) * 21 + 22 + 'px';
+    $('json').setAttribute('aria-invalid', String(pending && !!found.issues.length));
+    $('jsonStatus').className = !pending ? 'muted' : found.issues.length ? 'bad' : '';
+    $('jsonStatus').textContent = !pending ? found.issues.length ? '입력 칸에 고칠 값이 있습니다.' : '입력 칸과 같습니다.'
+      : found.issues.length ? '고칠 곳이 ' + found.issues.length + '군데 있습니다. 고쳐야 적용할 수 있습니다.' : items.length ? '적용하면 ' + items.length + '개가 바뀝니다. 적지 않은 항목은 기본값이 됩니다.' : '글만 다르고 값은 같습니다.';
+    fill('jsonIssues', ...found.issues.map(function (issue) {
+      const button = make('button', { type: 'button' }, make('b', {}, issue.line + '번째 줄' + (issue.field === null ? '' : ' · ' + (rules.byName[issue.field] ? rules.byName[issue.field].title : '"' + issue.field + '"'))), ' ' + issue.message);
+      button.addEventListener('click', function () { $('json').focus(); $('json').setSelectionRange(issue.start, issue.end); });
+      return make('li', {}, button);
+    }));
+    fill('jsonDiff', pending && items.length ? changeList(items) : null);
+    $('jsonActions').hidden = !pending;
+    $('applyJson').disabled = !!found.issues.length;
+    return found;
   }
   /** 조건만 바꿔 비교하려면 데이터가 같아야 한다. 스냅샷이 남아 있을 때만 고를 수 있다. */
   function sameData(run) { return !!run && run.dataset_ready && $('sameData').checked; }
@@ -389,16 +475,40 @@
     $('sameDataHelp').textContent = !run.dataset_ready ? '이 실행의 데이터가 남아 있지 않아 지금 녹음으로 학습합니다.'
       : $('sameData').checked ? run.dataset_id + '을 그대로 씁니다. 그 뒤에 한 녹음은 들어가지 않습니다.' : '지금까지 한 녹음을 검사해 새 데이터로 학습합니다.';
   }
-  function renderDrawer(run) {
-    fill('drawerTitle', run ? run.run_id + ' ' : '첫 학습', run ? badge(reading(run)) : null);
-    $('origin').textContent = run ? '이 실행에서 출발해 새로 학습합니다. 원래 기록은 바뀌지 않습니다.' : '첫 학습의 조건입니다.';
+  function renderSettings() {
+    const run = current();
+    $('origin').textContent = run ? run.run_id + '에서 출발해 새로 학습합니다. 원래 기록은 바뀌지 않습니다.' : '첫 학습의 조건입니다.';
     if (!$('mainFields').children.length && !$('fields').children.length) {
-      fill('mainFields', ...schema.options_schema.filter(function (spec) { return !spec.advanced; }).map(field));
-      fill('fields', ...schema.options_schema.filter(function (spec) { return spec.advanced; }).map(field));
+      fill('mainFields', ...rules.fields.filter(function (item) { return !item['x-advanced']; }).map(field));
+      fill('fields', ...rules.fields.filter(function (item) { return item['x-advanced']; }).map(field));
       $('advanced').hidden = !$('fields').children.length;
     }
     renderData(run);
     if ($('settings').contains(document.activeElement)) review(); else write();
+  }
+  async function start() {
+    const run = current(), body = { engine: schema.engine_id, options: changes }, items = settingsSchema.diff(rules, {}, changes);
+    if (run) body.parent_run_id = run.run_id;
+    if (sameData(run)) body.dataset_id = run.dataset_id;
+    if (!await confirmed('학습하는 동안 합성은 쉽니다. ' + (sameData(run) ? run.dataset_id + '을 그대로 씁니다. ' : '지금까지 한 녹음으로 학습합니다. ') + (items.length ? '기본값에서 바꾼 조건은 아래와 같습니다.' : '조건은 모두 기본값입니다.'), '새 학습을 시작할까요?', '학습 시작', items)) return;
+    $('start').disabled = true;
+    try {
+      await post('/api/train', body);
+      go('history', {}, true);
+      say('학습을 시작했습니다. 준비가 끝나면 아래 기록에 나타납니다.');
+      await refresh();
+    } catch (error) {
+      refused = (error.issues || []).filter(function (issue) { return rules.byName[issue.field]; });
+      review();
+      $('startReason').textContent = error.message;
+      $('startReason').className = 'bad';
+    }
+  }
+
+  // --- 실행 상세 ---
+
+  function renderDrawer(run) {
+    fill('drawerTitle', run ? run.run_id + ' ' : '실행 상세', run ? badge(reading(run)) : null);
     renderPane();
   }
   function renderPane() {
@@ -408,7 +518,17 @@
       $(panel).hidden = name !== pane;
     });
     if (pane === 'log') renderLog();
+    if (pane === 'epochs') renderEpochs();
     emphasize();
+  }
+  function renderEpochs() {
+    const run = current();
+    if (!run) { fill('epochs', make('p', { className: 'muted' }, '아직 실행이 없습니다.')); return; }
+    epochs.render($('epochs'), {
+      make: make, run: run.run_id, working: !!home.work && home.work.running, confirmed: confirmed, changed: refresh,
+      current: function () { return pane === 'epochs' && asked().view === 'experiments' && (current() || {}).run_id === run.run_id; },
+      evaluate: function (model) { go('release', { model: model }, true); }
+    });
   }
   async function renderLog() {
     const run = current();
@@ -426,22 +546,6 @@
     document.body.classList.toggle('drawer-open', open);
     $('openDrawer').setAttribute('aria-expanded', String(open));
     emphasize();
-  }
-  async function start() {
-    const run = current(), body = { engine: schema.engine_id, options: changes };
-    if (run) body.parent_run_id = run.run_id;
-    if (sameData(run)) body.dataset_id = run.dataset_id;
-    $('start').disabled = true;
-    try {
-      await post('/api/train', body);
-      go('history', {}, true);
-      say('학습을 시작했습니다. 준비가 끝나면 아래 기록에 나타납니다.');
-      await refresh();
-    } catch (error) {
-      $('start').disabled = false;
-      $('startReason').textContent = error.message;
-      $('startReason').className = 'bad';
-    }
   }
 
   // --- 평가·배포 ---
@@ -486,10 +590,12 @@
     $('deployReason').textContent = why(chosen, gate, busy);
     emphasize();
   }
-  function confirmed(text) {
+  function confirmed(text, title, action, items) {
     return new Promise(function (resolve) {
       const box = $('confirm');
-      $('confirmText').textContent = text;
+      $('confirmTitle').textContent = title || '바꾸기 전에 확인하세요';
+      $('confirmOk').textContent = action || '바꾸기';
+      fill('confirmText', text, items && items.length ? changeList(items) : null);
       box.returnValue = '';
       box.onclose = function () { emphasize(); resolve(box.returnValue === 'ok'); };
       box.showModal();
@@ -498,6 +604,7 @@
   }
   async function act(path, done, body) {
     try { await post(path, body); say(done); } catch (error) { say(error.message, true); }
+    drawn = summarized = '';  // 대본처럼 상태 요약에 나오지 않는 것이 바뀌었을 수 있다
     await refresh();
   }
 
@@ -511,6 +618,8 @@
     const busy = home.work && home.work.running;
     fill('place', make('b', { className: busy || home.missing.length ? '' : 'good' }, busy ? '작업 중' : home.missing.length ? '녹음이 더 필요함' : '학습할 수 있음'), make('br'), location.host);
     const view = asked().view;
+    if (view === 'check') renderCheck();
+    if (view === 'settings') renderSettings();
     if (view === 'history') renderHistory();
     if (view === 'experiments') renderExperiment();
     if (view === 'release') renderRelease();
@@ -526,8 +635,9 @@
       if (/^컨테이너|^토큰/.test($('notice').textContent)) say('');
       const work = found[1].work;
       if (work && !work.running && work.code && home && home.work && home.work.running) say('작업이 끝까지 가지 못했습니다. ' + (work.lines[work.lines.length - 1] || ''), true);
-      const key = JSON.stringify([found[0], Object.assign({}, found[1], { work: work && [work.running, work.code] }), found[3]]);
+      const key = JSON.stringify([found[0], Object.assign({}, found[1], { work: work && [work.running, work.code, asked().view === 'history' && work.lines] }), found[3]]);
       runs = found[0].runs; home = found[1]; schema = found[2]; snapshots = found[3];
+      rules = rules || settingsSchema.compile(schema.json_schema, schema.engine_id);
       if (key !== drawn) { drawn = key; render(); }
     } catch (error) {
       $('tokenForm').hidden = error.status !== 401;
@@ -544,7 +654,34 @@
       go(VIEWS[(index + step + tabs.length) % tabs.length], {}, true);
     });
   });
-  $('prepare').addEventListener('click', function () { go('experiments', {}, true); toggleDrawer(true); });
+  $('prepare').addEventListener('click', function () { go('settings', {}, true); });
+  $('toSettings').addEventListener('click', function () {
+    const run = current(), own = run && presets(run).find(function (preset) { return preset.id === 'same-run'; });
+    if (own && !pending) { previous = { changes: changes, picked: picked }; changes = own.options; picked = 'same-run'; refused = []; }
+    go('settings', run ? { run: run.run_id } : {}, true);
+    if (run && !own) say('이 실행은 조건이 기록되지 않아 기본값에서 시작합니다.');
+  });
+  $('checkNext').addEventListener('click', function (event) {
+    if (!$('checkNext').getAttribute('href').startsWith('/lab/')) return;
+    event.preventDefault();
+    go('settings', {}, true);
+  });
+  $('stop').addEventListener('click', async function () { if (await confirmed('하던 작업을 멈춥니다. 멈춘 학습은 이어서 할 수 없습니다.', '작업을 멈출까요?', '멈추기')) act('/api/stop', '작업을 멈췄습니다.'); });
+  $('json').addEventListener('input', function () {
+    pending = $('json').value !== settingsSchema.write(rules, changes);
+    reviewJson();
+    review();
+  });
+  $('json').addEventListener('scroll', function () { $('gutter').scrollTop = $('json').scrollTop; });
+  $('applyJson').addEventListener('click', function () {
+    const found = reviewJson();
+    if (found.issues.length) return;
+    pending = false;
+    swap(differing(found.values));
+    $('json').focus();
+  });
+  $('dropJson').addEventListener('click', function () { pending = false; review(); $('json').focus(); });
+  $('undo').addEventListener('click', function () { const back = previous; previous = { changes: changes, picked: picked }; changes = back.changes; picked = back.picked; refused = []; write(); });
   $('closeSheet').addEventListener('click', closeSheet);
   $('openDrawer').addEventListener('click', function () { toggleDrawer(true); $('closeDrawer').focus({ preventScroll: true }); });
   $('closeDrawer').addEventListener('click', function () { toggleDrawer(false); $('openDrawer').focus(); });
@@ -563,15 +700,8 @@
     });
   });
   $('openLog').addEventListener('click', function () { openPane('log'); });
-  $('sameRun').addEventListener('click', function () {
-    const own = presets(current()).find(function (preset) { return preset.id === 'same-run'; });
-    openPane('settings');
-    if (!own) { $('startReason').textContent = '이 실행은 조건이 기록되지 않았습니다.'; return; }
-    changes = own.options;
-    write();
-  });
   $('sameData').addEventListener('change', function () { renderData(current()); review(); });
-  $('resetAll').addEventListener('click', function () { changes = {}; write(); $('start').focus(); });
+  $('resetAll').addEventListener('click', function () { swap({}); $('undo').focus(); });
   ['playBaseline', 'playRun'].forEach(function (id) { $(id).addEventListener('click', function () { play($(id)); }); });
   ['pause', 'ended'].forEach(function (kind) { player.addEventListener(kind, function () { ['playBaseline', 'playRun'].forEach(function (id) { $(id).textContent = $(id).textContent.replace('■', '▶'); }); }); });
   $('again').addEventListener('click', function () { act('/api/models/' + encodeURIComponent(current().run_id) + '/evaluate', '자동 평가를 시작했습니다.'); });
@@ -616,7 +746,7 @@
     if (event.key !== 'Escape' || $('confirm').open) return;
     if (document.body.classList.contains('drawer-open')) { if ($('closeDrawer').getClientRects().length) $('closeDrawer').click(); } else if (!$('sheet').hidden) closeSheet();
   });
-  window.addEventListener('popstate', function () { changes = {}; show(); });
+  window.addEventListener('popstate', show);
   show();
   refresh();
   setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, 3000);

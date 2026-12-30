@@ -16,6 +16,7 @@ const studio = (function () {
     const body = await response.json().catch(function () { return {}; });
     const error = new Error((body.error && body.error.message) || '요청이 실패했습니다 (' + response.status + ')');
     error.status = response.status;
+    error.issues = (body.error && body.error.issues) || [];
     throw error;
   }
 
