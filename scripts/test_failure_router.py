@@ -297,8 +297,9 @@ class CheckpointRoutingTests(RouterTest):
         self.assertIsNone(routing["effective"]["note"])
         self.assertTrue(routing["checkpoints"]["available"])
         self.assertEqual([(pair["pair_id"], pair["sha_ok"], pair["is_final"]) for pair in routing["checkpoints"]["pairs"]],
-                         [("p-s2e2_gpte4", True, False), ("p-s2e4_gpte8", True, False), ("p-s2e8_gpte15", True, True)])
-        self.assertEqual(routing["checkpoints"]["suggested"], "p-s2e4_gpte8")  # 탈락한 마지막 쌍의 바로 앞
+                         [("p-s2e2_gpte4", True, False), ("p-s2e4_gpte8", True, False), ("p-s2e8_gpte4", True, False),
+                          ("p-s2e8_gpte8", True, False), ("p-s2e8_gpte15", True, True)])
+        self.assertEqual(routing["checkpoints"]["suggested"], "p-s2e8_gpte8")  # 탈락한 마지막 쌍의 바로 앞
 
     def test_without_a_usable_checkpoint_it_falls_back_to_training(self) -> None:
         routing = self.routing()
@@ -350,8 +351,17 @@ class CheckpointRoutingTests(RouterTest):
         self.log_probe("P1_BASE_REPRO", "base_normal", ref_sha256="0" * 64)
         self.assertEqual(self.routing()["effective"]["branch"], "base_muffled")
 
+    def test_the_epoch_chosen_by_the_comparison_is_suggested_first(self) -> None:
+        self.keep()
+        registry.write_json(self.project.data / "runs" / "cand" / "epoch_comparison.json", {"rows": [], "suggested": ["p-s2e8_gpte4"]})
+        self.assertEqual(self.routing()["checkpoints"]["suggested"], "p-s2e8_gpte4")
+        self.log_probe("P2_CKPT_PREVIEW", "checkpoint_bad", pair_id="p-s2e8_gpte4")
+        self.assertEqual(self.routing()["checkpoints"]["suggested"], "p-s2e8_gpte8")
+
     def test_previewed_checkpoints_decide_between_rewinding_and_training(self) -> None:
         self.keep()
+        for style in ("gpte4", "gpte8"):  # 음색을 고정한 쌍
+            self.log_probe("P2_CKPT_PREVIEW", "checkpoint_bad", pair_id=f"p-s2e8_{style}")
         self.log_probe("P2_CKPT_PREVIEW", "checkpoint_bad", pair_id="p-s2e4_gpte8")
         routing = self.routing()
         self.assertEqual((routing["effective"]["target_node"], routing["checkpoints"]["suggested"]), ("N3_CKPT", "p-s2e2_gpte4"))

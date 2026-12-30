@@ -44,7 +44,8 @@
     "text_low_lr_rate": 0.4,
     "grad_ckpt": false,
     "timeout_hours": 8,
-    "checkpoint_every": 0
+    "checkpoint_every": 0,
+    "gpt_checkpoint_every": 1
   },
   "routing": {
     "auto_probe": "saved_only",

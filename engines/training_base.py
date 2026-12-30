@@ -64,6 +64,7 @@ class TrainingRequest(NamedTuple):
     bundle: dict
     checkpoint_every: int | None = None
     model_profile: str | None = None
+    style_checkpoint_every: int | None = None  # 말투 학습만 따로 정한 간격. 없으면 설정을 따른다
 
 
 class TrainingPlan(NamedTuple):
@@ -106,6 +107,11 @@ class TrainingBackend(ABC):
         return PREPARE_COMMAND
 
     # --- 선택. 기본 동작이 있다 ---
+
+    def style_losses(self, project: Any, model_profile: str | None, takes: dict[str, tuple[Path, str]], weights: dict[str, Path],
+                     folder: Path) -> dict[str, dict]:
+        """학습하지 않은 녹음에서 말투 가중치마다 잰 {loss, top3, tokens}. 재지 못하면 RuntimeError. GPU 잠금은 부르는 쪽이 잡는다."""
+        raise RuntimeError("이 학습 백엔드는 토큰 손실을 재지 않는다")
 
     def check_profile(self, project: Any, model_profile: str | None) -> None:
         """이 프로필로 학습할 수 없으면 입력 오류를 낸다. 데이터를 읽기 전에 부른다."""

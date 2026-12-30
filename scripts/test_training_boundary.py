@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import checkpoints
+import compare_epochs
 import engine
 import gate_check
 import intake
@@ -212,6 +213,13 @@ class RetrainOutputTests(ReadyTest, CleanOutput):
 
     def test_a_finished_training_and_its_evaluation(self) -> None:
         self.assertIn("staging 으로 등록했다", self.run_clean(0, "--checkpoint-every", "2"))
+
+    def test_the_epoch_comparison(self) -> None:
+        self.run_clean(0)
+        for args in (("--dry-run",), ("--epochs", "5,15", "--seeds", "1")):
+            code, out = self.run_cli(compare_epochs, *args)
+            self.assertEqual(code, 0, out)
+            self.assertClean(out)
 
     def test_every_failure_while_training(self) -> None:
         cases = {

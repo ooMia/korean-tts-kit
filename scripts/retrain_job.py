@@ -15,7 +15,7 @@
   data/runs/<model_id>/ 에 남는다.
 - 때가 된 것은 아직 학습하지 않은 스냅샷이 있고, 지난 학습(처음이면 첫 스냅샷) 뒤로 retrain.interval_days 일이
   지났거나 새 녹음이 retrain.min_new_items 개 이상일 때다. 한 번 시도한 스냅샷은 실패했어도 저절로 다시 돌리지 않는다.
-- 중간 가중치는 기본으로 남기지 않는다(retrain.checkpoint_every 0). 켜면 data/runs/<model_id>/checkpoints/ 에 남고,
+- 말투 학습의 가중치는 에포크마다 남긴다. 음색 학습은 마지막만 남긴다. data/runs/<model_id>/checkpoints/ 에 있고,
   등록하는 것은 그대로 마지막 에포크 한 쌍이다.
 
 환경 변수 TTS_BACKEND 로 학습 백엔드를 고른다(비우거나 default 면 기본값, mock 은 흐름만 보는 시험용).
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import contextlib
 import json
 import sys
 import time
@@ -95,7 +96,7 @@ def _retrain(project: Project, args: argparse.Namespace, backend: TrainingBacken
     bundle = verify_snapshot(snapshot)
     if found := leaks(bundle):
         raise Rejected("학습과 검증에 함께 들어간 것이 있다: " + ", ".join(found))
-    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile)
+    request = TrainingRequest(project, snapshot, bundle, args.checkpoint_every, args.model_profile, args.style_checkpoint_every)
     gate_problems = [] if args.no_gate else [Problem(message) for message in gate_check.missing(project)]
     if args.dry_run:
         plan = backend.dry_run(request)
@@ -108,14 +109,16 @@ def _retrain(project: Project, args: argparse.Namespace, backend: TrainingBacken
         return
     if problems := _tell([*backend.problems(request), *gate_problems], backend):
         raise InputError("\n".join(problems))
-    with engine.gpu(project, pause=args.pause_gateway):
-        model_id = backend.train(request)
-        print(f"staging 으로 등록했다: {model_id}. 서비스 중인 모델은 그대로다.", flush=True)
-        if args.no_gate:
-            return
-        gate = gate_check.Gate(project, model_id)
-        gate.synthesize()
-    gate.judge()
+    with contextlib.ExitStack() as evaluating:  # 평가 기록은 GPU 를 돌려준 뒤의 받아쓰기까지 이어진다
+        with engine.gpu(project, pause=args.pause_gateway):
+            model_id = backend.train(request)
+            print(f"staging 으로 등록했다: {model_id}. 서비스 중인 모델은 그대로다.", flush=True)
+            if args.no_gate:
+                return
+            gate = gate_check.Gate(project, model_id)
+            evaluating.enter_context(gate.recording())
+            gate.synthesize()
+        gate.judge()
 
 
 def retrain(project: Project, args: argparse.Namespace) -> None:
@@ -146,7 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pause-gateway", action="store_true", help="게이트웨이가 GPU 를 쓰고 있으면 잠시 내리고 학습한다")
     parser.add_argument("--no-gate", action="store_true", help="등록까지만 하고 자동 평가는 나중에 한다")
     parser.add_argument("--checkpoint-every", type=_interval, metavar="N",
-                        help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: canary.json 의 retrain.checkpoint_every)")
+                        help="N 에포크마다 중간 가중치도 남긴다. 0 이면 남기지 않는다 (기본: 말투는 1 에포크마다, 음색은 마지막만)")
+    parser.add_argument("--style-checkpoint-every", type=_interval, metavar="N",
+                        help="말투 학습의 간격만 따로 정한다. --checkpoint-every 보다 앞선다")
     parser.add_argument("--model-profile", metavar="PROFILE", help="사전 학습 모델 프로필. 대개는 고를 필요가 없다. 모르는 값을 주면 쓸 수 있는 것을 알려 준다")
     parser.add_argument("--verbose", action="store_true", help="문제를 찾을 때 쓴다. 선택된 학습 어댑터와 내부 단계·파일 이름까지 보인다")
     return registry.run(retrain, parser.parse_args(argv))

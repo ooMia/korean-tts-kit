@@ -47,6 +47,10 @@ class InputError(Exception):
     """사용자가 고칠 수 있는 입력 문제(종료 코드 2)."""
 
 
+class AsrUnavailable(InputError):
+    """받아쓰기 모델을 준비하지 못했다. 처음 쓸 때 인터넷에서 내려받으므로 연결 문제인 때가 많다."""
+
+
 class ServerError(Exception):
     """합성 서버 문제(종료 코드 1)."""
 
@@ -137,16 +141,24 @@ def match_wavs(folder: Path, ids: list[str]) -> dict[str, list[Path]]:
     return found
 
 
-def cmd_transcribe(args: argparse.Namespace) -> None:
-    takes = match_wavs(args.wav_dir, list(load_sentences(args.sentences)))
-    if not takes:
-        raise InputError(f"파일 이름에 문장 번호가 든 WAV 가 없다: {args.wav_dir}")
+def load_asr(name: str, device: str):
+    """받아쓰기 모델. 여러 폴더를 받아 적을 때는 한 번만 올려 함께 쓴다."""
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
         raise InputError("faster-whisper 가 필요하다: pip install faster-whisper") from exc
+    try:
+        return WhisperModel(name, device=device, compute_type="int8")
+    except Exception as exc:  # 내려받기, 깨진 파일, 메모리 부족이 저마다 다른 예외로 온다
+        reason = (str(exc).strip().splitlines() or [""])[0][:200]
+        raise AsrUnavailable(f"받아쓰기 모델({name})을 준비하지 못했다: {type(exc).__name__}: {reason}") from exc
 
-    model = WhisperModel(args.model, device=args.device, compute_type="int8")
+
+def cmd_transcribe(args: argparse.Namespace, model=None, progress=lambda done, total: None) -> None:
+    takes = match_wavs(args.wav_dir, list(load_sentences(args.sentences)))
+    if not takes:
+        raise InputError(f"파일 이름에 문장 번호가 든 WAV 가 없다: {args.wav_dir}")
+    model = model or load_asr(args.model, args.device)
     with (args.wav_dir / ASR_FILE).open("w", encoding="utf-8", newline="\n") as out:
         for i, (pid, wavs) in enumerate(takes.items(), 1):
             wav = wavs[-1]
@@ -155,6 +167,7 @@ def cmd_transcribe(args: argparse.Namespace) -> None:
             heard = "".join(segment.text for segment in segments).strip()
             out.write(json.dumps({"prompt_id": pid, "asr_text": heard}, ensure_ascii=False) + "\n")
             print(f"[{i}/{len(takes)}] {wav.name}: {heard}", flush=True)
+            progress(i, len(takes))
     unused = [wav.name for wavs in takes.values() for wav in wavs[:-1]]
     if unused:
         print(f"주의: 같은 문장의 녹음이 여럿이라 받아 적지 않은 파일 {len(unused)}개: {', '.join(unused)}", file=sys.stderr)

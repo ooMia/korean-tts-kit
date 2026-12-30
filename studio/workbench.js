@@ -1144,7 +1144,7 @@
         log.hidden = true;
         return;
       }
-      const kindName = { train: '학습', evaluate: '자동 평가', 'zero-shot': 'Zero-Shot 등록' }[work.kind] || work.kind;
+      const kindName = { train: '학습', evaluate: '자동 평가', compare: '에포크 비교', 'zero-shot': 'Zero-Shot 등록' }[work.kind] || work.kind;
       const result = work.running ? '진행 중' : work.stopped ? '멈춤' : work.code === 0 ? '끝남' : '끝까지 하지 못함 (코드 ' + work.code + ')';
       stateBox.textContent = kindName + ' · ' + result + (work.started_at ? ' · 시작 ' + work.started_at : '');
       stateBox.className = work.running ? 'hint' : work.code === 0 ? 'hint good' : 'hint';
@@ -1250,6 +1250,7 @@
       $('checkpointPreview').hidden = true;
       $('checkpointPreview').replaceChildren();
       $('checkpointWrap').hidden = true;
+      $('comparison').hidden = true;
       $('checkpointNote').className = 'hint';
       $('checkpointNote').textContent = '체크포인트를 확인하는 중…';
       try {
@@ -1266,10 +1267,14 @@
     function renderCheckpoints(run, data) {
       const pairs = data.pairs || [];
       const every = data.checkpoint_every || 0;
+      const style = data.style_checkpoint_every === undefined ? every : data.style_checkpoint_every;
+      const interval = '저장 간격: 음색 ' + (every || '마지막만') + ' · 말투 ' + (style || '마지막만');
       $('checkpointWrap').hidden = !pairs.length;
       $('checkpointNote').textContent = pairs.length
-        ? 'checkpoint_every ' + every + ' · ' + pairs.length + '쌍. 미리듣기는 GPU를 쓰므로 게이트웨이가 잠시 쉰다. 되감으면 새 후보가 생기고, 서비스는 그대로다.'
-        : (data.note || '체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다') + ' (이 실행의 checkpoint_every: ' + every + ')';
+        ? interval + ' · ' + pairs.length + '쌍. 미리듣기는 GPU를 쓰므로 게이트웨이가 잠시 쉰다. 되감으면 새 후보가 생기고, 서비스는 그대로다.'
+        : (data.note || '체크포인트 없음');
+      $('comparison').hidden = !data.comparable;
+      if (data.comparable) loadComparison(run);
       const body = tbody('checkpointTable');
       body.replaceChildren();
       pairs.forEach(function (pair) {
@@ -1290,9 +1295,80 @@
       });
     }
 
+    // --- 말투 에포크 비교 ---
+
+    let shownComparison = '';
+
+    async function loadComparison(run) {
+      try {
+        const data = await runCheckpoints.comparison(run);
+        if (selectedRun === run) renderComparison(run, data);
+      } catch (error) {
+        $('compareStatus').className = 'hint bad';
+        $('compareStatus').textContent = '비교 결과를 불러오지 못했다: ' + errorMessage(error);
+      }
+    }
+
+    function renderComparison(run, data) {
+      const key = JSON.stringify([run, data]);
+      if (key === shownComparison) return;
+      shownComparison = key;
+      const work = data.work;
+      const found = data.comparison;
+      const last = work && work.lines && work.lines.length ? work.lines[work.lines.length - 1] : '';
+      const failed = !!work && !work.running && !work.stopped && work.code !== 0;
+      $('compareBtn').disabled = !!work && work.running;
+      $('compareBtn').textContent = found ? '다시 비교하기' : '에포크 비교하기';
+      $('compareStatus').className = failed ? 'hint bad' : 'hint';
+      $('compareStatus').textContent = !work ? (found ? '' : '아직 비교하지 않았다.')
+        : work.running ? '비교하는 중: ' + (last || '준비') : work.stopped ? '비교를 멈췄다.' : failed ? '비교하지 못했다: ' + last : '비교를 마쳤다.';
+      $('compareWrap').hidden = !found;
+      $('compareNote').textContent = !found ? '' : (found.suggested.length
+        ? '들어 볼 것: 말투 ' + found.rows.filter(function (row) { return row.suggested; }).map(function (row) { return row.epoch; }).join(', ') + ' 에포크. 숫자가 비슷하면 듣고 고른다.'
+        : '학습 전 모델보다 나빠지지 않은 에포크가 없다. 녹음을 늘리거나 다시 녹음하는 쪽을 먼저 본다.') + (found.loss_note ? ' ' + found.loss_note : '');
+      const body = tbody('compareTable');
+      body.replaceChildren();
+      (found ? found.rows : []).forEach(function (row) {
+        const number = function (value) { return make('td', { className: 'num', text: value === null || value === undefined ? '—' : String(value) }); };
+        const why = {};
+        row.flagged.forEach(function (item) { why[item.why] = (why[item.why] || 0) + 1; });
+        const flags = Object.keys(why).map(function (name) { return name + ' ' + why[name]; }).join(', ');
+        const verdict = row.epoch === null ? pill('비교 기준', 'neutral') : row.suggested ? pill('들어 볼 것', 'ok') : row.excluded ? pill('제외', 'bad') : pill('순위 밖', 'neutral');
+        const buttons = make('td', { style: 'white-space:nowrap' });
+        if (row.pair_id) {
+          const listen = make('button', { type: 'button', dataset: { action: 'compare-preview' }, text: '미리듣기' });
+          listen.addEventListener('click', function () { previewCheckpoint(run, row.pair_id); });
+          const rewind = make('button', { type: 'button', dataset: { action: 'compare-rewind' }, text: '후보 만들기' });
+          rewind.addEventListener('click', function () { rewindCheckpoint(run, row.pair_id); });
+          buttons.append(listen, document.createTextNode(' '), rewind);
+        }
+        body.appendChild(make('tr', { dataset: { epoch: row.epoch === null ? 'base' : String(row.epoch) } }, [
+          make('td', { text: row.epoch === null ? '학습 전 (' + found.base_model + ')' : String(row.epoch) }),
+          number(row.cer), number(row.confirm && row.confirm.cer), make('td', { text: row.flagged.length ? row.flagged.length + ' (' + flags + ')' : '0' }),
+          number(row.length_ratio), number(row.token_loss),
+          make('td', null, [verdict, row.excluded ? make('div', { className: 'muted', text: row.excluded }) : null]), buttons
+        ]));
+      });
+    }
+
+    async function startCompare() {
+      const run = selectedRun;
+      if (!run) return;
+      $('compareBtn').disabled = true;
+      try {
+        await runCheckpoints.compare(run);
+        shownComparison = '';
+        await Promise.allSettled([loadStudio(), loadComparison(run)]);
+      } catch (error) {
+        $('compareBtn').disabled = false;
+        $('compareStatus').className = 'hint bad';
+        $('compareStatus').textContent = '비교를 시작하지 못했다: ' + errorMessage(error);
+      }
+    }
+
     /* 한 번에 하나만 돌린다. 끝나면 쓸 수 있는 쌍의 버튼만 다시 켠다. */
     async function withCheckpoint(run, message, work) {
-      const buttons = Array.from(tbody('checkpointTable').querySelectorAll('button'));
+      const buttons = Array.from(tbody('checkpointTable').querySelectorAll('button')).concat(Array.from(tbody('compareTable').querySelectorAll('button')));
       const were = buttons.map(function (button) { return button.disabled; });
       const box = $('checkpointPreview');
       buttons.forEach(function (button) { button.disabled = true; });
@@ -1305,7 +1381,9 @@
         shown = [make('p', { className: 'hint bad', role: 'status', text: errorMessage(error) })];
       }
       buttons.forEach(function (button, index) { button.disabled = were[index]; });
-      if (selectedRun === run) box.replaceChildren.apply(box, shown);
+      if (selectedRun !== run) return;
+      box.replaceChildren.apply(box, shown);
+      if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });  // 버튼이 있는 표와 결과가 떨어져 있어 화면 밖일 수 있다
     }
 
     function measuredText(measured) {
@@ -1396,12 +1474,14 @@
       try {
         await loadStudio();
         if (lastStudio && lastStudio.work && lastStudio.work.running) await Promise.allSettled([loadRuns()]);
+        if (selectedRun && !$('comparison').hidden) await loadComparison(selectedRun);
       } catch (error) { /* 다음 폴링에 다시 시도한다 */ }
     }
 
     function wire() {
       if ($('trainingRefreshBtn')) $('trainingRefreshBtn').addEventListener('click', function () { refreshAll(); });
       if ($('trainStartBtn')) $('trainStartBtn').addEventListener('click', function () { startTrain(); });
+      if ($('compareBtn')) $('compareBtn').addEventListener('click', function () { startCompare(); });
       if ($('trainStopBtn')) $('trainStopBtn').addEventListener('click', function () { stopTrain(); });
     }
 
@@ -2126,6 +2206,11 @@
     try {
       const data = await studio.json('/api/studio');
       prod = (data.serving && data.serving.prod) || '';
+      studioGuide.render($('guide'), data.guide, function () {
+        refreshStatus();
+        if (activeTab === 'training') trainingApi.pollLight();
+        else if (activeTab === 'eval') evalApi.pollLight();
+      });
     } catch (error) { /* 토큰이 없으면 모델 이름만 빈다 */ }
     const label = health && states[health.status] ? states[health.status] : (health ? String(health.status || '상태 없음') : '연결 실패');
     chip.textContent = '지금 쓰는 모델: ' + (prod || '-') + ' · ' + label;

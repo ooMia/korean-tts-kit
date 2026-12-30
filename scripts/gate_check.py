@@ -33,7 +33,9 @@ import math
 import shutil
 import sys
 import time
+from pathlib import Path
 
+import attempts
 import engine
 import eval_tts
 import failure_codes
@@ -133,6 +135,31 @@ def missing(project: Project) -> list[str]:
     return found
 
 
+def human_takes(project: Project, ids: list[str]) -> dict[str, Path]:
+    """평가 문장마다 반영하기로 고른 본인 녹음."""
+    human = project.root / project.config["voice"]["human"]
+    try:
+        adopted = json.loads((human / "adopted.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        adopted = {}
+    if not isinstance(adopted, dict):
+        adopted = {}
+    return {
+        pid: next((wav for wav in wavs if wav.name == adopted.get(pid)), wavs[-1])
+        for pid, wavs in eval_tts.match_wavs(human, ids).items()
+    }
+
+
+def load_asr(name: str):
+    """받아쓰기 모델. 준비하지 못하면 사용자가 할 일을 함께 알린다."""
+    try:
+        return eval_tts.load_asr(name, "cpu")
+    except eval_tts.InputError as exc:
+        raise attempts.Unfinished(
+            f"{exc}.", "처음 한 번은 인터넷에서 내려받는다. 인터넷 연결과 디스크 여유를 확인한 뒤 자동 평가를 다시 한다. 학습한 모델은 그대로 있다.",
+        ) from exc
+
+
 class Gate:
     """모델 하나의 평가. GPU 를 쓰는 synthesize 와 쓰지 않는 judge 로 나뉜다."""
 
@@ -159,6 +186,17 @@ class Gate:
         self.baseline_sentence_failures: dict[str, dict] = {}
         self.blocker: dict | None = None
         self.blocker_message: str | None = None
+        self.attempt: attempts.Attempt | None = None
+
+    @contextlib.contextmanager
+    def recording(self):
+        """평가하는 동안의 진행과 끝나지 못한 이유를 data/evals/ 에 남긴다. synthesize 와 judge 를 모두 감싼다."""
+        with attempts.recorded(self.project, self.model_id) as self.attempt:
+            yield self
+
+    def _progress(self, phase: str, done: int = 0, total: int = 0) -> None:
+        if self.attempt:
+            self.attempt.progress(phase, done, total)
 
     # --- GPU 를 쓰는 부분 ---
 
@@ -221,11 +259,15 @@ class Gate:
         failures: list[str] = []
         records: dict[str, dict] = {}
         what = "준비"
+        before = 0 if model_id == self.baseline else len(self.sentences)
+        self._progress("speak", before, 2 * len(self.sentences))
         try:
             speaker.ensure(self.project.weights(model_id))
             # 가중치를 올린 뒤 첫 요청은 유난히 느려서 재지 않는다
             speaker.speak(WARM_UP, self.project.config["gateway"]["sync_budget_sec"])
-            for what, sentence in self.sentences.items():
+            for number, (what, sentence) in enumerate(self.sentences.items()):
+                if number % 5 == 0:
+                    self._progress("speak", before + number, 2 * len(self.sentences))
                 started = time.monotonic()
                 try:
                     wav = speaker.speak(sentence["text"], timeout)
@@ -317,9 +359,13 @@ class Gate:
             records = [{"sentence": None, "code": self.blocker["code"], "detail": self.blocker["detail"]}]
             result["failure_codes"] = failure_codes.classify_records(records, self._context(result, records))
             registry.write_json(self.folder / "gate.json", result)
-            raise Rejected(result["reasons"][0])
+            raise attempts.Unfinished(result["reasons"][0], (
+                "참조 음성과 기준 모델의 소리를 4. 말하기에서 들어 보고, 참조 음성을 다시 녹음한 뒤 자동 평가를 다시 한다."
+                if self.blocker["code"] == "BASELINE_UNREADABLE" else "가중치 파일이 바뀌었으므로 다시 학습한다."
+            ))
 
         extra_records: list[dict] = []
+        self._progress("judge")
         if not self.failures:  # 이미 실패했으면 몇 분 걸리는 받아쓰기는 하지 않는다
             measured = self._measure()
             result.update(measured)
@@ -346,6 +392,8 @@ class Gate:
         if result["passed"]:
             self._prepare_listening()
         registry.record_evaluation(self.project, self.model_id, gate=summary)
+        if self.attempt:
+            self.attempt.judged = True
         if not result["passed"]:
             raise Rejected(f"자동 평가를 통과하지 못했다: {self.model_id}\n- " + "\n- ".join(result["reasons"]))
         print(f"자동 평가를 통과했다: {self.model_id}. 서비스는 그대로다.")
@@ -354,11 +402,15 @@ class Gate:
     def _measure(self) -> dict:
         errors = {}
         heard = {}
-        for model_id in (self.baseline, self.model_id):
+        total = 2 * len(self.sentences)
+        self._progress("transcribe", 0, total)
+        asr = load_asr(self.limits["asr_model"])
+        for before, model_id in ((0, self.baseline), (len(self.sentences), self.model_id)):
             folder = self.folder / model_id
-            eval_tts.cmd_transcribe(argparse.Namespace(
-                wav_dir=folder, sentences=eval_tts.DEFAULT_SENTENCES, model=self.limits["asr_model"], device="cpu",
-            ))
+            eval_tts.cmd_transcribe(
+                argparse.Namespace(wav_dir=folder, sentences=eval_tts.DEFAULT_SENTENCES, model=self.limits["asr_model"], device="cpu"),
+                asr, lambda done, _total, before=before: self._progress("transcribe", before + done, total),
+            )
             heard[model_id] = eval_tts.load_heard(folder)
             errors[model_id] = [eval_tts.score(sentence, heard[model_id][pid]) for pid, sentence in self.sentences.items()]
         before, after = errors[self.baseline], errors[self.model_id]
@@ -446,16 +498,8 @@ class Gate:
 
     def _prepare_listening(self) -> None:
         """사람 녹음을 옆에 복사하고 eval-ui 가 읽는 매니페스트를 만든다. 시스템 이름은 모델 이름 그대로다."""
-        human = self.project.root / self.project.config["voice"]["human"]
         (self.folder / "me").mkdir()
-        try:
-            adopted = json.loads((human / "adopted.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            adopted = {}
-        if not isinstance(adopted, dict):
-            adopted = {}
-        for pid, wavs in eval_tts.match_wavs(human, list(self.sentences)).items():
-            chosen = next((wav for wav in wavs if wav.name == adopted.get(pid)), wavs[-1])
+        for pid, chosen in human_takes(self.project, list(self.sentences)).items():
             shutil.copyfile(chosen, self.folder / "me" / f"{pid}.wav")
         systems = [f"--system={name}={self.folder / name}" for name in ("me", self.baseline, self.model_id)]
         with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -484,9 +528,10 @@ def check(project: Project, args: argparse.Namespace) -> None:
         return
     if problems:
         raise InputError("\n".join(problems))
-    with engine.gpu(project, pause=args.pause_gateway):
-        gate.synthesize()
-    gate.judge()
+    with gate.recording():
+        with engine.gpu(project, pause=args.pause_gateway):
+            gate.synthesize()
+        gate.judge()
 
 
 def main(argv: list[str] | None = None) -> int:

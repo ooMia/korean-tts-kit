@@ -17,13 +17,16 @@ class Node_ {
   get textContent() { return this.own + this.children.map(function (c) { return c.textContent; }).join(''); }
   set textContent(value) { this.children = []; this.own = String(value); }
   get id() { return this.attributes.id || ''; }
+  set id(value) { this.attributes.id = value; }
   get href() { return this.attributes.href; }
   set href(value) { this.attributes.href = value; }
   get title() { return this.attributes.title || ''; }
   set title(value) { this.attributes.title = value; }
   setAttribute(key, value) { this.attributes[key] = value; }
   getAttribute(key) { return key in this.attributes ? this.attributes[key] : null; }
-  appendChild(child) { this.children.push(child); return child; }
+  appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
+  append(...children) { children.forEach((child) => this.appendChild(child)); }
+  querySelector() { return null; }
   replaceChildren(...children) { this.children = children; this.own = ''; }
   addEventListener(type, listener) { (this.listeners[type] = this.listeners[type] || []).push(listener); }
   focus() {}
@@ -48,6 +51,7 @@ function browser(search, respond, seeded) {
   const calls = [];
   const document = {
     visibilityState: 'visible',
+    head: new Node_('head'),
     createElement: function (tag) { return new Node_(tag); },
     createTextNode: function (text) { const node = new Node_('#text'); node.textContent = text; return node; },
     getElementById: function (id) {
@@ -83,7 +87,7 @@ function browser(search, respond, seeded) {
   };
   context.window = context;
   vm.createContext(context);
-  for (const name of ['session.js', 'ui-state.js', 'run-checkpoints.js', 'dataset-recorder.js', 'workbench.js']) {
+  for (const name of ['session.js', 'ui-state.js', 'guide.js', 'run-checkpoints.js', 'dataset-recorder.js', 'workbench.js']) {
     vm.runInContext(fs.readFileSync(path.join(STUDIO, name), 'utf8'), context, { filename: name });
   }
   return { $: document.getElementById, calls: calls, context: context, posts: function () { return calls.filter(function (c) { return c.method === 'POST'; }); } };
@@ -191,11 +195,66 @@ async function trainingTab() {
   assert.equal(page.posts()[1].url, '/api/runs/' + RUN + '/checkpoints/p-s2e2_gpte4/rewind');
   assert.equal(page.$('rewindResult').querySelectorAll('a')[0].href, '/workbench/?tab=eval&model=' + RUN + '-p-s2e2-gpte4');
   // 남긴 것이 없으면 켜는 법을 알려 준다
-  listed = { checkpoint_every: 0, pairs: [], note: '체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다' };
+  listed = { checkpoint_every: 0, pairs: [], note: '체크포인트 없음. 다시 학습하면 모두 남는다' };
   page.$('trainingRefreshBtn').click();
   await settle();
   assert.equal(page.$('checkpointWrap').hidden, true);
-  assert.match(page.$('checkpointNote').textContent, /--checkpoint-every 2로 켤 수 있다 \(이 실행의 checkpoint_every: 0\)/);
+  assert.match(page.$('checkpointNote').textContent, /체크포인트 없음\. 다시 학습하면/);
+}
+
+async function comparisonAndGuide() {
+  const RUN_PATH = '/api/runs/' + RUN;
+  const row = function (epoch, change) {
+    return Object.assign({ epoch: epoch, pair_id: 'p-s2e8_gpte' + epoch, cer: 3, flagged: [], length_ratio: 1, token_loss: null, excluded: null, confirm: null, suggested: false }, change);
+  };
+  let state = { comparison: null, work: null };
+  let refuse = true;
+  const guide = {
+    step: 'evaluate', state: 'problem', title: '자동 평가를 끝내지 못했습니다', detail: '받아쓰기 모델을 준비하지 못했다', progress: null, more: null,
+    steps: [{ id: 'train', label: '학습', state: 'done' }, { id: 'evaluate', label: '자동 평가', state: 'problem' }],
+    action: { label: '자동 평가 다시', post: '/api/models/' + RUN + '/evaluate' }
+  };
+  const page = browser('?tab=training&run=' + RUN, function (method, url) {
+    if (url === '/api/studio') return Object.assign({ guide: guide }, base[url]);
+    if (url === '/api/runs') return { runs: [{ id: RUN, model_id: RUN, status: 'registered', started_at: '' }] };
+    if (url === RUN_PATH) return { job: { status: 'registered' }, summary: {}, log_tail: [] };
+    if (url === RUN_PATH + '/checkpoints') return { checkpoint_every: 0, style_checkpoint_every: 1, comparable: true, pairs: [] };
+    if (url === RUN_PATH + '/comparison') return state;
+    if (url === RUN_PATH + '/compare') { state = { comparison: null, work: { running: true, code: null, lines: ['받아쓰기 1/9: 학습 전 모델'] } }; return {}; }
+    if (url.endsWith('/evaluate') && refuse) { refuse = false; return new Error('다른 작업이 돌고 있다.'); }
+    return base[url] || {};
+  });
+  await settle();
+  // 안내: 상태, 이유, 할 일 하나. 거절되면 이유를 보이고 다시 누를 수 있다
+  const box = page.$('guide');
+  assert.equal(box.hidden, false);
+  assert.match(box.textContent, /✓ 학습! 자동 평가자동 평가를 끝내지 못했습니다받아쓰기 모델을 준비하지 못했다자동 평가 다시/);
+  const again = box.querySelectorAll('button')[0];
+  again.click();
+  await settle();
+  assert.match(box.textContent, /다른 작업이 돌고 있다/);
+  assert.equal(again.disabled, false);
+  // 비교: 하기 전, 하는 중, 실패, 결과
+  assert.equal(page.$('comparison').hidden, false);
+  assert.match(page.$('compareStatus').textContent, /아직 비교하지 않았다/);
+  page.$('compareBtn').click();
+  await settle();
+  assert.match(page.$('compareStatus').textContent, /비교하는 중: 받아쓰기 1\/9/);
+  assert.equal(page.$('compareBtn').disabled, true);
+  state = { comparison: null, work: { running: false, code: 1, lines: ['받아쓰기 모델을 준비하지 못했다'] } };
+  page.$('tab-training').click();
+  await settle();
+  assert.match(page.$('compareStatus').textContent, /비교하지 못했다: 받아쓰기 모델/);
+  assert.equal(page.$('compareBtn').disabled, false);
+  state = { work: null, comparison: { base_model: 'base', suggested: ['p-s2e8_gpte5'], loss_note: null, rows: [
+    row(null, { pair_id: null }), row(5, { suggested: true, confirm: { cer: 2.5 } }), row(15, { excluded: '길이가 이상한 소리가 많다', flagged: [{ why: '반복 의심' }, { why: '반복 의심' }] })
+  ] } };
+  page.$('tab-training').click();
+  await settle();
+  const table = page.context.document.querySelector('#compareTable tbody');
+  assert.deepEqual(table.children.map(function (item) { return item.querySelectorAll('button').length; }), [0, 2, 2]);
+  assert.match(table.textContent, /학습 전 \(base\).*비교 기준.*들어 볼 것.*2 \(반복 의심 2\).*제외길이가 이상한/);
+  assert.match(page.$('compareNote').textContent, /말투 5 에포크/);
 }
 
 async function profileTab() {
@@ -279,4 +338,4 @@ async function profileTab() {
   assert.equal(page.$('experimentalBadgeTraining').hidden, true);
 }
 
-evalTab().then(trainingTab).then(profileTab).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });
+evalTab().then(trainingTab).then(comparisonAndGuide).then(profileTab).then(function () { console.log('WORKBENCH_OK'); }, function (error) { console.error(error); process.exit(1); });

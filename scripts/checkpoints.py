@@ -5,7 +5,7 @@ data/runs/<run_id>/checkpoints/
   <학습기가 지은 이름>.pth, .ckpt   학습 도중의 SoVITS, GPT 가중치. 저절로 지우지 않는다
   index.json                       어느 에포크이고 체크섬이 무엇인지, 어느 둘을 짝지어 들어 볼지
 
-retrain.checkpoint_every(기본 0)를 켰을 때만 생긴다. 여기 있는 가중치는 등록한 모델이 아니다. 모델로 쓰려면
+말투는 기본으로 에포크마다, 음색은 retrain.checkpoint_every(기본 0)를 켰을 때만 남긴다. 여기 있는 가중치는 등록한 모델이 아니다. 모델로 쓰려면
 되감기(rewind)로 새 staging 모델을 만들고 자동 평가를 거친다.
 """
 
@@ -52,7 +52,11 @@ def folder_of(project: Project, run_id: str) -> Path:
 
 
 def _copy(source: Path, target: Path) -> None:
-    shutil.copyfile(source, target)
+    """작업 폴더는 곧 지우므로 되도록 같은 파일을 가리키게 해, 학습 직후 디스크를 두 배로 쓰지 않는다."""
+    try:
+        os.link(source, target)
+    except OSError:  # 하드 링크를 지원하지 않는 공유 폴더
+        shutil.copyfile(source, target)
 
 
 def _pairs(sovits: list[dict], gpt: list[dict], epochs: dict[str, int]) -> list[dict]:
@@ -67,10 +71,26 @@ def _pairs(sovits: list[dict], gpt: list[dict], epochs: dict[str, int]) -> list[
             "gpt": right["file"],
             "progress": round((done + right["epoch"] / epochs["gpt"]) / 2, 3),
         })
-    return pairs
+    # 말투만 바꾼 비교. 음색을 마지막 에포크로 고정하므로 소리의 차이는 말투 에포크 때문이다
+    if sovits and gpt:
+        last, made = max(sovits, key=lambda item: item["epoch"]), {pair["pair_id"] for pair in pairs}
+        for right in gpt:
+            if (pair_id := f"p-s2e{last['epoch']}_gpte{right['epoch']}") not in made:
+                pairs.append({
+                    "pair_id": pair_id, "sovits": last["file"], "gpt": right["file"],
+                    "progress": round((last["epoch"] / epochs["sovits"] + right["epoch"] / epochs["gpt"]) / 2, 3),
+                })
+    return sorted(pairs, key=lambda pair: pair["progress"])
 
 
-def save(project: Project, run_id: str, weights: Path, *, dataset_version: str, every: int, epochs: dict[str, int]) -> dict:
+def style_pairs(index: dict) -> dict[int, dict]:
+    """음색을 마지막으로 고정하고 말투 에포크만 다른 쌍. {말투 에포크: 쌍}"""
+    last = max(index["tracks"]["sovits"], key=lambda item: item["epoch"], default=None)
+    epochs = {item["file"]: item["epoch"] for item in index["tracks"]["gpt"]}
+    return dict(sorted((epochs[pair["gpt"]], pair) for pair in index["pairs"] if last and pair["sovits"] == last["file"]))
+
+
+def save(project: Project, run_id: str, weights: Path, *, dataset_version: str, every: int, style_every: int | None = None, epochs: dict[str, int]) -> dict:
     """weights 폴더의 가중치를 모두 복사하고 목록을 쓴다. 실패하면 OSError 이고, 반쯤 복사한 폴더는 남기지 않는다."""
     folder = folder_of(project, run_id)
     try:
@@ -90,6 +110,7 @@ def save(project: Project, run_id: str, weights: Path, *, dataset_version: str, 
             "run_id": run_id,
             "dataset_version": dataset_version,
             "checkpoint_every": every,
+            "style_checkpoint_every": every if style_every is None else style_every,
             "created_at": registry.now(),
             "tracks": tracks,
             "pairs": _pairs(tracks["sovits"], tracks["gpt"], epochs),

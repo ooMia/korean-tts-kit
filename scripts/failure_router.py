@@ -22,6 +22,7 @@ from pathlib import Path
 
 import registry  # noqa: F401  (pipeline/recorder/eval-ui sys.path 를 먼저 잡는다)
 import checkpoints
+import compare_epochs
 import engine
 import failure_codes
 import gate_check
@@ -613,6 +614,7 @@ def _checkpoints(project: Project, manifest: dict) -> dict:
             "is_final": all(items[kind]["sha256"] == registered.get(kind) for kind in items),
         })
     reply["available"] = any(pair["sha_ok"] for pair in reply["pairs"])
+    reply["compared"] = (compare_epochs.load(project, run_id) or {}).get("suggested") or []
     return reply
 
 
@@ -650,7 +652,9 @@ def _weigh_previews(found: dict, previews: dict[str, dict]) -> str | None:
     earlier = [pair for pair in usable if not pair["is_final"]] or usable
     good = [pair for pair in earlier if pair["preview"] == "checkpoint_ok"]
     untried = [pair for pair in earlier if pair["preview"] != "checkpoint_bad"]
-    best = (good or untried or [None])[-1]  # 더 배운 쪽
+    left = good or untried
+    compared = [pair for pair in left if pair["pair_id"] in found.get("compared", ())]
+    best = (compared or left or [None])[-1]  # 에포크 비교에서 고른 것이 있으면 그 가운데, 없으면 모두에서 더 배운 쪽
     found["suggested"] = best and best["pair_id"]
     if good:
         return "checkpoint_ok"
@@ -853,7 +857,7 @@ def routing_for_model(project: Project, model_id: str, *, requested_baseline: st
             if not reply["checkpoints"]["available"]:
                 target = failure_codes.N3_TRAIN
                 note = "쓸 수 있는 체크포인트 없음 → N3_TRAIN" if reply["checkpoints"].get("error") or reply["checkpoints"]["pairs"] \
-                    else "체크포인트 없음(checkpoint_every=0) → N3_TRAIN"
+                    else "체크포인트 없음 → N3_TRAIN"
             elif checkpoint_branch == "all_checkpoints_bad":
                 target = failure_codes.N3_TRAIN
                 note = "이전 체크포인트가 모두 불량 → N3_TRAIN"

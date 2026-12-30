@@ -18,6 +18,8 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   GET  /api/models/profiles                   사전 학습 모델 프로필(v2ProPlus · v5-turbo · v5-dev)과 로컬 가중치 존재 상태
   GET  /api/runs                              data/runs/*/job.json 실행 이력
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
+  GET  /api/runs/<id>/comparison              말투 에포크를 비교한 마지막 결과
+  POST /api/runs/<id>/compare                 말투 에포크를 비교한다(compare_epochs.py, GPU). 아무것도 등록하지 않는다
   GET  /api/runs/<id>/checkpoints             실행이 남긴 중간 체크포인트 쌍(파일·체크섬 확인 포함)
   POST /api/runs/<id>/checkpoints/<쌍>/preview  그 쌍으로 실패 문장을 읽어 본다(GPU, P2_CKPT_PREVIEW). 등록하지 않는다
   POST /api/runs/<id>/checkpoints/<쌍>/rewind   그 쌍을 새 staging 모델로 등록한다. 자동 평가는 ④ 에서 따로 한다
@@ -43,6 +45,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import checkpoints
+import compare_epochs
 import failure_router
 import gate_migrate
 import gpu_probes
@@ -150,6 +153,8 @@ def answer(studio, method: str, path: str, query: str, headers, read):
         ("GET", r"/api/models/profiles", lambda: studio_api.Reply(model_profiles(studio))),
         ("GET", r"/api/runs", lambda: studio_api.Reply(runs(studio))),
         ("GET", r"/api/runs/([\w.-]+)", lambda run: studio_api.Reply(run_detail(studio, run))),
+        ("GET", r"/api/runs/([\w.-]+)/comparison", lambda run: studio_api.Reply(run_comparison(studio, run))),
+        ("POST", r"/api/runs/([\w.-]+)/compare", lambda run: studio_api.Reply(compare_run(studio, run))),
         ("GET", r"/api/runs/([\w.-]+)/checkpoints", lambda run: studio_api.Reply(run_checkpoints(studio, run))),
         ("POST", r"/api/runs/([\w.-]+)/checkpoints/([\w.-]+)/preview",
          lambda run, pair: studio_api.Reply(checkpoint_preview(studio, run, pair, read(studio_api.MAX_JSON)))),
@@ -812,13 +817,34 @@ def run_checkpoints(studio, run_id: str) -> dict:
     if index is None:
         return {
             "run_id": folder.name, "dataset_version": job.get("dataset_version"), "checkpoint_every": job.get("checkpoint_every") or 0,
+            "style_checkpoint_every": job.get("style_checkpoint_every") or 0, "comparable": False,
             "tracks": {"sovits": [], "gpt": []}, "pairs": [],
-            "note": "체크포인트 없음 — 다음 학습은 --checkpoint-every 2로 켤 수 있다",
+            "note": "체크포인트 없음. 이 학습은 중간 에포크를 남기지 않았다. 지금 버전으로 다시 학습하면 말투 에포크가 모두 남는다",
         }
     return {
         "run_id": folder.name, "dataset_version": index.get("dataset_version"), "checkpoint_every": index.get("checkpoint_every"),
+        "style_checkpoint_every": index.get("style_checkpoint_every", index.get("checkpoint_every")),  # 예전 목록은 둘이 같았다
+        "comparable": len(checkpoints.style_pairs(index)) > 1,
         "tracks": index["tracks"], "pairs": checkpoints.state(project, index),
     }
+
+
+def run_comparison(studio, run_id: str) -> dict:
+    """마지막 비교 결과와, 지금 돌고 있거나 실패한 비교."""
+    folder, _job = _run_job(studio.project, run_id)
+    work = studio.work.report() if studio.work and studio.work.kind == "compare" and folder.name in studio.work.commands[0] else None
+    return {
+        "run_id": folder.name, "comparison": compare_epochs.load(studio.project, folder.name),
+        "work": work and {key: work[key] for key in ("running", "code", "stopped", "started_at", "lines")},
+    }
+
+
+def compare_run(studio, run_id: str) -> dict:
+    folder, _job = _run_job(studio.project, run_id)
+    index = checkpoints.load(studio.project, folder.name)
+    if index is None or len(checkpoints.style_pairs(index)) < 2:
+        raise studio_api.Problem(409, "비교할 말투 에포크가 둘 이상 남아 있지 않다. 지금 버전으로 다시 학습하면 모두 남는다.")
+    return studio._start("compare", studio._command("compare_epochs.py", folder.name, "--pause-gateway"))
 
 
 def _fields(body: bytes, *names: str) -> dict:

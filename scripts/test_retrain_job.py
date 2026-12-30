@@ -119,11 +119,13 @@ sys.exit(1) if glob.glob({work + "train.list"!r}) and not glob.glob({work + "wor
 
     def test_bulky_files_are_removed_after_registration(self) -> None:
         self.train()
-        self.assertEqual(sorted(p.name for p in self.runs()[-1].iterdir()), ["job.json", "job.log", "s1.yaml", "s2.json", "train.list"])
+        self.assertEqual(sorted(p.name for p in self.runs()[-1].iterdir()), ["checkpoints", "job.json", "job.log", "s1.yaml", "s2.json", "train.list"])
+        self.assertEqual(self.train("--checkpoint-every", "0")[0], 0)
+        self.assertNotIn("checkpoints", [p.name for p in self.runs()[-1].iterdir()])
 
 
 class CheckpointTests(RetrainTest):
-    """중간 체크포인트(retrain.checkpoint_every, --checkpoint-every). 기본은 꺼져 있다."""
+    """중간 체크포인트(retrain.checkpoint_every, gpt_checkpoint_every). 기본은 말투만 에포크마다 남긴다."""
 
     def folder(self) -> Path:
         return self.runs()[-1] / "checkpoints"
@@ -136,9 +138,63 @@ class CheckpointTests(RetrainTest):
         self.project.config["retrain"].update(settings)
         return training.Job(self.project, self.snapshot, intake.verify_snapshot(self.snapshot))
 
-    def test_nothing_is_kept_unless_asked(self) -> None:
-        self.assertEqual(json.loads((registry.SCRIPTS / "canary.json").read_text(encoding="utf-8"))["retrain"]["checkpoint_every"], 0)
+    def test_every_style_epoch_and_the_last_voice_are_kept_by_default(self) -> None:
+        # when
         code, out = self.train()
+        # then: 말투는 1~15 가 모두, 음색은 마지막만 남고, 어느 쪽도 마지막 에포크를 놓치지 않는다
+        self.assertEqual(code, 0, out)
+        run, index = self.runs()[-1], self.index()
+        self.assertEqual([item["epoch"] for item in index["tracks"]["gpt"]], list(range(1, 16)))
+        self.assertEqual([item["epoch"] for item in index["tracks"]["sovits"]], [8])
+        s2 = json.loads((run / "s2.json").read_text(encoding="utf-8"))
+        self.assertEqual(s2["train"]["save_every_epoch"], 8)
+        self.assertIn("  save_every_n_epoch: 1", (run / "s1.yaml").read_text(encoding="utf-8").splitlines())
+        self.assertNotIn("배수가 아니다", out)
+        # then: 음색을 고정하고 말투만 바꾼 쌍이 에포크마다 하나씩 있다
+        self.assertEqual(list(checkpoints.style_pairs(index)), list(range(1, 16)))
+        self.assertEqual({pair["sovits"] for pair in index["pairs"]}, {index["tracks"]["sovits"][0]["file"]})
+        # then: 등록한 모델은 아무것도 남기지 않을 때와 같은 마지막 쌍이다
+        self.assertEqual(registry.manifests(self.project)[-1]["weights_sha256"], {
+            "gpt": index["tracks"]["gpt"][-1]["sha256"], "sovits": index["tracks"]["sovits"][-1]["sha256"]})
+        self.assertEqual(self.record()["registered_epochs"], {"gpt": 15, "sovits": 8})
+        self.assertEqual((index["checkpoint_every"], index["style_checkpoint_every"]), (0, 1))
+
+    def test_the_two_intervals_can_be_set_apart(self) -> None:
+        code, out = self.train("--checkpoint-every", "2", "--style-checkpoint-every", "5")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([item["epoch"] for item in self.index()["tracks"]["sovits"]], [2, 4, 6, 8])
+        self.assertEqual([item["epoch"] for item in self.index()["tracks"]["gpt"]], [5, 10, 15])
+        code, out = self.train("--style-checkpoint-every", "16")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--style-checkpoint-every 를 15 이하로 준다", out)
+
+    def test_a_config_written_before_the_style_interval_existed(self) -> None:
+        config = json.loads((self.tmp / "canary.json").read_text(encoding="utf-8"))
+        del config["retrain"]["gpt_checkpoint_every"]
+        write(self.tmp / "canary.json", json.dumps(config))
+        self.assertEqual(self.train()[0], 0)
+        self.assertFalse(self.folder().exists())
+
+    def test_an_index_written_before_the_style_pairs_existed(self) -> None:
+        self.train("--checkpoint-every", "4")
+        index = self.index()
+        del index["style_checkpoint_every"]
+        index["pairs"] = [pair for pair in index["pairs"] if pair["pair_id"] in ("p-s2e4_gpte8", "p-s2e8_gpte15")]
+        write(self.folder() / "index.json", json.dumps(index))
+        found = checkpoints.load(self.project, self.runs()[-1].name)
+        self.assertEqual(len(found["pairs"]), 2)
+        self.assertEqual(list(checkpoints.style_pairs(found)), [15])
+
+    def test_the_step_in_progress_is_recorded(self) -> None:
+        seen = []
+        kept = training.Job.record
+        with mock.patch.object(training.Job, "record", lambda job, status, error=None: (seen.append((status, dict(job.state.get("now") or {}))), kept(job, status, error))):
+            self.train()
+        now = [(item["number"], item["label"]) for status, item in seen if status == "running" and item]
+        self.assertEqual((now[0], now[-1], len(now)), ((1, "대본 읽기"), (6, "말투 학습"), 6))
+
+    def test_nothing_is_kept_when_it_is_turned_off(self) -> None:
+        code, out = self.train("--checkpoint-every", "0")
         self.assertEqual(code, 0, out)
         self.assertFalse(self.folder().exists())
         self.assertEqual((self.record()["checkpoint_every"], self.record()["checkpoints"]), (0, None))
@@ -166,7 +222,9 @@ class CheckpointTests(RetrainTest):
             self.assertEqual((item["sha256"], item["size_bytes"]), (registry.sha256(path), path.stat().st_size))
         self.assertEqual(len({item["sha256"] for item in index["tracks"]["sovits"]}), 4)
         # then: 진행률이 가장 가까운 것끼리 묶는다
-        self.assertEqual([pair["pair_id"] for pair in index["pairs"]], ["p-s2e2_gpte4", "p-s2e4_gpte8", "p-s2e6_gpte12", "p-s2e8_gpte15"])
+        self.assertEqual([pair["pair_id"] for pair in index["pairs"]], [
+            "p-s2e2_gpte4", "p-s2e4_gpte8", "p-s2e8_gpte2", "p-s2e8_gpte4", "p-s2e8_gpte6", "p-s2e8_gpte8", "p-s2e6_gpte12",
+            "p-s2e8_gpte10", "p-s2e8_gpte12", "p-s2e8_gpte14", "p-s2e8_gpte15"])
         self.assertEqual(index["pairs"][-1]["progress"], 1.0)
         # then: 등록한 것은 마지막 쌍 하나뿐이다
         models = registry.manifests(self.project)
@@ -174,7 +232,7 @@ class CheckpointTests(RetrainTest):
         self.assertEqual(models[-1]["weights_sha256"], {
             "gpt": index["tracks"]["gpt"][-1]["sha256"], "sovits": index["tracks"]["sovits"][-1]["sha256"],
         })
-        self.assertEqual((self.record()["checkpoint_every"], self.record()["checkpoints"]["pairs"]), (2, 4))
+        self.assertEqual((self.record()["checkpoint_every"], self.record()["checkpoints"]["pairs"]), (2, 11))
         self.assertEqual(self.record()["checkpoints"]["folder"], f"data/runs/{run.name}/checkpoints")
 
     def test_the_setting_in_the_file_is_the_default(self) -> None:

@@ -7,6 +7,8 @@ const runCheckpoints = (function () {
     return studio.json(path(run) + '/' + encodeURIComponent(pair) + '/' + action, { method: 'POST', body: '' });
   }
   return {
+    compare: function (run) { return studio.json('/api/runs/' + encodeURIComponent(run) + '/compare', { method: 'POST', body: '' }); },
+    comparison: function (run) { return studio.json('/api/runs/' + encodeURIComponent(run) + '/comparison'); },
     list: function (run) { return studio.json(path(run)); },
     preview: function (run, pair) { return post(run, pair, 'preview'); },
     rewind: function (run, pair) { return post(run, pair, 'rewind'); }
