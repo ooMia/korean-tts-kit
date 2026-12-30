@@ -16,7 +16,7 @@ studio_api.Studio.answer() 가 자기 라우트에 없는 /api/* 요청을 이 �
   POST /api/bundle/import                     pipeline_bundle.json 본문 병합 (413/422/409)
   GET  /api/runs/config                       canary.json 학습 파라미터(읽기 전용, 경로·명령 제외)
   GET  /api/models/profiles                   사전 학습 모델 프로필(v2ProPlus · v5-turbo · v5-dev)과 로컬 가중치 존재 상태
-  GET  /api/training/schema                   지금 엔진의 학습 옵션 선언(options_schema)과 프리셋
+  GET  /api/training/schema                   모든 엔진의 학습 옵션을 묶은 JSON Schema(json_schema), 지금 엔진의 선언과 프리셋
   GET  /api/runs                              data/runs/*/job.json 실행 이력. 공통 항목은 engines/run_contract.py
   GET  /api/runs/<id>                         실행 하나의 job.json · job.log 꼬리(≤40줄)
   GET  /api/runs/<id>/comparison              말투 에포크를 비교한 마지막 결과
@@ -56,6 +56,7 @@ import pretrained_models
 import registry
 import studio_api
 from engines import run_contract
+from engines.registry import training_document
 from eval_tts import DEFAULT_SENTENCES, load_sentences
 from prepare_prompts import wav_info, write_atomic
 from quality_gate_cli import (
@@ -713,6 +714,7 @@ def training_schema(studio) -> dict:
         "engine_id": backend.backend_id,
         "trains": backend.trains,
         "core_fields": list(run_contract.CORE_FIELDS),
+        "json_schema": training_document(studio.project),
         "options_schema": [spec.describe() for spec in backend.options_schema(studio.project)],
         "presets": [preset.describe() for preset in backend.option_presets(studio.project)],
     }

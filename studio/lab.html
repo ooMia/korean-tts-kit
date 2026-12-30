@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>작업 기록 · 한국어 TTS 키트</title>
+<title>통합 워크벤치 · 한국어 TTS 키트</title>
 <style>
   :root { color-scheme: light; --paper: #fff; --bg: #f5f7fa; --ink: #18263b; --muted: #506075; --line: #d7dfe7; --accent: #1d4fd8; --wash: #e6eeff; --green: #0a6847; --mint: #dcf5e8; --red: #a42338; --pink: #ffedf0; --violet: #6a3fc0; --lilac: #f0e9ff; --amber: #7a4b00; --sand: #fff1cc; }
   @media (prefers-color-scheme: dark) {
@@ -95,7 +95,7 @@
   .metrics { display: flex; gap: 8px 26px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
   .metrics b { display: block; }
 
-  #drawer { position: fixed; inset: 64px 0 0 auto; width: 384px; z-index: 2; background: var(--paper); border-left: 1px solid var(--line); padding: 20px 22px; overflow-y: auto; scroll-padding-bottom: 170px; }
+  #drawer { position: fixed; inset: 64px 0 0 auto; width: 384px; z-index: 2; background: var(--paper); border-left: 1px solid var(--line); padding: 20px 22px; overflow-y: auto; }
   #experiments { padding-right: 384px; max-width: none; margin-right: -32px; }
   #experiments > * { margin-right: 28px; }
   #drawer { margin: 0; }
@@ -122,9 +122,32 @@
   #dataRow label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
   #dataRow input { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
   .option input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color: var(--accent); }
-  #startRow { position: sticky; bottom: -22px; background: var(--paper); padding: 14px 22px 20px; margin: 0 -22px -20px; border-top: 1px solid var(--line); }
-  #startRow .control { display: flex; gap: 8px; }
-  #start { flex: 1; }
+  .hide { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .setup { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); gap: 20px; align-items: start; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  #jsonCard { position: sticky; top: 84px; }
+  #formLock { background: var(--sand); color: var(--amber); border-color: var(--amber); padding: 14px 18px; }
+  .editor { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--bg); margin: 10px 0; }
+  .editor:focus-within { outline: 3px solid var(--violet); outline-offset: 2px; }
+  .editor pre, .editor textarea { font: 13px/21px ui-monospace, Consolas, "DejaVu Sans Mono", monospace; border: 0; border-radius: 0; padding: 10px; margin: 0; background: none; }
+  .editor pre { text-align: right; color: var(--muted); border-right: 1px solid var(--line); min-width: 40px; overflow: hidden; white-space: pre; flex: none; }
+  .editor pre b { color: var(--paper); background: var(--red); border-radius: 4px; padding: 0 4px; margin-right: -4px; }
+  .editor textarea { flex: 1; min-width: 0; resize: none; outline: 0; overflow: auto; white-space: pre; }
+  #jsonIssues { list-style: none; margin: 0; padding: 0; }
+  #jsonIssues button { width: 100%; text-align: left; font-weight: 400; border-color: var(--red); background: var(--pink); margin-bottom: 8px; }
+  .changes { list-style: none; margin: 6px 0; padding: 0; }
+  .changes li { border-top: 1px solid var(--line); padding: 7px 0; display: flex; justify-content: space-between; gap: 12px; }
+  .changes b { color: var(--amber); white-space: nowrap; }
+  .basis { margin: 4px 0 0; padding-left: 18px; }
+  .basis li { margin: 4px 0; }
+  .line { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding: 12px 0; }
+  .line:first-child { border-top: 0; }
+  .line > div:first-child { min-width: 0; }
+  .line .actions { margin: 0; flex: none; }
+  .line input { width: 100%; margin-top: 8px; }
+  #work pre { max-height: 180px; overflow: auto; margin-top: 12px; }
+  #startRow { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; box-shadow: 0 -8px 24px #0812281f; padding: 16px 20px; }
+  #startRow .control { display: flex; gap: 8px; flex: none; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
   audio { width: 100%; margin-top: 12px; }
   dialog { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 24px; max-width: min(460px, calc(100vw - 32px)); }
@@ -145,17 +168,25 @@
     #drawer { display: none; }
     body.drawer-open #drawer { display: block; }
     .rail { inset: auto 0 0; width: auto; flex-direction: row; gap: 0; padding: 8px 6px; border: 0; border-top: 1px solid var(--line); }
-    .rail button { flex: 1; border-radius: 30px; text-align: center; padding: 6px 0; font-size: 14px; }
+    .rail button { flex: 1; border-radius: 14px; text-align: center; padding: 6px 2px; font-size: 13px; line-height: 1.3; }
     main { margin: 0; padding: 76px 16px 90px; }
     h1 { font-size: 25px; }
     .card { padding: 16px; }
     .split { display: block; }
     #sheet, #drawer { position: fixed; inset: auto 0 61px; top: auto; width: auto; max-height: 72dvh; overflow-y: auto; z-index: 2; border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 18px; box-shadow: 0 -10px 34px #08122840; }
-    #startRow { bottom: -18px; padding: 14px 18px 18px; margin: 0 -18px -18px; }
+    .setup { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    #jsonCard { position: static; }
+    #startRow { bottom: 62px; }
   }
   @media (max-width: 700px) {
     .compare { grid-template-columns: minmax(0, 1fr); }
     .versus { display: none; }
+    .line { flex-wrap: wrap; }
+    .line .actions { flex: 1 1 100%; }
+    #startRow { display: block; padding: 10px 14px; }
+    #startRow .control { margin-top: 8px; }
+    #startRow .control button { padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+    #startRow p { font-size: 13px; margin: 0; }
     .alert { display: block; }
     .alert .actions { margin-top: 12px; }
     #runs { padding: 0 16px; }
@@ -179,12 +210,14 @@
 <body>
 <header class="top"><strong>한국어 TTS</strong><span id="live" class="badge good" hidden></span>
   <form id="quick"><input id="quickText" aria-label="합성할 글" placeholder="합성할 한국어 글을 입력하세요" maxlength="300" required><button>읽기</button></form>
-  <nav aria-label="다른 화면"><a href="/">간편 모드</a><a href="/workbench/">워크벤치</a></nav></header>
+  <nav aria-label="다른 화면"><a href="/">간편 모드</a><a href="/workbench/">전문 도구</a></nav></header>
 <nav class="rail" role="tablist" aria-label="작업">
-  <button type="button" role="tab" id="tab-synth" aria-controls="synth">합성</button>
+  <button type="button" role="tab" id="tab-check" aria-controls="check">녹음 점검</button>
+  <button type="button" role="tab" id="tab-settings" aria-controls="settings">학습 설정</button>
   <button type="button" role="tab" id="tab-history" aria-controls="history">작업 기록</button>
-  <button type="button" role="tab" id="tab-experiments" aria-controls="experiments">실험</button>
+  <button type="button" role="tab" id="tab-experiments" aria-controls="experiments">실험 비교</button>
   <button type="button" role="tab" id="tab-release" aria-controls="release">평가·배포</button>
+  <button type="button" role="tab" id="tab-synth" aria-controls="synth">합성</button>
   <p id="place" role="none"></p>
 </nav>
 <main>
@@ -195,20 +228,51 @@
     <input id="tokenInput" type="password" autocomplete="off"> <button>확인</button>
   </form>
 
-  <section id="synth" role="tabpanel" aria-labelledby="tab-synth" hidden>
-    <div class="head"><h1>합성</h1></div>
-    <form id="synthForm" class="card">
-      <label for="text">읽을 글</label>
-      <textarea id="text" rows="4" maxlength="300" required></textarea>
-      <div class="actions"><button id="speak" data-cta="1">합성해서 듣기</button><a class="button" href="/workbench/?tab=engine">엔진과 말하기 옵션 바꾸기</a></div>
-      <p id="synthStatus" class="muted" role="status"></p>
-      <audio id="player" controls hidden></audio>
-    </form>
+  <section id="check" role="tabpanel" aria-labelledby="tab-check" hidden>
+    <div class="head"><div><h1>녹음 점검</h1><p class="muted">학습하기 전에 참조 음성과 대본을 확인합니다.</p></div><a class="button" id="checkNext" data-cta="1" href="/lab/?view=settings"></a></div>
+    <article class="card"><h2>녹음</h2><div id="counts"></div></article>
+    <article class="card"><h2>참조 음성과 대본</h2><div id="reference"></div><div id="trainingData"></div></article>
+  </section>
+
+  <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div class="head"><div><h1>학습 설정</h1><p class="muted" id="origin"></p></div></div>
+    <div class="setup">
+      <fieldset id="form" aria-describedby="formLock">
+        <legend class="hide">학습 조건</legend>
+        <p id="formLock" class="card" hidden>JSON에 아직 적용하지 않은 변경이 있어 입력 칸을 잠갔습니다. JSON 칸에서 적용하거나 버리세요.</p>
+        <section class="card">
+          <h2>프리셋</h2>
+          <div class="presets" id="presets" role="group" aria-label="프리셋"></div>
+          <div id="presetDetail"></div>
+        </section>
+        <section class="card">
+          <h2>학습 조건</h2>
+          <div id="dataRow"><label><input type="checkbox" id="sameData" aria-describedby="sameDataHelp"> 출발한 실행과 같은 데이터로 학습</label><p id="sameDataHelp" class="muted"></p></div>
+          <div id="mainFields"></div>
+          <button type="button" id="advanced" aria-controls="fields" aria-expanded="false">고급 파라미터 조정</button>
+          <div id="fields" hidden></div>
+        </section>
+      </fieldset>
+      <section class="card" id="jsonCard" aria-labelledby="jsonTitle">
+        <h2 id="jsonTitle">전체 설정 JSON</h2>
+        <p class="muted" id="jsonHelp">입력 칸을 바꾸면 여기도 바뀝니다. 여기서 고친 내용은 달라지는 항목을 확인하고 적용해야 반영됩니다.</p>
+        <div class="editor"><pre id="gutter" aria-hidden="true"></pre><textarea id="json" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-labelledby="jsonTitle" aria-describedby="jsonHelp jsonStatus"></textarea></div>
+        <p id="jsonStatus" role="status"></p>
+        <ul id="jsonIssues"></ul>
+        <div id="jsonDiff"></div>
+        <div class="actions" id="jsonActions" hidden><button type="button" id="applyJson" data-cta="3">변경 적용</button><button type="button" id="dropJson">변경 버리기</button></div>
+      </section>
+    </div>
+    <div id="startRow" class="card">
+      <div><p id="diff" role="status"></p><p id="startReason" class="muted" role="status"></p></div>
+      <div class="control"><button type="button" id="undo">직전 값으로</button><button type="button" id="resetAll">전체 기본값으로</button><button type="button" id="start" data-cta="2" aria-describedby="startReason">새 학습 시작</button></div>
+    </div>
   </section>
 
   <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
     <div class="head"><div><h1>작업 기록</h1><p class="muted">기록을 고르면 결과와 다음 할 일이 나옵니다.</p></div>
-      <button type="button" id="prepare" data-cta="1">새 학습 준비</button></div>
+      <button type="button" id="prepare" data-cta="1">새 학습 설정</button></div>
+    <article class="card" id="work" hidden><div class="spread"><h2 id="workTitle"></h2><button type="button" id="stop">멈추기</button></div><pre id="workLog" tabindex="0" aria-label="작업 출력"></pre></article>
     <div class="split">
       <div>
         <article class="card dataset" id="dataset"></article>
@@ -224,10 +288,10 @@
   </section>
 
   <section id="experiments" role="tabpanel" aria-labelledby="tab-experiments" hidden>
-    <div class="head"><div><h1>실험</h1><p class="muted">행을 고르면 상세 판의 설정과 기록이 그 실행으로 바뀝니다.</p></div><button type="button" id="openDrawer" data-cta="1" aria-controls="drawer" aria-expanded="false">다음 실행 조건 정하기</button></div>
+    <div class="head"><div><h1>실험 비교</h1><p class="muted">행을 고르면 비교와 상세 판이 그 실행으로 바뀝니다.</p></div><div class="actions"><button type="button" id="openDrawer" aria-controls="drawer" aria-expanded="false">실행 상세 보기</button><button type="button" id="toSettings" data-cta="1">이 조건에서 다음 학습 설정</button></div></div>
     <article id="failure" class="card alert" hidden>
       <div id="failureText"></div>
-      <div class="actions"><button type="button" id="openLog">원인 로그 열기</button><button type="button" id="sameRun">같은 조건 불러오기</button></div>
+      <div class="actions"><button type="button" id="openLog">원인 로그 열기</button></div>
     </article>
     <p id="noRuns" class="card muted" hidden></p>
     <article class="card" id="runs"><table aria-label="실행과 학습 조건"><thead><tr id="runsHead"></tr></thead><tbody id="runsBody"></tbody></table></article>
@@ -244,26 +308,12 @@
       <div class="spread"><h2 id="drawerTitle"></h2><button type="button" class="close" id="closeDrawer" aria-label="상세 닫기">×</button></div>
       <div class="tabs" role="tablist" aria-label="실행 상세">
         <button type="button" role="tab" id="pane-log" aria-controls="log">실행 로그</button>
-        <button type="button" role="tab" id="pane-settings" aria-controls="settings">학습 설정</button>
+        <button type="button" role="tab" id="pane-epochs" aria-controls="epochs">에포크 비교</button>
         <button type="button" role="tab" id="pane-verdict" aria-controls="judged">평가 상세</button>
       </div>
       <div id="log" role="tabpanel" aria-labelledby="pane-log" hidden><dl class="facts" id="facts"></dl><pre id="logText" tabindex="0"></pre></div>
+      <div id="epochs" role="tabpanel" aria-labelledby="pane-epochs" hidden></div>
       <div id="judged" role="tabpanel" aria-labelledby="pane-verdict" hidden></div>
-      <div id="settings" role="tabpanel" aria-labelledby="pane-settings">
-        <p class="muted" id="origin"></p>
-        <div id="dataRow"><label><input type="checkbox" id="sameData" aria-describedby="sameDataHelp"> 이 실행과 같은 데이터로 학습</label><p id="sameDataHelp" class="muted"></p></div>
-        <h3>프리셋</h3>
-        <div class="presets" id="presets" role="group" aria-label="프리셋"></div>
-        <p id="presetHelp" class="muted"></p>
-        <div id="mainFields"></div>
-        <button type="button" id="advanced" aria-controls="fields" aria-expanded="false">고급 파라미터 조정</button>
-        <div id="fields" hidden></div>
-        <div id="startRow">
-          <p id="diff" role="status"></p>
-          <div class="control"><button type="button" id="resetAll">전체 원복</button><button type="button" id="start" data-cta="2" aria-describedby="startReason">이 설정으로 새 학습 시작</button></div>
-          <p id="startReason" class="muted" role="status"></p>
-        </div>
-      </div>
     </aside>
   </section>
 
@@ -277,7 +327,18 @@
       <p id="deployReason" role="status"></p>
     </article>
   </section>
+
+  <section id="synth" role="tabpanel" aria-labelledby="tab-synth" hidden>
+    <div class="head"><h1>합성</h1></div>
+    <form id="synthForm" class="card">
+      <label for="text">읽을 글</label>
+      <textarea id="text" rows="4" maxlength="300" required></textarea>
+      <div class="actions"><button id="speak" data-cta="1">합성해서 듣기</button><a class="button" href="/workbench/?tab=engine">엔진과 말하기 옵션 바꾸기</a></div>
+      <p id="synthStatus" class="muted" role="status"></p>
+      <audio id="player" controls hidden></audio>
+    </form>
+  </section>
 </main>
-<dialog id="confirm" aria-labelledby="confirmTitle"><form method="dialog"><h2 id="confirmTitle">바꾸기 전에 확인하세요</h2><p id="confirmText"></p><div class="actions"><button autofocus>취소</button><button value="ok" data-cta="3">바꾸기</button></div></form></dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle"><form method="dialog"><h2 id="confirmTitle">바꾸기 전에 확인하세요</h2><div id="confirmText"></div><div class="actions"><button autofocus>취소</button><button value="ok" id="confirmOk" data-cta="4">바꾸기</button></div></form></dialog>
 </body>
 </html>

@@ -194,3 +194,11 @@ def build_training_backend(backend: str | None = None) -> TrainingBackend:
     from engines.gpt_sovits.training import create
 
     return create()
+
+
+def training_document(project: Any) -> dict[str, Any]:
+    """모든 학습 백엔드의 옵션을 묶은 JSON Schema 하나."""
+    from engines.training_options import training_document as combine
+
+    backends = [build_training_backend(name) for name in ("default", "mock", "http-vendor")]
+    return combine({backend.backend_id: backend.options_document(project) for backend in backends})

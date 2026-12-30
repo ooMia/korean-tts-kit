@@ -1,0 +1,123 @@
+{
+  "about": "학습 프리셋. 여기 없는 옵션은 이 PC의 설정(scripts/canary.json)을 쓴다. prevents 에는 이슈·PR·문서에 실제로 적힌 사례만 넣는다. bounds 에서 근거가 없는 끝은 값을 채우지 않고 verified: false 와 reason 을 적는다.",
+  "presets": [
+    {
+      "id": "fast-smoke",
+      "label": "빠른 동작 확인",
+      "help": "공식 화면이 허용하는 가장 적은 횟수로 끝까지 한 번 돌려 봅니다. 목소리를 고르는 용도가 아닙니다.",
+      "options": {"sovits_epochs": 1, "gpt_epochs": 2, "batch_size": 1, "checkpoint_every": 0, "gpt_checkpoint_every": 1},
+      "source_ref": "korean-tts-kit:engines/gpt_sovits/training-presets.json",
+      "prevents": [
+        {
+          "case": "합성에 필요한 패키지가 이미지에 없던 일",
+          "detail": "참조 음성을 바꿀 때 쓰는 패키지가 빠져 있어 합성이 멈출 수 있었습니다. 시험 합성은 학습이 모두 끝난 뒤에 하므로, 짧게 돌리면 이런 문제를 일찍 봅니다.",
+          "source": "https://github.com/ooMia/korean-tts-kit/pull/20"
+        }
+      ],
+      "bounds": {
+        "sovits_epochs": {
+          "min": {"value": 1, "verified": true, "source": "RVC-Boss/GPT-SoVITS@e91506f1fba265e1841617c3042a1573206a7351:webui.py#L1720"},
+          "max": {"value": null, "verified": false, "reason": "횟수마다 걸리는 시간을 잰 기록이 없어 어디까지 빠르다고 볼지 정하지 못했습니다."}
+        },
+        "gpt_epochs": {
+          "min": {"value": 2, "verified": true, "source": "RVC-Boss/GPT-SoVITS@e91506f1fba265e1841617c3042a1573206a7351:webui.py#L1800"},
+          "max": {"value": null, "verified": false, "reason": "횟수마다 걸리는 시간을 잰 기록이 없어 어디까지 빠르다고 볼지 정하지 못했습니다."}
+        }
+      }
+    },
+    {
+      "id": "safe-small-dataset",
+      "label": "적은 녹음",
+      "help": "녹음이 100개보다 적을 때 씁니다. 음색과 말투의 중간 결과를 모두 남겨, 마지막 결과가 나쁘면 앞선 것을 들어 보고 고릅니다. 디스크를 더 씁니다.",
+      "options": {"sovits_epochs": 8, "gpt_epochs": 15, "checkpoint_every": 1, "gpt_checkpoint_every": 1},
+      "source_ref": "korean-tts-kit:engines/gpt_sovits/training-presets.json",
+      "prevents": [
+        {
+          "case": "녹음 12개로 학습한 목소리가 먹먹했던 일",
+          "detail": "첫 실제 학습의 결과입니다. 유력한 원인은 참조 음성이고 적은 학습량도 원인으로 남아 있습니다. 100개보다 적으면 말투 학습이 같은 녹음을 자동으로 되풀이하므로 중간 결과를 남겨 비교합니다.",
+          "source": "https://github.com/ooMia/korean-tts-kit/issues/8"
+        },
+        {
+          "case": "중간 결과가 없어 에포크를 비교하지 못하던 일",
+          "detail": "이전 학습은 마지막 결과만 남겨 다시 학습하기 전에는 비교할 수 없었습니다.",
+          "source": "https://github.com/ooMia/korean-tts-kit/pull/29"
+        }
+      ],
+      "bounds": {
+        "sovits_epochs": {
+          "min": {"value": null, "verified": false, "reason": "녹음 수에 따라 몇 회가 모자란지 잰 기록이 없습니다."},
+          "max": {"value": null, "verified": false, "reason": "녹음 수에 따라 몇 회부터 외우는지 잰 기록이 없습니다. 8은 공식 화면의 기본값입니다."}
+        },
+        "gpt_epochs": {
+          "min": {"value": null, "verified": false, "reason": "녹음 수에 따라 몇 회가 모자란지 잰 기록이 없습니다."},
+          "max": {"value": null, "verified": false, "reason": "녹음 수에 따라 몇 회부터 외우는지 잰 기록이 없습니다. 15는 이 저장소의 문서에 적힌 공식 기본값입니다."}
+        },
+        "checkpoint_every": {
+          "min": {"value": 1, "verified": true, "source": "korean-tts-kit:docs/canary-mlops.md"},
+          "max": {"value": 1, "verified": true, "source": "korean-tts-kit:docs/canary-mlops.md"}
+        },
+        "gpt_checkpoint_every": {
+          "min": {"value": 1, "verified": true, "source": "korean-tts-kit:docs/canary-mlops.md"},
+          "max": {"value": 1, "verified": true, "source": "korean-tts-kit:docs/canary-mlops.md"}
+        }
+      }
+    },
+    {
+      "id": "low-vram-8gb",
+      "label": "GPU 메모리 8GB",
+      "help": "한 번에 녹음 하나씩만 학습합니다. 나머지는 이 PC의 기본값을 씁니다.",
+      "options": {"batch_size": 1},
+      "source_ref": "korean-tts-kit:pipeline/02-disentanglement-and-training.md",
+      "prevents": [
+        {
+          "case": "8GB에서 배치 크기의 여유가 확인되지 않은 일",
+          "detail": "배치 1에서 이미 GPU 메모리를 최고 6,083MiB 썼습니다. 공식 화면은 8GB에서 4를 기본으로 계산하지만 이 저장소에는 4로 돌린 기록이 없습니다. 실제로 메모리가 부족해 멈춘 기록도 아직 없어, 겪은 실패가 아니라 문서에 적힌 위험입니다.",
+          "source": "https://github.com/ooMia/korean-tts-kit/issues/8"
+        }
+      ],
+      "bounds": {
+        "batch_size": {
+          "min": {"value": 1, "verified": true, "source": "RVC-Boss/GPT-SoVITS@e91506f1fba265e1841617c3042a1573206a7351:webui.py#L1792"},
+          "max": {"value": null, "verified": false, "reason": "8GB에서 학습해 본 값은 1뿐입니다. 문서는 1~2를 권하지만 재지 않은 값이라고 적혀 있습니다."}
+        }
+      }
+    },
+    {
+      "id": "conservative-baseline",
+      "label": "비교 기준",
+      "help": "이 저장소에서 끝까지 돌려 본 기록이 있는 횟수와 배치 크기입니다. 다른 조건과 견줄 기준으로 씁니다. 이 PC의 설정이 바뀌어도 값이 그대로입니다.",
+      "options": {"sovits_epochs": 8, "gpt_epochs": 15, "batch_size": 1, "text_low_lr_rate": 0.4, "checkpoint_every": 0, "gpt_checkpoint_every": 1},
+      "source_ref": "https://github.com/ooMia/korean-tts-kit/issues/8",
+      "prevents": [
+        {
+          "case": "저장 간격 때문에 마지막 횟수가 빠지는 일",
+          "detail": "말투를 15회 학습하면서 2회마다 저장하면 15회가 아니라 14회 결과가 등록됩니다. 이 조합은 두 학습 모두 마지막 결과를 등록합니다.",
+          "source": "korean-tts-kit:docs/canary-mlops.md"
+        },
+        {
+          "case": "기준 없이 새 결과를 판단하던 일",
+          "detail": "첫 학습 때는 학습하지 않은 모델과 비교하지 않아 참조 음성과 학습 가운데 무엇이 문제인지 가르지 못했습니다.",
+          "source": "https://github.com/ooMia/korean-tts-kit/issues/8"
+        }
+      ],
+      "bounds": {
+        "sovits_epochs": {
+          "min": {"value": 8, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"},
+          "max": {"value": 8, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"}
+        },
+        "gpt_epochs": {
+          "min": {"value": 15, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"},
+          "max": {"value": 15, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"}
+        },
+        "batch_size": {
+          "min": {"value": 1, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"},
+          "max": {"value": 1, "verified": true, "source": "https://github.com/ooMia/korean-tts-kit/issues/8"}
+        },
+        "text_low_lr_rate": {
+          "min": {"value": null, "verified": false, "reason": "첫 학습의 기록에 이 값이 적혀 있지 않아 0.4였는지 확인하지 못했습니다."},
+          "max": {"value": null, "verified": false, "reason": "첫 학습의 기록에 이 값이 적혀 있지 않아 0.4였는지 확인하지 못했습니다."}
+        }
+      }
+    }
+  ]
+}

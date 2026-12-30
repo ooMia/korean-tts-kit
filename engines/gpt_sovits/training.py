@@ -38,7 +38,7 @@ from engine import Engine, EngineError  # noqa: E402
 from engines.gpt_sovits import style_loss  # noqa: E402
 from engines.gpt_sovits.privacy import hide  # noqa: E402
 from engines.run_contract import failure  # noqa: E402
-from engines.training_options import OptionPreset, OptionSpec  # noqa: E402
+from engines.training_options import OptionPreset, OptionRule, OptionSpec  # noqa: E402
 from engines.training_base import (  # noqa: E402
     PREPARE_COMMAND, Check, Problem, TrainingBackend, TrainingPlan, TrainingRequest, disk_check,
 )
@@ -78,6 +78,7 @@ def trainable_profile(project: Project, model_profile: str | None, debug: Callab
 
 UPSTREAM = "RVC-Boss/GPT-SoVITS@e91506f1fba265e1841617c3042a1573206a7351:"
 KIT = "korean-tts-kit:"
+PRESETS = Path(__file__).with_name("training-presets.json")  # 값, 막으려는 실패 사례, 하한과 상한의 근거
 
 
 def option_specs(settings: dict) -> tuple[OptionSpec, ...]:
@@ -87,12 +88,12 @@ def option_specs(settings: dict) -> tuple[OptionSpec, ...]:
     default = KIT + "scripts/canary.json"
     return (
         OptionSpec(
-            "sovits_epochs", "음색 학습 횟수", "integer", settings["sovits_epochs"], min=1, max=25, step=1,
+            "sovits_epochs", "음색 학습 횟수", "integer", settings["sovits_epochs"], public="timbre_epochs", min=1, max=25, step=1,
             source_ref={"default": default, "min": UPSTREAM + "webui.py#L1720", "max": UPSTREAM + "webui.py#L126", "step": UPSTREAM + "webui.py#L1722"},
             help="녹음 전체를 몇 번 되풀이해 음색을 배울지 정합니다.",
         ),
         OptionSpec(
-            "gpt_epochs", "말투 학습 횟수", "integer", settings["gpt_epochs"], min=2, max=50, step=1,
+            "gpt_epochs", "말투 학습 횟수", "integer", settings["gpt_epochs"], public="style_epochs", min=2, max=50, step=1,
             source_ref={"default": default, "min": UPSTREAM + "webui.py#L1800", "max": UPSTREAM + "webui.py#L1801", "step": UPSTREAM + "webui.py#L1802"},
             help="녹음 전체를 몇 번 되풀이해 억양과 말투를 배울지 정합니다. 많으면 학습한 문장을 외울 수 있습니다.",
         ),
@@ -101,19 +102,20 @@ def option_specs(settings: dict) -> tuple[OptionSpec, ...]:
             source_ref={"default": default, "min": UPSTREAM + "webui.py#L1792", "max": UPSTREAM + "webui.py#L1793", "step": UPSTREAM + "webui.py#L1794"},
             help="한 번에 묶어 학습하는 녹음 수입니다. 늘리면 GPU 메모리를 더 씁니다.",
             note="상한 40은 말투 학습의 공식 범위입니다. 음색 학습의 공식 상한은 GPU 메모리에 따라 달라져 이 PC에서 되는 값은 확인 안 함.",
+            unverified={"max": "40은 말투 학습 칸의 상한입니다. 음색 학습 칸의 상한은 공식 코드가 GPU 메모리로 계산해 고정된 값이 없고, 1보다 큰 값으로 학습한 기록도 없습니다."},
         ),
         OptionSpec(
-            "text_low_lr_rate", "글자 부분 학습 속도 비율", "number", settings["text_low_lr_rate"], min=0.2, max=0.6, step=0.05, advanced=True,
+            "text_low_lr_rate", "글자 부분 학습 속도 비율", "number", settings["text_low_lr_rate"], public="text_learning_rate_ratio", min=0.2, max=0.6, step=0.05, advanced=True,
             source_ref={"default": default, "min": UPSTREAM + "webui.py#L1729", "max": UPSTREAM + "webui.py#L1730", "step": UPSTREAM + "webui.py#L1731"},
             help="음색 학습에서 글자를 다루는 부분을 나머지보다 얼마나 천천히 바꿀지 정합니다.",
         ),
         OptionSpec(
-            "checkpoint_every", "음색 중간 저장 간격", "integer", settings["checkpoint_every"], min=0, max=25, step=1, advanced=True,
+            "checkpoint_every", "음색 중간 저장 간격", "integer", settings["checkpoint_every"], public="timbre_checkpoint_every", min=0, max=25, step=1, advanced=True,
             source_ref={"default": default, "min": KIT + "docs/canary-mlops.md", "max": UPSTREAM + "webui.py#L127", "step": UPSTREAM + "webui.py#L1745"},
             help="음색 학습을 몇 번 할 때마다 중간 결과를 남길지 정합니다. 0이면 남기지 않습니다. 마지막 횟수가 간격의 배수가 아니면 그보다 앞선 결과가 등록됩니다.",
         ),
         OptionSpec(
-            "gpt_checkpoint_every", "말투 중간 저장 간격", "integer", settings["gpt_checkpoint_every"], min=0, max=50, step=1, advanced=True,
+            "gpt_checkpoint_every", "말투 중간 저장 간격", "integer", settings["gpt_checkpoint_every"], public="style_checkpoint_every", min=0, max=50, step=1, advanced=True,
             source_ref={"default": default, "min": KIT + "docs/canary-mlops.md", "max": UPSTREAM + "webui.py#L1810", "step": UPSTREAM + "webui.py#L1811"},
             help="말투 학습을 몇 번 할 때마다 중간 결과를 남길지 정합니다. 1이면 모두 남아 에포크를 비교할 수 있고, 0이면 남기지 않습니다. "
                  "마지막 횟수가 간격의 배수가 아니면 그보다 앞선 결과가 등록됩니다.",
@@ -640,17 +642,11 @@ class GptSovitsTrainingBackend(TrainingBackend):
         return option_specs(project.config["retrain"])
 
     def option_presets(self, project: Project) -> tuple[OptionPreset, ...]:
-        return (
-            OptionPreset("default", "기본 설정", "이 PC의 설정 파일에 적힌 값입니다.", {}, KIT + "scripts/canary.json"),
-            OptionPreset("keep-checkpoints", "음색 중간 저장 켜기", "음색 학습도 2회마다 남겨 두고 나중에 골라 들어 봅니다. 디스크를 더 씁니다.",
-                         {"checkpoint_every": 2}, KIT + "docs/canary-mlops.md"),
-        )
+        return tuple(OptionPreset(**preset) for preset in json.loads(PRESETS.read_text(encoding="utf-8"))["presets"])
 
-    def option_conflicts(self, values: dict) -> list[str]:
-        """간격이 그 학습의 횟수보다 길면 학습기가 아무것도 저장하지 않는다."""
-        labels = {spec.name: spec.label for spec in option_specs(values)}
-        return [f"{labels[every]}: {labels[track + '_epochs']}({values[track + '_epochs']}) 이하여야 한다(지금 {values[every]})."
-                for track, every in EVERY_KEYS.items() if values[every] > values[track + "_epochs"]]
+    def option_rules(self) -> tuple[OptionRule, ...]:
+        reason = "간격이 그 학습의 횟수보다 길면 학습기가 아무것도 저장하지 않습니다."
+        return tuple(OptionRule(every, track + "_epochs", reason) for track, every in EVERY_KEYS.items())
 
     def check_env(self, project: Project) -> list[Check]:
         import gpu_probes  # 점검할 때만 필요하다
