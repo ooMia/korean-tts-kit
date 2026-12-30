@@ -289,7 +289,7 @@ build_dataset_manifest의 학습 분할·절대 경로 생성을 호출하지 �
 - [ ] 입력이 잘못되면 400·413·422, 엔진이 실패하면 5xx 로 답한다. 실패를 소리로 꾸미지 않는다
 - [ ] `TTS_VENDOR_TIMEOUT_SEC` 안에 답한다(코어 기본 30초, 후보 프로필은 120초)
 - [ ] `compose.yaml` 에 프로필 하나로 워커와 코어를 더한다. 9880 이 아닌 빈 포트, `data/` 읽기 전용, 출력은 `worker-data/<엔진>/`,
-      워커는 `internal` 네트워크에만 붙인다. 본보기는 `voxcpm2` 다
+      워커는 `internal` 네트워크에만 붙인다. 본보기는 `voxcpm2`, 합성까지 이어진 본보기는 `qwen3-tts` 다
 - [ ] 사용자에게 보이는 글(`detail`, `display_name`, 오류)에 엔진 이름을 넣지 않는다
 - [ ] [`engines/test_engine_workers.py`](../engines/test_engine_workers.py) 의 `PROFILES` 에 새 프로필을 더하고 통과시킨다
 

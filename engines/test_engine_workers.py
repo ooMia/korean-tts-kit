@@ -31,12 +31,13 @@ from engines.base import EngineInputError, EngineUpstreamError, SynthesisRequest
 from engines.http_vendor import HttpVendorEngine  # noqa: E402
 
 VOICE = "/workspace/GPT-SoVITS/voice"  # 기본 워커가 data/ 와 models/ 를 보는 곳
-ENGINE_NAMES = re.compile(r"voxcpm|openbmb|sovits", re.I)
+ENGINE_NAMES = re.compile(r"voxcpm|openbmb|sovits|qwen|alibaba", re.I)
 PROFILES = {
     "": {"tts"},
     "gpt-sovits": {"tts"},
     "mock": {"tts", "mock"},
     "voxcpm2": {"tts", "voxcpm2", "voxcpm2-ui"},
+    "qwen3-tts": {"tts", "qwen3-tts", "qwen3-tts-ui"},
 }
 
 
@@ -51,7 +52,7 @@ def has_compose() -> bool:
 @functools.cache
 def rendered(*profiles: str) -> dict:
     """docker compose config 가 풀어 낸 결과. 이 PC 의 .env 와 COMPOSE_* 는 섞지 않는다."""
-    drop = ("COMPOSE_", "TTS_", "GSV_", "VOXCPM2_")
+    drop = ("COMPOSE_", "TTS_", "GSV_", "VOXCPM2_", "QWEN3_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(drop)}
     with tempfile.TemporaryDirectory() as folder:
         empty = Path(folder) / "empty.env"
@@ -91,7 +92,7 @@ class ComposeProfileTests(unittest.TestCase):
         self.assertEqual(tts["deploy"]["resources"]["reservations"]["devices"][0]["capabilities"], ["gpu"])
 
     def test_everything_can_run_side_by_side(self) -> None:
-        services = rendered("gpt-sovits", "mock", "voxcpm2")["services"]
+        services = rendered("gpt-sovits", "mock", "voxcpm2", "qwen3-tts")["services"]
         ports = [port["published"] for item in services.values() for port in item.get("ports", [])]
         self.assertEqual(len(ports), len(set(ports)), ports)
         images = [item["image"] for item in services.values()]
@@ -102,7 +103,7 @@ class ComposeProfileTests(unittest.TestCase):
                 self.assertTrue(all(port["host_ip"] == "127.0.0.1" for port in item.get("ports", [])))
 
     def test_only_the_default_worker_can_write_the_real_data(self) -> None:
-        for name, item in rendered("mock", "voxcpm2")["services"].items():
+        for name, item in rendered("mock", "voxcpm2", "qwen3-tts")["services"].items():
             if name == "tts":
                 continue
             for target, (source, read_only) in mounts(item).items():
@@ -121,9 +122,20 @@ class ComposeProfileTests(unittest.TestCase):
         self.assertEqual(core["environment"]["TTS_VENDOR_BASE_URL"], "http://voxcpm2:8081")
         self.assertIn("voxcpm2", core["depends_on"])
 
+    def test_the_comparison_worker_sees_the_reference_but_not_the_recordings(self) -> None:
+        config = rendered("qwen3-tts")
+        worker, core = config["services"]["qwen3-tts"], config["services"]["qwen3-tts-ui"]
+        self.assertEqual(mounts(worker), {"/app/reference": ("data/eval", True), "/app/model": ("worker-data/qwen3-tts/model", True)})
+        self.assertNotIn("ports", worker)
+        self.assertEqual(list(worker["networks"]), ["qwen3-tts"])
+        self.assertTrue(config["networks"]["qwen3-tts"]["internal"])
+        self.assertEqual(core["environment"]["TTS_BACKEND"], "http-vendor")
+        self.assertEqual(core["environment"]["TTS_VENDOR_BASE_URL"], "http://qwen3-tts:8081")
+        self.assertIn("qwen3-tts", core["depends_on"])
+
     def test_the_mock_and_the_core_need_no_gpu(self) -> None:
-        services = rendered("mock", "voxcpm2")["services"]
-        for name in ("mock", "voxcpm2-ui"):
+        services = rendered("mock", "voxcpm2", "qwen3-tts")["services"]
+        for name in ("mock", "voxcpm2-ui", "qwen3-tts-ui"):
             with self.subTest(name):
                 self.assertNotIn("deploy", services[name])
                 self.assertEqual(services[name]["build"]["dockerfile"], "Dockerfile.standalone")
@@ -133,7 +145,7 @@ class DockerfileTests(unittest.TestCase):
     def test_each_engine_has_its_own_dockerfile(self) -> None:
         self.assertFalse((ROOT / "Dockerfile").exists())
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
-        for engine in ("gpt_sovits", "voxcpm2"):
+        for engine in ("gpt_sovits", "voxcpm2", "qwen3_tts"):
             with self.subTest(engine):
                 self.assertTrue((ROOT / "engines" / engine / "Dockerfile").is_file())
                 self.assertIn(f"engines/{engine}", compose)
@@ -152,7 +164,7 @@ class DockerfileTests(unittest.TestCase):
         self.assertGreater(len(files), 30)
         for path in files:
             if not path.name.startswith("test_"):
-                self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)voxcpm", path)
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)voxcpm|qwen", path)
 
     def test_the_candidate_image_downloads_no_weights(self) -> None:
         folder = ROOT / "engines" / "voxcpm2"

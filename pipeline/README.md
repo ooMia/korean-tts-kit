@@ -75,7 +75,7 @@ eval_tts.py transcribe      · 직접 듣고 음색 판단      · --verify-mani
 | --- | --- | --- | --- |
 | **Fun-CosyVoice3-0.5B** (FunAudioLLM/CosyVoice) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512/blob/29e01c4e8d000f4bcd70751be16fa94bf3d85a18/README.md) | ✅ 주력. 단 모델 카드의 "academic purposes only" 면책 문구 해석이 공개 이슈(`QwenAudio/CosyVoice` #1973)로 확인 중 → 상업 배포 전 확인 항목 |
 | **GPT-SoVITS** (bilibili/GPT-SoVITS, 구 RVC-Boss 주소) | **MIT** | [**MIT**](https://huggingface.co/lj1995/GPT-SoVITS/blob/8f8857563c040d542de108a2c18b0425abd6c9c5/README.md) | ✅ 로컬 8GB 주력. UVR5·Damo ASR·Faster Whisper·G2PW·BigVGAN 등 선택 다운로드 구성요소는 각자 라이선스 확인 |
-| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md) | 선택적 비교군. [독립 비교 계획](../docs/backend-comparison.md)에서는 가중치 권리 재확인 전 도입 보류 |
+| **Qwen3-TTS** (0.6B Base 등) | **Apache-2.0** | [**Apache-2.0**](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md) | 선택적 비교군. 2026-12-31에 가중치 권리를 다시 확인했다. [비교용 워커](../engines/qwen3_tts/README.md)로 학습 없이 비교한다 |
 | F5-TTS | MIT | [**CC-BY-NC-4.0**](https://huggingface.co/SWivid/F5-TTS/blob/84e5a410d9cead4de2f847e7c9369a6440bdfaca/README.md) (Emilia 학습 때문) | ❌ 가중치 제외(비상업) |
 | Fish Speech / OpenAudio | 별도 커뮤니티 라이선스 | [CC-BY-NC-SA-4.0](https://huggingface.co/fishaudio/fish-speech-1.5/blob/275a984d33c33659e39eed41ff5bcd6e67517f4c/README.md)(1.5 기준) | ❌ 제외 |
 | HuBERT (fairseq) | MIT | fairseq README는 사전학습 모델에도 MIT 적용 명시(일부 HF 카드는 Apache-2.0) | ⚠️ 모델별 표기 확인 |
