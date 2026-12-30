@@ -1924,7 +1924,47 @@
         data.failures.forEach(function (reason) { ul.appendChild(make('li', { text: reason })); });
         failBox.appendChild(ul);
       }
+      renderVoiceCompare(data.voice);
       renderListening(data.listening, data.listening_comparable);
+    }
+
+    const VOICE_ROWS = {
+      clarity_db: ['선명도', 'dB', '낮을수록 먹먹하다'],
+      high_ratio_db: ['고역 (3.4kHz 위)', 'dB', '낮을수록 고역이 비었다'],
+      active_rms_dbfs: ['말소리 음량', 'dBFS', '본인 녹음과 가까울수록 좋다'],
+      pitch_range_st: ['억양 폭', '반음', '낮을수록 평평하다']
+    };
+
+    function renderVoiceCompare(voice) {
+      const box = $('voiceCompare');
+      box.replaceChildren();
+      if (!voice) {
+        box.appendChild(make('p', { className: 'empty', text: '잰 값이 없습니다. 자동 평가를 다시 하면 채워집니다.' }));
+        return;
+      }
+      if (voice.reading && voice.reading.text) {
+        box.appendChild(make('p', { className: 'hint' + (voice.reading.cause ? ' bad' : ''), dataset: { cause: voice.reading.cause || '' }, text: voice.reading.text }));
+      }
+      const cell = function (value, signed) {
+        const text = value === null || value === undefined ? '—' : (signed && value > 0 ? '+' : '') + value;
+        return make('td', { className: 'num', text: text });
+      };
+      const rows = (voice.rows || []).map(function (row) {
+        const label = VOICE_ROWS[row.metric] || [row.metric, '', ''];
+        return make('tr', { dataset: { voice: row.metric } }, [
+          make('td', { text: label[0] + (label[1] ? ' (' + label[1] + ')' : '') }),
+          cell(row.human), cell(row.baseline), cell(row.candidate), cell(row.baseline_gap, true), cell(row.candidate_gap, true),
+          make('td', { text: label[2] })
+        ]);
+      });
+      const head = ['지표', '본인 녹음', '기준', '후보', '기준 − 본인', '후보 − 본인', '읽는 법'];
+      box.appendChild(make('div', { className: 'table-wrap' }, [
+        make('table', { className: 'res', id: 'voiceTable' }, [
+          make('thead', null, [make('tr', null, head.map(function (text) { return make('th', { text: text }); }))]),
+          make('tbody', null, rows)
+        ])
+      ]));
+      box.appendChild(make('p', { className: 'hint', text: '같은 문장끼리 비교한 중앙값입니다. 통과 여부에는 쓰지 않습니다. 억양이 자연스러운지는 숫자로 알 수 없으니 들어 보고 정하세요.' }));
     }
 
     function renderListening(listening, comparable) {

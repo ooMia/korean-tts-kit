@@ -23,7 +23,8 @@ import promote
 import registry
 
 STEPS = (("record", "녹음"), ("train", "학습"), ("evaluate", "자동 평가"), ("listen", "듣고 승인"), ("use", "사용"))
-PROBE_WORK = {"zero-shot": "사전 학습 모델을 등록하는 중입니다", "compare": "에포크를 비교하는 중입니다"}
+PROBE_WORK = {"zero-shot": "사전 학습 모델을 등록하는 중입니다", "compare": "에포크를 비교하는 중입니다",
+              "scripts": "학습 녹음을 대본과 대조하는 중입니다"}
 
 
 def _steps(at: str, state: str) -> list[dict]:
@@ -186,6 +187,10 @@ def build(project, status: dict) -> dict:
         name = {"ref": "참조 음성", "eval": "평가 문장", "train": "학습 문장"}[kind]
         return _guide("record", "now", f"먼저 {name}을 녹음하세요", "더 녹음할 것: " + ", ".join(status["missing"]),
                       action={"label": f"{name} 녹음하기", "href": f"/recorder/?set={kind}"})
+    if status.get("reference_problem"):
+        return _guide("record", "problem", "학습하기 전에 참조 음성을 바꿔야 합니다", status["reference_problem"],
+                      action={"label": "참조 음성 다시 녹음하기", "href": "/recorder/?set=ref"},
+                      more={"label": "학습 녹음에서 고르기", "href": "/recorder/?set=train"})
     return _guide("train", "now", "녹음이 준비됐습니다. 학습을 시작할 수 있습니다", "학습이 끝나면 자동 평가까지 이어서 합니다.",
                   action={"label": "학습 시작", "post": "/api/train"})
 

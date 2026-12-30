@@ -52,6 +52,10 @@
     "text": {
       "type": "string"
     },
+    "text_edited_at": {
+      "type": "string",
+      "description": "사람이 실제로 말한 대로 text 를 고친 시각(ISO 8601 UTC). 있으면 intake 가 이미 올린 녹음의 대본도 바꾼다"
+    },
     "speaker": {
       "type": "string",
       "description": "canary.json intake.speaker 와 같아야 학습에 들어간다 (speaker1)"

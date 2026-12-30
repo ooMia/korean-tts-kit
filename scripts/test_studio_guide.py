@@ -73,7 +73,14 @@ class BeforeTrainingTests(GuideTest):
             (self.project.data / "eval" / "ref.wav").unlink()
             self.assertEqual(self.assertGuide("record", "now", "참조 음성")["action"]["href"], "/recorder/?set=ref")
 
+    def test_a_dull_reference_is_replaced_before_training(self) -> None:
+        # 시험용 참조는 고역이 없는 신호음이라 품질 기준에 걸린다
+        found = self.assertGuide("record", "problem", "참조 음성을 바꿔야")
+        self.assertEqual((found["action"]["href"], found["more"]["href"]), ("/recorder/?set=ref", "/recorder/?set=train"))
+        self.assertIn("먹먹", found["detail"])
+
     def test_ready_to_train(self) -> None:
+        (self.project.data / "eval" / "ref.wav").write_bytes(make_wav("참조 음성입니다", seconds=4.0, bright=True))
         self.assertGuide("train", "now", "학습을 시작할 수 있습니다", "/api/train")
 
     def test_a_training_in_progress(self) -> None:

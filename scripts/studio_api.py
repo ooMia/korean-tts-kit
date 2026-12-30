@@ -48,15 +48,16 @@ import engine
 import pretrained_models
 import promote
 import registry
+import script_check
 import studio_guide
 from engines.base import EngineInputError
 from engines.gpt_sovits.adapter import pointer_file
 from engines.registry import build_training_backend
 from engines.training_base import TrainingBackend
 from engines.training_options import OptionsError
-from eval_tts import DEFAULT_SENTENCES, load_sentences, match_wavs
-from prepare_prompts import is_rejected_take, load_records, wav_info, write_atomic
-from quality_gate_cli import analyze_wav, compute_baseline
+from eval_tts import DEFAULT_SENTENCES, letters, load_sentences, match_wavs
+from prepare_prompts import is_rejected_take, load_records, normalize_text, wav_info, write_atomic
+from quality_gate_cli import ACTIVE_RMS_WARN_DB, CLARITY_WARN_DB, analyze_wav, compute_baseline
 from registry import ROOT, SCRIPTS, Project, Stop
 
 # 이 PC 의 주소(localhost). ::1 은 Host 헤더를 hostname 으로 정규화한 IPv6 주소다(L6).
@@ -79,12 +80,12 @@ SHARED = {
     f"/studio/{name}": f"studio/{name}"
     for name in (
         "session.js", "ui-state.js", "guide.js", "connect-recorder.js", "connect-eval.js", "connect-legacy.js",
-        "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js", "lab.js",
+        "engine-console.js", "run-checkpoints.js", "dataset-recorder.js", "workbench.js", "lab.js", "training-data.js",
     )
 }
 REFERENCE = {
     "prompt_id": "ref",
-    "text": "안녕하세요. 오늘은 조용한 방에서 평소 말하는 속도로 또박또박 글을 읽고 있습니다.",
+    "text": "어제 퇴근하고 집에 오는 길에 시장에 들러서 과일을 조금 샀어요. 생각보다 훨씬 달더라고요.",
 }
 SPEAKER = "speaker1"  # canary.json 의 intake.speaker 와 같아야 학습에 들어간다
 MIN_TRAIN = 10  # 이보다 적으면 검증용을 떼고 남는 것이 너무 적다
@@ -222,6 +223,8 @@ class Studio:
         self.inbox = project.data / "inbox" / "studio"
         self.voice = {key: project.root / path for key, path in project.config["voice"].items()}
         self.work: Work | None = None
+        self.saved_baseline: dict | None = None
+        self.reference_check: tuple = (None, None)  # (무엇을 검사했는지, 그 결과)
         self.busy = threading.Lock()  # 작업을 시작하거나 녹음을 저장하는 동안
         # 9880 게이트웨이가 임베드 컨트롤러를 붙일 자리.
         # tts_gateway.Gateway 가 self.controller = Controller(...) 로 채운다.
@@ -245,6 +248,11 @@ class Studio:
              lambda kind, number: Reply(self.record(kind, number, headers.get("X-Prompt-Text", ""), read(MAX_AUDIO)))),
             ("POST", r"/api/recordings/(train|eval)/([\w.-]+)/adopt/(\d+)",
              lambda kind, number, take: Reply(self.adopt(kind, number, int(take)))),
+            ("POST", r"/api/reference/from-train/([\w.-]+)/(\d+)", lambda number, take: Reply(self.reference_from_train(number, int(take)))),
+            ("GET", r"/api/training/data", lambda: Reply(self.training_data())),
+            ("POST", r"/api/scripts/check", lambda: Reply(self._start("scripts", self._command("script_check.py")))),
+            ("POST", r"/api/scripts/([0-9a-f]{12})/confirm", lambda key: Reply(self.settle_script(key))),
+            ("POST", r"/api/scripts/([0-9a-f]{12})/text", lambda key: Reply(self.settle_script(key, read(MAX_JSON)))),
             ("GET", r"/api/takes/(train|eval)/([\w.-]+)/(\d+)\.wav",
              lambda kind, number, take: self.take_audio(kind, number, int(take))),
             ("POST", r"/api/train", lambda: Reply(self.train(optional_body(headers, read, MAX_JSON)))),
@@ -332,6 +340,8 @@ class Studio:
         reply = {"kind": kind, "prompts": rows, "recorded": self._recorded(kind)}
         if kind in ("eval", "train"):
             reply["takes"] = self._takes(kind)  # 문장마다 저장된 take 와 반영된 한 개
+        if kind == "ref":
+            reply["reference"] = self._reference()
         if kind in ("ref", "train"):  # 녹음기 코어가 본인 기준(상대 비교)을 쓸 수 있게 넘긴다
             reply["baseline"] = self._baseline()
         return reply
@@ -470,7 +480,7 @@ class Studio:
                 if not filename or not path.is_file():
                     continue
                 try:
-                    report = analyze_wav(path)
+                    report = self._analyzed(path)
                 except ValueError:
                     continue
                 metrics = {"status": report["status"], "clarity_db": report.get("clarity_db"),
@@ -481,17 +491,18 @@ class Studio:
         baseline = compute_baseline(reports)
         if not baseline.get("samples"):
             return None
+        target = self.project.data / "studio" / "voice_baseline.json"
+        if self.saved_baseline == baseline and target.is_file():  # 화면이 몇 초마다 물으므로 바뀔 때만 적는다
+            return baseline
         recorded = {**baseline, "source": "accepted_train_recordings", "updated_at": registry.now()}
         try:
-            write_atomic(
-                self.project.data / "studio" / "voice_baseline.json",
-                json.dumps(recorded, ensure_ascii=False, indent=1) + "\n",
-            )
+            write_atomic(target, json.dumps(recorded, ensure_ascii=False, indent=1) + "\n")
+            self.saved_baseline = baseline
         except OSError:
             pass
         return baseline
 
-    def _keep_ref(self, prompt: dict, path: Path) -> Path:
+    def _keep_ref(self, prompt: dict, path: Path, source: str | None = None) -> Path:
         """새 참조 음성을 내용 해시 파일명(ref_<sha12>.wav)으로 저장하고 포인터를 원자적으로 바꾼다.
 
         GPT-SoVITS 는 참조 음성을 경로 문자열로 기억(캐시)하므로, 같은 ref.wav 를 덮어쓰면
@@ -516,12 +527,173 @@ class Studio:
                     "sha256": digest,
                     "text_file": target.with_suffix(".txt").name,
                     "updated_at": registry.now(),
+                    **({"source": source} if source else {}),
                 },
                 ensure_ascii=False,
                 indent=1,
             ) + "\n",
         )
         return target
+
+    def _train_take(self, number: str, take: int) -> dict | None:
+        return next((row for row in self._rows() if row.get("prompt_id") == number and int(row.get("take") or 0) == take), None)
+
+    def reference_from_train(self, number: str, take: int) -> dict:
+        """반영한 학습 녹음을 참조 음성으로도 쓴다. 학습 녹음은 그대로 둔다."""
+        with self.busy:
+            if self.running:
+                raise Problem(409, "학습이나 평가에 쓰고 있는 참조 음성이다. 작업이 끝난 뒤에 바꾼다.")
+            row = self._train_take(number, take)
+            name = (row.get("filename") or "") if row else ""
+            if not row or Path(name).name != name or not (self.inbox / name).is_file():
+                raise Problem(404, f"없는 녹음이다: {number} take {take}")
+            if is_rejected_take(row):
+                raise Problem(409, "반영하지 않은 녹음이다. 먼저 반영한 뒤 참조 음성으로 고른다.")
+            self._inspect("ref", self.inbox / name)
+            saved = self._copy_ref(row)
+        return {"saved": saved.relative_to(self.project.root).as_posix(), "reference": self._reference()}
+
+    def _copy_ref(self, row: dict) -> Path:
+        folder = self.voice["ref_audio"].parent
+        folder.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(suffix=".part", dir=folder)
+        copy = Path(name)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write((self.inbox / row["filename"]).read_bytes())
+            return self._keep_ref({"text": row["text"]}, copy, source=f"train:{row['prompt_id']}:{row.get('take') or 1}")
+        finally:
+            copy.unlink(missing_ok=True)
+
+    def _reference(self) -> dict | None:
+        """지금 쓰는 참조 음성의 파일, 대본, 고른 학습 녹음(직접 녹음했으면 null)."""
+        try:
+            audio, text = engine.reference(self.project)
+        except Stop:
+            return None
+        try:
+            pointer = json.loads(pointer_file(self.voice["ref_audio"].parent, "ref").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pointer = None
+        current = isinstance(pointer, dict) and pointer.get("file") == audio.name
+        info = wav_info(audio)
+        return {
+            "file": audio.name, "text": text, "duration_sec": round(info[0], 3) if info else None,
+            "source": pointer.get("source") if current else None,
+        }
+
+    def _analyzed(self, path: Path) -> dict:
+        import studio_workbench
+
+        return studio_workbench._analyze_cached(path)
+
+    def reference_problem(self) -> str | None:
+        """참조 음성으로 학습과 평가를 하면 안 되는 이유. 저장한 뒤에 정해진 본인 기준으로도 다시 본다."""
+        try:
+            audio, _text = engine.reference(self.project)
+            stat = audio.stat()
+        except (Stop, OSError):
+            return None  # 참조가 없다는 말은 missing 이 한다
+        baseline = self._baseline()
+        key = (str(audio), stat.st_size, stat.st_mtime_ns, json.dumps(baseline, sort_keys=True))
+        if self.reference_check[0] != key:
+            try:
+                failed = [check["detail"] for check in analyze_wav(audio, baseline=baseline)["reasons"] if check["status"] == "fail"]
+            except ValueError as exc:
+                failed = [str(exc)]
+            self.reference_check = (key, "; ".join(failed) or None)
+        return self.reference_check[1]
+
+    def training_data(self) -> dict:
+        """학습 버튼을 누르기 전에 볼 요약: 개수, 길이, 본인 평균에서 벗어난 녹음, 참조 음성, 대본 대조."""
+        baseline = self._baseline()
+        ready = bool(baseline and baseline.get("ready"))
+        count, seconds, outliers = 0, 0.0, []
+        for manifest, row in self._train_row_pairs():
+            name = Path(str(row.get("filename") or row.get("audio") or "")).name
+            path = manifest.parent / name
+            if is_rejected_take(row) or not name or not path.is_file():
+                continue
+            count += 1
+            info = wav_info(path)
+            seconds += info[0] if info else 0.0
+            metrics = self._stored_metrics(row)
+            if metrics is None:
+                try:
+                    metrics = self._analyzed(path)
+                except ValueError:
+                    continue
+            if not ready or metrics.get("clarity_db") is None or metrics.get("active_rms_dbfs") is None:
+                continue
+            clarity = metrics["clarity_db"] - baseline["clarity_db"]
+            loudness = metrics["active_rms_dbfs"] - baseline["active_rms_dbfs"]
+            reasons = []
+            if clarity < -CLARITY_WARN_DB:
+                reasons.append(f"선명도가 본인 평균보다 {-clarity:.1f}dB 낮다")
+            if abs(loudness) > ACTIVE_RMS_WARN_DB:
+                reasons.append(f"말소리가 본인 평균보다 {abs(loudness):.1f}dB {'크다' if loudness > 0 else '작다'}")
+            if reasons:
+                outliers.append({
+                    "prompt_id": row["prompt_id"], "take": int(row.get("take") or 1), "text": row.get("text") or "", "reasons": reasons,
+                    "read_only": manifest.parent != self.inbox,
+                })
+        return {
+            "count": count, "seconds": round(seconds, 1), "baseline": baseline, "outliers": outliers,
+            "reference": self._reference(), "reference_problem": self.reference_problem(),
+            "scripts": script_check.review(self.project),
+        }
+
+    def settle_script(self, key: str, body: bytes | None = None) -> dict:
+        """대본과 다르다고 나온 녹음을 사람이 정리한다. 본문이 없으면 대본대로 읽은 것이고, 있으면 {text} 로 대본을 고친다."""
+        with self.busy:
+            if self.running:
+                raise Problem(409, "학습이나 평가에 쓰고 있는 녹음이다. 작업이 끝난 뒤에 바꾼다.")
+            found = next(((path, row) for path, row in script_check.recordings(self.project)
+                          if script_check.digest(path, row).startswith(key)), None)
+            if found is None:
+                raise Problem(404, "없는 녹음이다.")
+            path, row = found
+            digest, text = script_check.digest(path, row), str(row["text"])
+            if body is not None:
+                if path.parent != self.inbox:
+                    raise Problem(409, "다른 폴더에서 가져온 녹음의 대본은 그 폴더의 recordings.jsonl 에서 고친다.")
+                text = self._script_text(body)
+                self._rewrite_script(digest, row["prompt_id"], text)
+            confirmed = script_check._load(script_check.confirmed_file(self.project))
+            confirmed[digest] = letters(text)
+            script_check.confirmed_file(self.project).parent.mkdir(parents=True, exist_ok=True)
+            registry.write_json(script_check.confirmed_file(self.project), confirmed)
+        return {"id": key, "text": text, "scripts": script_check.review(self.project)}
+
+    def _script_text(self, body: bytes) -> str:
+        try:
+            given = json.loads(body.decode("utf-8-sig"))["text"]
+        except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+            raise Problem(422, "본문은 {\"text\": \"실제로 말한 문장\"} 이어야 한다.") from exc
+        text = normalize_text(given) if isinstance(given, str) else ""
+        if not letters(text) or len(text) > 300 or "|" in text:
+            raise Problem(422, "대본은 1–300자이고 '|' 를 쓸 수 없다.")
+        evaluated = {letters(s[k]) for s in load_sentences(DEFAULT_SENTENCES).values() for k in ("text", "reading") if s.get(k)}
+        if letters(text) in evaluated:
+            raise Problem(422, "평가에 쓰는 문장이다. 학습하면 평가할 수 없다.")
+        return text
+
+    def _rewrite_script(self, digest: str, number: str, text: str) -> None:
+        """이 녹음의 대본과, 앞으로 녹음할 때 보일 대본을 함께 고친다. 이미 만든 스냅샷은 그대로고 다음 스냅샷부터 바뀐다."""
+        rows = self._rows()
+        for row in rows:
+            if row.get("sha256") == digest:
+                row.update(text=text, text_edited_at=registry.now())
+                if (reference := self._reference()) and reference["source"] == f"train:{row['prompt_id']}:{row.get('take') or 1}":
+                    self._copy_ref(row)
+        write_atomic(self.inbox / "recordings.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+        prompts = self.project.data / "prompts" / "prompts.jsonl"
+        if prompts.is_file():
+            lines = [json.loads(line) for line in prompts.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+            for line in lines:
+                if line.get("prompt_id") == number:
+                    line["text"] = text
+            write_atomic(prompts, "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines))
 
     def _keep_eval(self, prompt: dict, path: Path) -> Path:
         """새 take 로 저장하고 반영한다. 앞선 take 는 남긴다."""
@@ -675,6 +847,7 @@ class Studio:
             },
             "minimum": MIN_TRAIN,
             "missing": self.missing(),
+            "reference_problem": self.reference_problem(),
             "work": self.work.report() if self.work else None,
             "serving": {key: state[key] for key in ("prod", "previous_prod", "canary")},
             "models": models,
@@ -737,6 +910,8 @@ class Studio:
         bundle = self._parent_bundle(fields)
         if missing := self.missing(training=bundle is None):
             raise Problem(409, "먼저 녹음할 것이 있다: " + ", ".join(missing))
+        if problem := self.reference_problem():
+            raise Problem(409, f"참조 음성을 바꾼 뒤 학습한다. 다시 녹음하거나 반영한 학습 녹음에서 고른다: {problem}")
         command = self._command("retrain_job.py", "--pause-gateway", "--model-profile", profile_id, *extra)
         if bundle:
             return self._start("train", [*command, "--bundle", str(bundle)])

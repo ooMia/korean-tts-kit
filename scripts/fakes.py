@@ -168,7 +168,7 @@ class FakeEngineHandler(BaseHTTPRequestHandler):
             text = re.sub(r"[가-힣]", lambda m: "" if m.start() % 4 == 0 else m[0], text)
         if mode == "repeat":  # 말투 모델이 과하게 배웠을 때처럼 같은 말을 되풀이한다
             text += text
-        self.reply(200, make_wav(text, voice, clipped=mode == "clipped", bright=mode == "bright"), "audio/wav")
+        self.reply(200, make_wav(text, voice, level=sovits.get("level", 1.0), clipped=mode == "clipped", bright=mode == "bright"), "audio/wav")
 
     def log_message(self, *_args) -> None: ...
 
