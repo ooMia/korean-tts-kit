@@ -51,6 +51,7 @@ docker compose logs tts
 | 기본 워커를 이름으로 고르기 | `docker compose --profile gpt-sovits up --build -d` | `127.0.0.1:9880` | 필요 |
 | 흐름 점검 (시험음만 나온다) | `docker compose --profile mock up --build -d mock` | `127.0.0.1:9890` | 필요 없음 |
 | 후보 엔진 (**미검증, 아직 합성하지 않는다**) | `docker compose --profile voxcpm2 up --build -d voxcpm2-ui` | `127.0.0.1:9891` | 필요 |
+| 비교용 후보 (**미검증**, 모델을 먼저 받는다) | `docker compose --profile qwen3-tts up --build -d qwen3-tts-ui` | `127.0.0.1:9892` | 필요 |
 
 - **실행 환경과 cwd**: 위와 같다(Windows Native Nushell, 저장소 루트).
 - **사전 조건**: 쓸 포트가 비어 있다. 후보를 켤 때 GPU 메모리가 8GB 이면 `docker compose stop tts` 로 기본 워커를 먼저 멈춘다.
@@ -59,6 +60,7 @@ docker compose logs tts
 - 시험용 서비스는 `data/` 를 바꾸지 않는다. 토큰과 출력은 `worker-data/` 에 둔다. 후보 워커는 `data/` 를 읽기만 하고 인터넷에도 닿지 않는다.
 - 끌 때도 이름을 적는다: `docker compose --profile mock stop mock`
 
+같은 30문장으로 기본 워커와 비교하는 순서는 [`engines/qwen3_tts/README.md`](../engines/qwen3_tts/README.md#compare)에 있다.
 후보의 폴더와 다음 할 일은 [`engines/voxcpm2/README.md`](../engines/voxcpm2/README.md)에, 새 엔진을 붙이는 순서는 [새 엔진 워커 체크리스트](architecture-boundaries.md#engine-worker)에 있다.
 
 ### GPT-SoVITS v5 코드와 `gsv-v5-pretrained` 가중치
@@ -208,6 +210,8 @@ curl http://localhost:9880/v1/audio/speech -H "Authorization: Bearer <토큰>" -
 - **기본 워커**: `engines/gpt_sovits/Dockerfile` 로 v5 코드 오버레이와 `resampy==0.4.3` 까지 이미지를 빌드했다. GPU 예약을 빼고 `nvidia-smi` 만 가짜로 넣어 켜니 `base` 모델이 CPU 에 올라갔고, `/healthz` 가 200, `import resampy` 와 `ready_check.py --rehearsal-only` 가 됐다. 합성은 하지 않았다.
 - **mock 프로필**: 빌드하고 켜서 `/v1/synthesize` 로 WAV 를 받았다. 기본 워커와 함께 켜도 포트가 겹치지 않았다.
 - **후보 프로필**: 시스템 패키지(`apt-get`) 단계만 빼고 빌드했다(그 서버가 이 환경에서 막혀 있다). 패키지를 불러오는 것까지 됐고, 코어와 이어 켜니 상태에 합성할 수 없는 이유가 나오고 합성 요청은 502 로 거절됐다. `data/` 쓰기와 인터넷 접속은 막혔다. 모델은 올리지 않았다.
+
+2026-12-31에 비교용 후보(`qwen3-tts` 프로필)를 GPU 가 없는 Linux 에서 확인했다. 이미지(약 13GB)를 그대로 빌드하고, 공식 구조에 무작위 값을 넣은 작은 모델로 CPU 에서 켜서 30문장을 받고 비교표까지 만들었다. 소리는 잡음이다. 인터넷 접속과 `data/eval/` 쓰기는 막혔다. **진짜 가중치는 올리지 않았다.**
 
 확인하지 않은 것:
 

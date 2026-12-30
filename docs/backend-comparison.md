@@ -1,19 +1,20 @@
 # 한국어 TTS 백엔드 비교와 전환 기준
 
 기본값은 유지한다. A는 실제 모델 비교의 기준선이고 독립 콘솔의 기본값은 계속 mock이다.
-B와 C는 평가 설계 단계다. 바로 아래 표에서 실기 수치와 비용은 모두 미측정이다.
+B는 [비교용 워커](../engines/qwen3_tts/README.md)가 있고 실제 가중치와 GPU로는 아직 돌려 보지 않았다. C는 평가 설계 단계다.
+바로 아래 표에서 실기 수치와 비용은 모두 미측정이다.
 어떤 공개 모델이 있고 왜 지금의 기본을 유지하는지는 [공개 모델 비교](#candidates)에 있다.
 
 | 비교 항목 | A · GPT-SoVITS | B · Qwen3-TTS 0.6B Base | C · 관리형 HTTP |
 |---|---|---|---|
-| 권리 | 코드 MIT · 가중치 별도 확인 | 코드 Apache-2.0 · 가중치 미확인 | 공급자 약관·출력 권리 확인 전 보류 |
+| 권리 | 코드 MIT · 가중치 별도 확인 | 코드·가중치·음성 토크나이저 Apache-2.0 | 공급자 약관·출력 권리 확인 전 보류 |
 | 한국어 | v2ProPlus 미세조정 · v5-turbo 제로샷 | 한국어 제로샷·미세조정 지원 | 한국어·복제·학습 계약별 확인 |
 | 장비 | NVIDIA 우선 · CPU 성능 미측정 | GPU 메모리·CPU 실행 검증 필요 | CPU 클라이언트 · 서버 사양 별도 |
-| 분리 | 전용 어댑터와 별도 API | 독립 HTTP 래퍼 필요 · GPT import 0 | HTTP 변환 프록시 · GPT import 0 |
+| 분리 | 전용 어댑터와 별도 API | 독립 HTTP 워커 · GPT import 0 | HTTP 변환 프록시 · GPT import 0 |
 | 보안 | 무인증 upstream 격리 · 로컬 참조 | 로컬 참조 ID · 루프백 한정 | TLS·인증·보존 정책·전송 동의 필수 |
 | 초기 / 월 고정 | 기존 장비·설치 / 감가상각 | 별도 모델 설치 / 저장비 | 연동비 / 최소 요금 확인 필요 |
 | 종량 비용 | 로컬 전력 또는 GPU 시간 | 로컬 전력 또는 GPU 시간 | 문자·초당 공식 단가 확인 필요 |
-| 확인 범위 | 어댑터 스텁 · 실기 필요 | 공식 문서 · 실기 필요 | 로컬 계약 스텁 · 공급자 미검증 |
+| 확인 범위 | 어댑터 스텁 · 실기 필요 | 공식 패키지와 작은 무작위 모델(CPU) · 실기 필요 | 로컬 계약 스텁 · 공급자 미검증 |
 
 <a id="candidates"></a>
 ## 제로샷과 미세조정이 되는 공개 모델 비교 (2026-12-29 조사)
@@ -27,14 +28,15 @@ B와 C는 평가 설계 단계다. 바로 아래 표에서 실기 수치와 비�
 |---|---|---|---|
 | GPT-SoVITS (지금의 내부 기본) | [MIT](https://github.com/RVC-Boss/GPT-SoVITS/blob/6d51ffceafbf240145619af4c92408a6e54b7924/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 MIT | 기록대로면 가능. 보조 모델은 따로 확인 |
 | Fun-CosyVoice3-0.5B | [Apache-2.0](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 Apache-2.0 | 보류. README에 [학술 목적 문구](https://github.com/FunAudioLLM/CosyVoice/blob/06becc8476ae40d1cb9afe8143e7311e650a301c/README.md?plain=1#L302)가 있다 |
-| Qwen3-TTS 0.6B Base | [Apache-2.0](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/LICENSE) | 이번에는 미확인. 2026-12-22 기록은 Apache-2.0 | 가중치를 다시 확인할 때까지 보류 |
+| Qwen3-TTS 0.6B Base | [Apache-2.0](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/LICENSE) | [Apache-2.0](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/blob/5d83992436eae1d760afd27aff78a71d676296fc/README.md). 2026-12-31에 다시 확인했고 [음성 토크나이저](https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz)도 같다 | 가능. 카드에 비상업·학술 목적 제한 문구가 없다 |
 | F5-TTS v1 | [MIT](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/LICENSE) | [CC-BY-NC](https://github.com/SWivid/F5-TTS/blob/27769623ee6fe008b08cb112aaacc8051d731701/README.md?plain=1#L278) | **불가**. 가중치가 비상업용이다 |
 | VoxCPM2 | [Apache-2.0](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/LICENSE) | [Apache-2.0](https://github.com/OpenBMB/VoxCPM/blob/300e4260b509066151d623dc9c0aa922cf82232b/README.md?plain=1#L681) | 가능. 공식 README가 가중치까지 적었다 |
 | Chatterbox Multilingual | [MIT](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/LICENSE) | 미확인 | 보류. [2026년 8월에 유지보수가 끝났다](https://github.com/resemble-ai/chatterbox/blob/cc812d31d4a9b05452a1b906b086f5417a4cbd4a/README.md?plain=1#L7) |
 | Fish Speech | [자체 라이선스](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/LICENSE) | [같은 라이선스, 일부는 연구용](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/README.md?plain=1#L49) | 조건부. [연 매출 50만 달러 미만](https://github.com/fishaudio/fish-speech/blob/0f8a12e8a651062fdee9c33a894bdccd3a8513f1/LICENSE#L23)만 되고 음성 생성 서비스로 여는 것은 별도 계약이다 |
 
 '2026-12-22 기록'은 이 저장소가 고정한 버전의 모델 카드에서 읽은 [E18 결과](../research/results/E18.log)다.
-이번 조사 환경에서는 모델 카드 사이트(huggingface.co) 접속이 403으로 막혀 지금의 카드와 대조하지 못했다.
+2026-12-29 조사 환경에서는 모델 카드 사이트(huggingface.co) 접속이 403으로 막혀 지금의 카드와 대조하지 못했다.
+Qwen3-TTS만 2026-12-31에 카드의 저장 사본(2026-11-02~12-26)으로 다시 확인했다. 고정한 리비전이 그때의 최신 커밋이었다.
 
 ### 기능과 장비
 
@@ -54,9 +56,12 @@ Fish Speech는 라이선스 조건 때문에 후보에서 빼고 기능을 더 �
 **GPT-SoVITS를 내부 기본으로 유지한다.** 대상 장비(RTX 4060 Laptop 8GB)에서 학습을 끝까지 돌려 본 기록이 있는 것은
 이것 하나다. 후보들은 한국어 미세조정의 품질이나 8GB에서의 학습 여부가 아직 확인되지 않았다.
 
-- **다음에 실측할 후보는 VoxCPM2다.** 공식 README가 가중치의 상업 이용, 한국어, 미세조정을 모두 적은 유일한 후보다.
+- **먼저 실측할 후보는 Qwen3-TTS다(2026-12-31 변경).** 저장소 주인이 이 후보와의 비교를 요청했고, 보류 이유였던 가중치
+  라이선스를 확인했다. 학습 없이 같은 참조 음성과 30문장으로 비교한다([순서](../engines/qwen3_tts/README.md#compare)).
+  한국어 품질과 8GB에서 도는지는 이 비교로 처음 재며, 미세조정은 범위 밖이다.
+- **그다음 후보는 VoxCPM2다.** 공식 README가 가중치의 상업 이용, 한국어, 미세조정을 모두 적은 유일한 후보다.
   다만 추론만으로 약 8GB라 8GB 장비에서는 모자랄 수 있다. 시험할 [워커 뼈대](../engines/voxcpm2/README.md)를 두었고 합성은 아직 연결하지 않았다.
-- **Qwen3-TTS와 Fun-CosyVoice3**는 가중치 라이선스를 다시 확인한 뒤에 본다.
+- **Fun-CosyVoice3**는 가중치 라이선스를 다시 확인한 뒤에 본다.
 - **F5-TTS와 Fish Speech**는 라이선스 때문에, **Chatterbox**는 유지보수가 끝나서 쓰지 않는다.
 
 쓰는 사람은 이 선택을 몰라도 된다. 학습과 점검은 [학습 백엔드 계약](architecture-boundaries.md#training-backend) 뒤에 있어,
@@ -161,7 +166,7 @@ python -m unittest engines.test_backend_matrix engines.test_http_vendor engines.
 공통 인터페이스는 [TtsEngine](../engines/base.py)이다. health, capabilities, options_schema 확인 후
 빈 style은 각 엔진 기본값으로 매핑하고 미지원 옵션은 거절한다. 동기식 단일 WAV만 비교한다.
 [HTTP 계약](standalone-ui.md)의 /synthesize 본문은 text, style, options뿐이다.
-A는 서버가 읽는 참조 경로를 쓴다. [통합 이미지](docker.md)의 고정 커밋과 resampy==0.4.3을 유지한다. B와 C는 사전 등록한 불투명 ID를 스키마로 허용하는 래퍼가 필요하다.
+A는 서버가 읽는 참조 경로를 쓴다. [통합 이미지](docker.md)의 고정 커밋과 resampy==0.4.3을 유지한다. B의 워커는 사전 등록한 불투명 ID만 스키마로 허용한다. C는 같은 래퍼가 필요하다.
 현재 CLI에서 서버로 자동 업로드하는 기능은 없다. C에 원본이나 로컬 경로를 보내지 않는다.
 벤더 주소는 운영자만 설정하고 SSRF 차단과 별도로 DNS·송신 허용 목록을 적용한다.
 토큰은 오류와 로그에서 제외한다. HTTP 제한 시간은 TTS_VENDOR_TIMEOUT_SEC(기본 30초)로 고정한다.
@@ -172,7 +177,8 @@ A는 서버가 읽는 참조 경로를 쓴다. [통합 이미지](docker.md)의 
 1. [내보내기](../README.md#voice-export) 결과에서 현재 참조 한 건의 SHA-256, 동의 범위, 정확한 전사문을 고정한다.
    학습에서 제외한 pipeline/scripts/eval_sentences_ko.tsv 30문장과 동일한 전처리·시드로 제로샷과 미세조정을 분리한다.
 2. 승인 후 A는 [기준선 절차](../pipeline/README.md#62-기준선--학습하기-전에-먼저-들어-본다),
-   B/C는 래퍼를 준비한 뒤 /v1/synthesize로 문장별 요청을 보내 data/eval/{a,b,c}/s01.wav … s30.wav로 저장한다.
+   A와 B는 [compare_workers.py](../engines/qwen3_tts/README.md#compare)로 같은 글과 참조를 보내고 조건이 같은지 대조한다.
+   C는 래퍼를 준비한 뒤 /v1/synthesize로 문장별 요청을 보낸다. 결과는 data/eval/{a,b,c}/ 에 문장 번호로 저장한다.
    각 환경에서 첫 요청과 워밍업 후 3회 반복을 분리하고 지연 p50/p95, RTF, 실패율, 최고 VRAM/RAM을 기록한다.
    RTX 4060 Laptop 8GB와 M3 통합 메모리 8GB에서 각각 시험한다. CPU만 가능한 경우 별도 행으로 분리한다.
 3. Windows Native Nushell, cwd 저장소 루트, Python 3.10+, 세 출력 폴더 읽기·쓰기 권한, 동일한 faster-whisper와

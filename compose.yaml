@@ -5,11 +5,13 @@
 #   --profile gpt-sovits   tts           위와 같은 서비스를 이름으로 고른 것                    127.0.0.1:9880
 #   --profile mock         mock          GPU 와 모델 없이 코어의 흐름만 본다                    127.0.0.1:9890
 #   --profile voxcpm2      voxcpm2(-ui)  후보 워커와 거기에 붙는 코어. 아직 합성하지 않는다     127.0.0.1:9891
+#   --profile qwen3-tts    qwen3-tts(-ui)  학습 없이 비교할 후보와 거기에 붙는 코어(미검증)     127.0.0.1:9892
 #
 # tts 에는 profiles 를 붙이지 않는다. 붙이면 지금까지 쓰던 docker compose up 이 아무것도 켜지 않는다.
 # 그래서 다른 프로필은 서비스 이름까지 적어 그것만 켠다. 이름을 빼면 tts 도 함께 켜진다.
 #   docker compose --profile mock up --build -d mock
 #   docker compose --profile voxcpm2 up --build -d voxcpm2-ui
+#   docker compose --profile qwen3-tts up --build -d qwen3-tts-ui
 # 새 엔진을 붙이는 순서는 docs/architecture-boundaries.md#engine-worker 에 있다.
 
 # 코어(독립 UI). 표준 라이브러리만 쓰고 엔진 의존성이 없다. 시험용이라 PC 를 다시 켜도 저절로 켜지지 않는다.
@@ -102,6 +104,46 @@ services:
     volumes:
       - ./worker-data/voxcpm2/ui:/app/data
 
+  # 지금 참조 음성으로 같은 문장을 읽혀 기본 워커와 비교하는 후보. 순서는 engines/qwen3_tts/README.md 에 있다.
+  qwen3-tts:
+    profiles: [qwen3-tts]
+    build: ./engines/qwen3_tts
+    image: korean-tts-kit-qwen3-tts
+    init: true
+    stop_grace_period: 15s
+    networks: [qwen3-tts]
+    volumes:
+      - ./data/eval:/app/reference:ro # 참조 음성과 대본만 읽는다. 학습 녹음은 보이지 않는다
+      - ${QWEN3_TTS_MODEL_DIR:-./worker-data/qwen3-tts/model}:/app/model:ro # 직접 받아 둔 모델 폴더
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  qwen3-tts-ui:
+    <<: *core
+    profiles: [qwen3-tts]
+    image: korean-tts-kit-qwen3-tts-ui
+    command: ["python", "scripts/serve_standalone.py", "--host", "0.0.0.0", "--port", "9892"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9892/health', timeout=3).read()"]
+    depends_on: [qwen3-tts]
+    networks: [default, qwen3-tts]
+    ports:
+      - "127.0.0.1:9892:9892"
+    environment:
+      TTS_COMMERCIAL_ONLY: ${TTS_COMMERCIAL_ONLY:-false}
+      TTS_BACKEND: http-vendor
+      TTS_VENDOR_BASE_URL: http://qwen3-tts:8081
+      TTS_VENDOR_TIMEOUT_SEC: ${TTS_VENDOR_TIMEOUT_SEC:-120}
+    volumes:
+      - ./worker-data/qwen3-tts/ui:/app/data
+
 networks:
   voxcpm2:
+    internal: true
+  qwen3-tts:
     internal: true
