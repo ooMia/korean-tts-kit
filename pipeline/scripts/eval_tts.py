@@ -36,6 +36,9 @@ from pathlib import Path
 
 from prepare_prompts import ensure_utf8_stdio, wav_info
 
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from engines.korean_reading import to_spoken  # noqa: E402
+
 DEFAULT_SENTENCES = Path(__file__).resolve().with_name("eval_sentences_ko.tsv")
 ASR_FILE = "asr.jsonl"
 
@@ -98,6 +101,8 @@ def cmd_synth(args: argparse.Namespace) -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     # 남겨 두면 report 가 이전 음성의 점수를 새 음성의 점수로 보여 준다.
     (args.out_dir / ASR_FILE).unlink(missing_ok=True)
+    # reading 열은 정답이므로 보내지 않는다. 보내면 변환기가 틀려도 평가가 알아채지 못한다.
+    spoken = {pid: to_spoken(sentence["text"]) for pid, sentence in sentences.items()}
     # 무엇으로 만든 음성인지 나중에 알 수 있도록 설정을 함께 남긴다.
     run = {
         "sovits_weights": args.sovits_weights or "서버 기본값",
@@ -106,14 +111,15 @@ def cmd_synth(args: argparse.Namespace) -> None:
         "ref_text": args.ref_text,
         "seed": args.seed,
         "sentences": str(args.sentences),
+        "read_as": {pid: said for pid, said in spoken.items() if said != sentences[pid]["text"]},
     }
     (args.out_dir / "run.json").write_text(json.dumps(run, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    for i, (pid, sentence) in enumerate(sentences.items(), 1):
+    for i, (pid, said) in enumerate(spoken.items(), 1):
         audio = call_api(
             f"{args.api}/tts",
             {
-                "text": sentence["text"],
+                "text": said,
                 "text_lang": "ko",
                 "ref_audio_path": args.ref_audio.resolve().as_posix(),
                 "prompt_text": args.ref_text,

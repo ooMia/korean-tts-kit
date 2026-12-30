@@ -382,6 +382,18 @@ class HttpVendorEngineTests(unittest.TestCase):
         self.assertEqual(posts[0]["headers"].get("Authorization"), f"Bearer {SECRET_KEY}")
         self.assertEqual(read_wav(wav)["width"], 2)
 
+    def test_the_vendor_gets_the_korean_reading(self) -> None:
+        self.engine.synthesize(SynthesisRequest(text="새 GPU는 12만 8천 원", style="neutral"))
+        self.assertEqual(self.vendor.posts()[0]["body"]["text"], "새 지피유는 십이만 팔천 원")
+
+    def test_the_length_limit_counts_what_is_sent(self) -> None:
+        text = "2026년 " * 20  # 보낸 글은 120자 안이지만 읽는 대로 풀면 넘는다
+        self.assertLessEqual(len(text), 120)
+        with self.assertRaises(EngineInputError) as caught:
+            self.engine.synthesize(SynthesisRequest(text=text, style="neutral"))
+        self.assertIn("한글로 풀면", str(caught.exception))
+        self.assertEqual(self.vendor.posts(), [])
+
     def test_synthesize_without_api_key_sends_no_authorization_header(self) -> None:
         self.engine.synthesize(SynthesisRequest(text="안녕하세요", style="bright", options={}))
         post = self.vendor.posts()[-1]
