@@ -47,3 +47,6 @@ CODEX_HANDOFF.md
 
 # 시험용 워커의 모델, 출력, 토큰(compose.yaml 의 mock·voxcpm2·qwen3-tts)
 /worker-data/
+
+# 로컬 음성 실험(녹음, 합성음, 개인 측정값)
+/.local-exp/
