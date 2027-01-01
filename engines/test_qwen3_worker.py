@@ -77,7 +77,9 @@ class FakeSpeaker:
         self.spoken.append((text, voice, seed, max_frames))
         if self.error:
             raise self.error
-        return [math.sin(i / 20) * 0.5 for i in range(int(self.seconds * RATE))], RATE
+        total = int(self.seconds * RATE)
+        voiced = max(0, total - int(0.3 * RATE))  # 실제 음성처럼 끝에 0.3초 무음을 둔다
+        return [math.sin(i / 20) * 0.5 for i in range(voiced)] + [0.0] * (total - voiced), RATE
 
     def release(self) -> None:
         self.released += 1
@@ -238,6 +240,16 @@ class WorkerTests(unittest.TestCase):
         self.worker.speaker.seconds = (limit - 2) / self.module.FRAMES_PER_SEC
         self.assertTrue(engine.synthesize(SynthesisRequest("가")))
 
+    def test_the_model_gets_the_spoken_form(self) -> None:
+        engine = self.start()
+        engine.synthesize(SynthesisRequest("굳이 같이"))
+        self.assertEqual(self.worker.speaker.spoken[-1][0], "구지 가치")
+
+    def test_a_wave_cut_mid_sound_is_an_error(self) -> None:
+        engine = self.start()
+        self.worker.speaker.speak = lambda *_args: ([math.sin(i / 20) * 0.5 for i in range(RATE)], RATE)
+        self.assertIn("잘려", self.refusal(engine))
+
     def test_a_broken_request_is_the_callers_fault(self) -> None:
         engine = self.start()
         cases = [{}, [], {"text": " "}, {"text": 1}, {"text": "가", "options": []}, {"text": "가", "style": "sad"},
@@ -274,6 +286,45 @@ class WorkerTests(unittest.TestCase):
         self.assertIn("미검증", engine.capabilities()["display_name"])
         for text in shown:
             self.assertNotRegex(text, ENGINE_NAMES)
+
+
+class PronunciationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = load_worker()
+
+    def test_palatalization_is_written_as_it_sounds(self) -> None:
+        cases = {"굳이": "구지", "같이 가요": "가치 가요", "닫혀": "다쳐", "붙였다": "부쳤다", "해돋이": "해도지", "밭이": "바치"}
+        for written, spoken in cases.items():
+            with self.subTest(written):
+                self.assertEqual(self.module.palatalize(written), spoken)
+                self.assertEqual(self.module.palatalize(spoken), spoken)
+
+    def test_exceptions_and_separate_words_are_kept(self) -> None:
+        for text in ("홑이불", "밭이랑", "곧이어", "같은 이유", "솥 이름", "마디", "Hello 123"):
+            with self.subTest(text):
+                self.assertEqual(self.module.palatalize(text), text)
+
+
+class TailTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = load_worker()
+        self.voice = [math.sin(i / 20) * 0.5 for i in range(RATE)]
+
+    def test_a_wave_that_stops_mid_sound_is_detected(self) -> None:
+        self.assertTrue(self.module.ends_abruptly(self.voice, RATE))
+        self.assertFalse(self.module.ends_abruptly(self.voice + [0.0] * 480, RATE))
+        self.assertFalse(self.module.ends_abruptly([0.0] * RATE, RATE))
+
+    def test_a_short_tail_is_padded_to_a_quarter_second(self) -> None:
+        out = self.module.pad_tail(self.voice + [0.0] * 480, RATE)
+        self.assertEqual(len(out), RATE + RATE // 4)
+        self.assertEqual(out[-RATE // 4:], [0.0] * (RATE // 4))
+        self.assertEqual(out[:RATE - 480], self.voice[:RATE - 480])
+
+    def test_a_long_tail_and_silence_keep_their_length(self) -> None:
+        long_tail = self.voice + [0.0] * (RATE // 2)
+        self.assertEqual(len(self.module.pad_tail(long_tail, RATE)), len(long_tail))
+        self.assertEqual(self.module.pad_tail([0.0] * 100, RATE), [0.0] * 100)
 
 
 class ImageTests(unittest.TestCase):
