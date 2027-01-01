@@ -106,6 +106,8 @@ def frame_limit(text: str) -> int:
 NOT_PALATALIZED = ("홑이", "밭이랑", "곧이어", "맏이모")
 PALATAL_NEXT = {"이": False, "여": False, "였": False, "히": True, "혀": True, "혔": True}  # True 면 ㅊ
 TAIL_SEC, FADE_SEC, CUT_DB = 0.25, 0.01, -30.0
+SPEECH_END_DB = -45.0  # ㅅ, ㅎ 같은 약한 끝소리(-35 ~ -50dB)를 말소리로 보려고 잘림 판정보다 낮게 둔다
+END_MARKS = (".", "!", "?", "…", "。")
 
 
 def palatalize(text: str) -> str:
@@ -124,13 +126,22 @@ def palatalize(text: str) -> str:
     return "".join(out)
 
 
+def spoken_form(text: str) -> str:
+    """모델에 넘길 글. 끝맺는 부호가 없으면 마지막 음절 전에 생성이 끝나는 일이 있어 마침표를 붙인다."""
+    spoken = palatalize(text).rstrip()
+    return spoken if spoken.endswith(END_MARKS) else spoken + "."
+
+
 def _frame_levels(samples: list[float], size: int) -> list[float]:
     return [math.sqrt(sum(v * v for v in samples[at:at + size]) / len(samples[at:at + size]))
             for at in range(0, len(samples), size)]
 
 
 def ends_abruptly(samples: list[float], rate: int) -> bool:
-    """마지막 10ms 에 아직 말소리가 있으면 잘린 것으로 본다. 말이 통째로 빠진 출력은 여기서 알 수 없다."""
+    """마지막 10ms 에 아직 큰 소리가 있으면 파형이 중간에 잘린 것으로 본다.
+
+    모델이 종료 토큰을 일찍 내 마지막 음절을 삼킨 출력은 끝이 조용하므로 여기서 걸리지 않는다.
+    """
     size = max(1, int(rate * FADE_SEC))
     peak = max(_frame_levels(samples, size), default=0.0)
     return peak > 0 and _frame_levels(samples[-size:], size)[0] > peak * 10 ** (CUT_DB / 20)
@@ -140,14 +151,15 @@ def pad_tail(samples: list[float], rate: int) -> list[float]:
     """말끝 뒤 무음이 TAIL_SEC 보다 짧으면 채운다. 채울 때는 끝을 fade 한다."""
     size = max(1, int(rate * FADE_SEC))
     levels = _frame_levels(samples, size)
-    floor = max(levels, default=0.0) * 10 ** (CUT_DB / 20)
+    floor = max(levels, default=0.0) * 10 ** (SPEECH_END_DB / 20)
     if floor <= 0:
         return list(samples)
     last = max(index for index, level in enumerate(levels) if level >= floor)
-    missing = int(rate * TAIL_SEC) - (len(samples) - min(len(samples), (last + 1) * size))
+    quiet = len(samples) - min(len(samples), (last + 1) * size)
+    missing = int(rate * TAIL_SEC) - quiet
     if missing <= 0:
         return list(samples)
-    out, fade = list(samples), min(size, len(samples))
+    out, fade = list(samples), min(size, quiet)  # 말소리 구간은 건드리지 않는다
     for k in range(fade):
         out[len(out) - fade + k] *= 1 - (k + 1) / fade
     return out + [0.0] * missing
@@ -272,7 +284,7 @@ class Worker:
             try:
                 if self.voice is None or self.voice[0] != reference.id:
                     self.voice = (reference.id, self.speaker.prepare(reference))
-                samples, rate = self.speaker.speak(palatalize(text), self.voice[1], seed, limit)
+                samples, rate = self.speaker.speak(spoken_form(text), self.voice[1], seed, limit)
                 wav = to_wav(pad_tail(samples, rate), rate)
             except Exception as exc:  # noqa: BLE001 - 어떤 실패든 5xx 로 답한다
                 # 메시지에는 읽을 글이 섞일 수 있어 종류와 위치만 남긴다

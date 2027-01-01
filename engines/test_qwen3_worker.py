@@ -243,7 +243,15 @@ class WorkerTests(unittest.TestCase):
     def test_the_model_gets_the_spoken_form(self) -> None:
         engine = self.start()
         engine.synthesize(SynthesisRequest("굳이 같이"))
-        self.assertEqual(self.worker.speaker.spoken[-1][0], "구지 가치")
+        self.assertEqual(self.worker.speaker.spoken[-1][0], "구지 가치.")
+
+    def test_a_missing_end_mark_is_added_without_changing_the_limit(self) -> None:
+        engine = self.start()
+        for written, spoken in {"안녕": "안녕.", "안녕.": "안녕.", "안녕!": "안녕!", "안녕?": "안녕?", "안녕…": "안녕…", "안녕。": "안녕。"}.items():
+            with self.subTest(written):
+                engine.synthesize(SynthesisRequest(written))
+                text, _, _, frames = self.worker.speaker.spoken[-1]
+                self.assertEqual((text, frames), (spoken, self.module.frame_limit(written)))
 
     def test_a_wave_cut_mid_sound_is_an_error(self) -> None:
         engine = self.start()
@@ -320,6 +328,12 @@ class TailTests(unittest.TestCase):
         self.assertEqual(len(out), RATE + RATE // 4)
         self.assertEqual(out[-RATE // 4:], [0.0] * (RATE // 4))
         self.assertEqual(out[:RATE - 480], self.voice[:RATE - 480])
+
+    def test_a_weak_ending_sound_is_not_faded(self) -> None:
+        weak = [math.sin(i / 3) * 0.5 * 10 ** (-40 / 20) for i in range(RATE // 10)]  # -40dB 의 ㅅ, ㅎ 자리
+        out = self.module.pad_tail(self.voice + weak, RATE)
+        self.assertEqual(out[:len(self.voice) + len(weak)], self.voice + weak)
+        self.assertEqual(len(out), len(self.voice) + len(weak) + RATE // 4)
 
     def test_a_long_tail_and_silence_keep_their_length(self) -> None:
         long_tail = self.voice + [0.0] * (RATE // 2)
