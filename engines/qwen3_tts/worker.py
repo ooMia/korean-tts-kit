@@ -22,8 +22,11 @@ import math
 import os
 import re
 import sys
+import tempfile
 import threading
+import time
 import traceback
+import unicodedata
 import wave
 from array import array
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -100,6 +103,101 @@ def frame_limit(text: str) -> int:
     return int(FRAMES_PER_SEC * (5 + 0.5 * len(text)))
 
 
+# 구개음화: 받침 ㄷ, ㅌ 뒤에 이·히·여 가 이어지면 모델이 글자대로 읽는 일이 있어 소리대로 적는다("굳이" → "구지").
+# 자체 발음 변환이 있는 엔진에는 필요 없으므로 engines/korean_reading.py 가 아니라 여기에 둔다.
+NOT_PALATALIZED = ("홑이", "밭이랑", "곧이어", "맏이모")
+PALATAL_NEXT = {"이": False, "여": False, "였": False, "히": True, "혀": True, "혔": True}  # True 면 ㅊ
+TAIL_SEC, FADE_SEC, CUT_DB = 0.25, 0.01, -30.0
+SPEECH_END_DB = -45.0  # ㅅ, ㅎ 같은 약한 끝소리(-35 ~ -50dB)를 말소리로 보려고 잘림 판정보다 낮게 둔다
+END_MARKS = (".", "!", "?", "…", "。")
+
+# 꼬리말: 마지막 문장 끝이 필요한 만큼만 짧게 끝나는 일이 있어, 버릴 말을 붙여 문장 중간처럼 읽힌 뒤 잘라낸다.
+SENTINEL = "  네."
+SENTINEL_TRIES = 3  # 시드를 바꿔 가며 생성하는 횟수
+RETRY_BUDGET_SEC = 40.0  # 이보다 오래 걸렸으면 더 해 보지 않는다. 부르는 쪽은 120초까지 기다린다
+GAP_SEC, KEEP_SEC = 0.15, 0.25  # 잘라낼 수 있는 간격의 최소 길이, 말 뒤에 남기는 길이
+SENTINEL_MAX_SEC, BLIP_SEC = 1.2, 0.1  # 간격 뒤 토막의 최대 길이, 끝의 잡음으로 보는 길이
+REF_PAD_SEC = 0.5  # 참조 음성 뒤에 덧붙이는 무음. 꼬리말 앞 간격이 더 자주 생긴다
+
+
+def palatalize(text: str) -> str:
+    out = list(unicodedata.normalize("NFC", text))
+    source = "".join(out)
+    for i in range(len(out) - 1):
+        code, following = ord(source[i]) - 0xAC00, source[i + 1]
+        if not 0 <= code < 11172 or following not in PALATAL_NEXT or code % 28 not in (7, 25):  # 받침 ㄷ, ㅌ
+            continue
+        if any(source.startswith(word, i) for word in NOT_PALATALIZED):
+            continue
+        aspirated = code % 28 == 25 or PALATAL_NEXT[following]
+        vowel_and_coda = (ord(following) - 0xAC00) % 588
+        out[i] = chr(0xAC00 + code - code % 28)
+        out[i + 1] = chr(0xAC00 + (14 if aspirated else 12) * 588 + vowel_and_coda)
+    return "".join(out)
+
+
+def spoken_form(text: str) -> str:
+    """모델에 넘길 글. 끝맺는 부호가 없으면 마지막 음절 전에 생성이 끝나는 일이 있어 마침표를 붙인다."""
+    spoken = palatalize(text).rstrip()
+    return spoken if spoken.endswith(END_MARKS) else spoken + "."
+
+
+def _frame_levels(samples: list[float], size: int) -> list[float]:
+    return [math.sqrt(sum(v * v for v in samples[at:at + size]) / len(samples[at:at + size]))
+            for at in range(0, len(samples), size)]
+
+
+def ends_abruptly(samples: list[float], rate: int) -> bool:
+    """마지막 10ms 에 아직 큰 소리가 있으면 파형이 중간에 잘린 것으로 본다.
+
+    모델이 종료 토큰을 일찍 내 마지막 음절을 삼킨 출력은 끝이 조용하므로 여기서 걸리지 않는다.
+    """
+    size = max(1, int(rate * FADE_SEC))
+    peak = max(_frame_levels(samples, size), default=0.0)
+    return peak > 0 and _frame_levels(samples[-size:], size)[0] > peak * 10 ** (CUT_DB / 20)
+
+
+def pad_tail(samples: list[float], rate: int) -> list[float]:
+    """말끝 뒤 무음이 TAIL_SEC 보다 짧으면 채운다. 채울 때는 끝을 fade 한다."""
+    size = max(1, int(rate * FADE_SEC))
+    levels = _frame_levels(samples, size)
+    floor = max(levels, default=0.0) * 10 ** (SPEECH_END_DB / 20)
+    if floor <= 0:
+        return list(samples)
+    last = max(index for index, level in enumerate(levels) if level >= floor)
+    quiet = len(samples) - min(len(samples), (last + 1) * size)
+    missing = int(rate * TAIL_SEC) - quiet
+    if missing <= 0:
+        return list(samples)
+    out, fade = list(samples), min(size, quiet)  # 말소리 구간은 건드리지 않는다
+    for k in range(fade):
+        out[len(out) - fade + k] *= 1 - (k + 1) / fade
+    return out + [0.0] * missing
+
+
+def trim_sentinel(samples: list[float], rate: int) -> list[float] | None:
+    """꼬리말을 떼어 낸 소리. 깨끗한 간격이 없으면 어디서 자를지 알 수 없으므로 None."""
+    size = max(1, int(rate * FADE_SEC))
+    levels = _frame_levels(samples, size)
+    floor = max(levels, default=0.0) * 10 ** (SPEECH_END_DB / 20)
+    if not floor > 0:
+        return None
+    runs: list[list[int]] = []  # 소리가 이어지는 구간 [시작, 끝)
+    for index, level in enumerate(levels):
+        if level < floor:
+            continue
+        if runs and index - runs[-1][1] < round(GAP_SEC / FADE_SEC):
+            runs[-1][1] = index + 1
+        else:
+            runs.append([index, index + 1])
+    while len(runs) > 1 and runs[-1][1] - runs[-1][0] < round(BLIP_SEC / FADE_SEC):
+        runs.pop()
+    if len(runs) < 2 or runs[-1][1] - runs[-1][0] > round(SENTINEL_MAX_SEC / FADE_SEC):
+        return None
+    end, start = runs[-2][1], runs[-1][0]
+    return samples[:min(start, end + round(KEEP_SEC / FADE_SEC)) * size]
+
+
 def to_wav(samples: list[float], rate: int) -> bytes:
     if not math.isfinite(sum(samples)):
         raise ValueError("숫자가 아닌 샘플이 있다")
@@ -131,7 +229,15 @@ class Speaker:
         )
 
     def prepare(self, reference: Reference) -> Any:
-        return self.model.create_voice_clone_prompt(ref_audio=str(reference.audio), ref_text=reference.text)
+        with wave.open(str(reference.audio), "rb") as wav:
+            params, data = wav.getparams(), wav.readframes(wav.getnframes())
+        silence = bytes(int(params.framerate * REF_PAD_SEC) * params.nchannels * params.sampwidth)
+        with tempfile.TemporaryDirectory() as folder:  # 원본 참조 음성은 건드리지 않는다
+            padded = str(Path(folder) / "reference.wav")
+            with wave.open(padded, "wb") as wav:
+                wav.setparams(params)
+                wav.writeframes(data + silence)
+            return self.model.create_voice_clone_prompt(ref_audio=padded, ref_text=reference.text)
 
     def speak(self, text: str, voice: Any, seed: int, max_frames: int) -> tuple[list[float], int]:
         self.torch.manual_seed(seed)
@@ -215,12 +321,12 @@ class Worker:
             reference = current_reference(self.reference_dir)
             if options.get("reference", reference.id) != reference.id:
                 raise Refused(400, "등록되지 않은 참조 음성이다. 참조를 바꿨으면 목록을 다시 읽는다")
-            limit = frame_limit(text)
+            limit = frame_limit(text)  # 한도는 받은 글을 기준으로 한다
             try:
                 if self.voice is None or self.voice[0] != reference.id:
                     self.voice = (reference.id, self.speaker.prepare(reference))
-                samples, rate = self.speaker.speak(text, self.voice[1], seed, limit)
-                wav = to_wav(samples, rate)
+                samples, rate, trimmed = self._speak(spoken_form(text), seed, limit)
+                wav = to_wav(pad_tail(samples, rate), rate)
             except Exception as exc:  # noqa: BLE001 - 어떤 실패든 5xx 로 답한다
                 # 메시지에는 읽을 글이 섞일 수 있어 종류와 위치만 남긴다
                 print(f"합성 실패: {type(exc).__name__}\n{''.join(traceback.format_tb(exc.__traceback__))}", file=sys.stderr, flush=True)
@@ -228,9 +334,25 @@ class Worker:
                 exc.__traceback__ = None  # 실패한 계산이 잡고 있던 GPU 메모리를 놓는다
                 self.speaker.release()
                 raise Refused(503 if oom else 500, OUT_OF_MEMORY if oom else "소리를 만들지 못했다. 이유는 워커의 로그에 있다") from None
+        if trimmed:  # 끝을 잘라낸 소리라 아래의 두 검사는 해당하지 않는다
+            return wav
         if round(len(samples) / rate * FRAMES_PER_SEC) >= limit - 1:  # 한도에 걸리면 한도보다 한 프레임 적게 나온다
             raise Refused(500, "글 길이에 비해 소리가 끝나지 않아 멈췄다. 잘린 소리는 돌려주지 않는다")
+        if ends_abruptly(samples, rate):
+            raise Refused(500, "소리가 말하는 중에 잘려 끝났다. 잘린 소리는 돌려주지 않는다. seed 를 바꿔 다시 만든다")
         return wav
+
+    def _speak(self, spoken: str, seed: int, limit: int) -> tuple[list[float], int, bool]:
+        """꼬리말을 붙여 읽고 떼어 낸다. 떼어 낼 수 없으면 꼬리말 없이 읽는다. 꼬리말이 남은 소리는 내보내지 않는다."""
+        started = time.monotonic()
+        for attempt in range(SENTINEL_TRIES):
+            if attempt and time.monotonic() - started > RETRY_BUDGET_SEC:
+                break
+            samples, rate = self.speaker.speak(spoken + SENTINEL, self.voice[1], (seed + attempt) % (MAX_SEED + 1), limit)
+            if round(len(samples) / rate * FRAMES_PER_SEC) < limit - 1 and (cut := trim_sentinel(samples, rate)):
+                return cut, rate, True
+        samples, rate = self.speaker.speak(spoken, self.voice[1], seed, limit)
+        return samples, rate, False
 
 
 OUT_OF_MEMORY = "GPU 메모리가 모자란다. 기본 워커와 GPU 를 쓰는 다른 프로그램을 멈추고 다시 켠다"
